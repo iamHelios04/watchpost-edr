@@ -78,3 +78,15 @@ The verified credential session peaked at 39,600,128 bytes RSS with two matched 
 ## Scoped file and network smoke measurements
 
 The isolated file and network integration sessions reached peak collector RSS of 40,210,432 bytes and 39,907,328 bytes respectively. These are short functional test samples on different reviewed builds. File native output reconciled three file events and one exec event. Network reconciled two connect events. Neither smoke test establishes file or network throughput or a paired CPU overhead estimate. See the [file](docs/development/linux-files.md) and [network](docs/development/linux-network.md) evidence.
+
+## Current artifact short audit · 2026-12-15
+
+One Go build job, Ubuntu 24.04.5 amd64, Linux 6.8.0-151-generic, default minimized exec profile, 256 KiB ring and local pipe. The audit harness used alternating three pairs with 10 seconds idle and 20 controlled launches at one per second per arm. The tested agent SHA-256 was `d0e8b24c597a32be3844d744ab01d2ce2dd6c699ce9c41f1c1f8212c44cf8b2d`.
+
+| Pair | Order | Idle CPU off / on | Workload CPU off / on | Workload delta, pp | Active peak RSS, bytes | Session writes |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| 1 | Off then on | 14.293% / 8.186% | 8.856% / 9.518% | +0.662 | 26,566,656 | 26 |
+| 2 | On then off | 9.697% / 8.220% | 9.465% / 9.197% | -0.268 | 27,009,024 | 20 |
+| 3 | Off then on | 7.897% / 8.148% | 9.355% / 14.361% | +5.006 | 26,423,296 | 61 |
+
+The mean workload delta was +1.800 percentage points. Collector CPU was 0.2% of one core in each workload arm. All 60 witnessed launches matched and all 107 submitted records were written, with no observed ring, decoding or output loss. Worst capture-to-reader latency was 2.160 ms and worst reader-to-write duration was 1.390 ms. Maximum observed temperature was 48 °C. Minimum available memory was 6,850,584 KiB. The third active arm had 41 ambient events and a CPU difference above the provisional mean budget. Idle deltas were noisy. The short result leaves current full-duration verification, mixed profiles, transport, offline spool and sustained workloads open. The prior M1 trials remain the evidence for the original M1 budget. [Completion audit](docs/development/linux-layer1-completion-audit.md)

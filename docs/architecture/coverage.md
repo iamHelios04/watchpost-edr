@@ -1,6 +1,6 @@
 # Event coverage registry
 
-The current sensor covers seven event types on one verified lab configuration. Record a native source, field semantics, tests and cost for each additional profile.
+The current sensor has bounded Linux event profiles on one verified lab configuration. Record a native source, field semantics, tests and cost for each additional profile.
 
 | Attribute | Linux successful exec |
 | --- | --- |
@@ -21,3 +21,5 @@ The opt-in [file profile](../development/linux-files.md) observes successful reg
 Process creation establishes a new task or process. An execution attempt requests a replacement and may fail. Successful execution replaces the image and can retain the PID. Process exit requires evidence that the last thread is exiting before it can be described as termination of the process.
 
 Scoped [credential transitions](../development/linux-credentials.md) and [memory protection requests](../development/linux-memory.md) passed on this boot. The [module hook preflight](../development/linux-kernel-activity.md) establishes attachment only.
+
+Scoped socketpair and UTS namespace observations also passed. See the [completion audit](../development/linux-layer1-completion-audit.md) for the exact gaps and attachment-only module evidence.

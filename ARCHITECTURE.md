@@ -55,3 +55,5 @@ Keep dependencies directed from wiring and adapters toward shared contracts. M1 
 | Later | Add platform adapters, persistence and transport only with working increments. Avoid empty packages |
 
 Decisions are recorded in [platform boundary](docs/adr/0001-platform.md), [Linux execution](docs/adr/0002-exec.md), [event representation](docs/adr/0003-events.md), [minimal M1 profile](docs/adr/0004-first-observation.md) and [deployment boundaries](docs/adr/0005-deployment.md) and [implemented exec profile](docs/adr/0006-implemented-exec-profile.md).
+
+The Linux lab increments add optional managed loopback peer verification and a signed release path inside a private installation root. A bounded supervisor checks collection readiness, runtime heartbeats and terminal accounting while validating event lines. Production signing and unattended privilege separation remain separate gates. [Lab release and trust decision](docs/adr/0008-lab-release-trust.md)

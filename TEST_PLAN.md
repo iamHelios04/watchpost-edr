@@ -79,3 +79,10 @@ Verify endpoint-bound signed startup, rejected signatures, expiry and sequence f
 - Verify additional kernel versions, native provider compatibility and new process, file, network, credential, memory, kernel, IPC and container telemetry only as implemented. Test source semantics and failure modes independently.
 - Exercise bounded queue and spool pressure, corruption, restarts, interrupted updates, offline trust, secure configuration, replay, tenant boundaries and recovery at their respective stages.
 - Before release require long-duration and packaging tests, signed artifacts, dependency and secret scans, independent security review, privacy and license review and a recovery exercise.
+
+## Current acceptance regressions
+
+- Managed loopback trust. Exercise valid mutual TLS, exact peer URI, CRL floor, stale CRL, revocation, renewed leaf and expired leaf. Check verified acknowledgment and retention after failed sends. Durable trust distribution and endpoint-side revocation have separate gates.
+- Signed lab releases. Exercise valid install and upgrade, artifact tamper, sequence downgrade, signed rollback, rollback replay, incomplete stage and expiry. Use a private disposable root and ephemeral offline fixture keys. Add distinct-binary upgrade, interruption, disk exhaustion and recovery before release.
+- Bounded service exercise. Start the digest-verified signed agent in a transient systemd job without boot installation. Validate heartbeat/session, terminal accounting, time limits, limited retry without BPF capabilities and BPF object cleanup. Before persistent operation, independently test missed heartbeat, restart under service-level fault, cancellation, operator repair and privilege separation.
+- Offline replay regression. Delay the first acknowledgment until the next record ages out. Acknowledge only the first record and confirm the second is retained for controlled expiry.

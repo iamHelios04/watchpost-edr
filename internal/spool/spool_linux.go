@@ -252,17 +252,21 @@ func (s *Spool) ordered() []string {
 }
 
 func (s *Spool) Replay(now time.Time, accept func([]byte) error) error {
+	return s.replay(func() time.Time { return now }, accept)
+}
+
+func (s *Spool) replay(clock func() time.Time, accept func([]byte) error) error {
 	for _, id := range s.ordered() {
 		e := s.entries[id]
-		if e.when.After(now) {
+		if e.when.After(clock()) {
 			return errors.New("spool clock moved backward")
-		}
-		if now.Sub(e.when) >= s.limits.Age {
-			return ErrExpired
 		}
 		line, err := s.read(id, e)
 		if err != nil {
 			return err
+		}
+		if clock().Sub(e.when) >= s.limits.Age {
+			return ErrExpired
 		}
 		if err := accept(line); err != nil {
 			return err
@@ -274,7 +278,8 @@ func (s *Spool) Replay(now time.Time, accept func([]byte) error) error {
 // SendPending releases a record only after its authenticated sender accepts it.
 func (s *Spool) SendPending(now time.Time, send func([]byte) error) (int, error) {
 	count := 0
-	err := s.Replay(now, func(line []byte) error {
+	start := time.Now()
+	err := s.replay(func() time.Time { return now.Add(time.Since(start)) }, func(line []byte) error {
 		event, err := events.ParseLine(line)
 		if err != nil {
 			return err

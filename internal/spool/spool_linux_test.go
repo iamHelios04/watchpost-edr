@@ -109,3 +109,32 @@ func TestEncryptedRestartReplayAndAcknowledgment(t *testing.T) {
 		t.Fatal("acknowledgment did not release quota")
 	}
 }
+
+func TestSendPendingStopsWhenNextRecordExpires(t *testing.T) {
+	var key [32]byte
+	now := time.Unix(1000, 0)
+	limits := Limits{Records: 2, Bytes: 8192, Age: time.Second}
+	dir := t.TempDir()
+	if err := os.Chmod(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	s, err := Open(dir, key[:], limits)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	first := "1f7d4b67-091d-4026-a4fc-d481230b45ae"
+	second := "1f7d4b67-091d-4026-a4fc-d481230b45af"
+	for _, id := range []string{first, second} {
+		if err := s.Append(fixture(t, id), now); err != nil {
+			t.Fatal(err)
+		}
+	}
+	n, err := s.SendPending(now, func([]byte) error {
+		time.Sleep(limits.Age)
+		return nil
+	})
+	if n != 1 || !errors.Is(err, ErrExpired) || len(s.entries) != 1 {
+		t.Fatalf("expired record was eligible for delivery: %d %v", n, err)
+	}
+}

@@ -2,6 +2,10 @@
 
 ## Unreleased • 2026-12-15
 
+- Audited all 20 Linux Layer 1 milestones and reran native telemetry, loss and shutdown tests.
+- Added signed private lab activation, upgrade and authorization-bound rollback. Verified bounded collection in a transient systemd service.
+- Added optional managed loopback peer verification with URI identity and full CRL policy. Fixed expiration checks during slow offline replay.
+
 - Added signed startup, authenticated loopback replay, read-only diagnostics and a private lab staging target.
 
 - Added a standalone encrypted offline lab spool with bounded storage and explicit replay acknowledgment.

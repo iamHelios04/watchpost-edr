@@ -34,6 +34,10 @@ type Client struct {
 }
 
 func NewLoopbackClient(target string, identity *tls.Config) (*Client, error) {
+	return newLoopbackClient(target, identity, nil)
+}
+
+func newLoopbackClient(target string, identity *tls.Config, verify func(tls.ConnectionState) error) (*Client, error) {
 	parsed, err := url.Parse(target)
 	if err != nil || parsed.Scheme != "https" || parsed.User != nil || parsed.Fragment != "" ||
 		parsed.RawQuery != "" || parsed.Path != "/events" || parsed.Port() == "" {
@@ -52,9 +56,10 @@ func NewLoopbackClient(target string, identity *tls.Config) (*Client, error) {
 	cfg.MinVersion = tls.VersionTLS13
 	cfg.ServerName = addr.String()
 	cfg.ClientSessionCache = nil
+	cfg.VerifyConnection = verify
 	dial := &net.Dialer{Timeout: time.Second}
 	wire := &http.Transport{
-		DialContext: dial.DialContext, TLSClientConfig: cfg, DisableCompression: true,
+		DialContext: dial.DialContext, TLSClientConfig: cfg, DisableCompression: true, DisableKeepAlives: verify != nil,
 		MaxIdleConns: 1, MaxIdleConnsPerHost: 1, MaxConnsPerHost: 1, IdleConnTimeout: 3 * time.Second,
 		TLSHandshakeTimeout: time.Second, ResponseHeaderTimeout: time.Second, MaxResponseHeaderBytes: 8192,
 	}

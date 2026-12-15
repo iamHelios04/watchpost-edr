@@ -28,3 +28,7 @@ Protect host availability, event accuracy, privacy, sensor integrity and build p
 | Prompt injection, misleading retrieval, tool abuse and poisoning | Treat evidence as data, restrict retrieval by tenant, allowlist read-only tools, bound execution, require approvals and protect training baselines. Test hostile documents and denied access |
 
 The first-flow controls have implementation and lab evidence in [progress](PROGRESS.md). Remaining mitigations are requirements pending implementation and verification. Reassess after new platforms, privileges, persistence, remote access or AI integration.
+
+## Signed lab activation and managed peer checks
+
+Signed release activation protects against unsigned changes, inconsistent digests and reusing an old authorization in an intact private root. The root owner and signing authority can still affect state. Disposable recovery checks cover invalid artifacts, active state preservation and a separately signed rollback. A managed loopback client rejects stale or revoked server identity at each new connection. The caller owns trust snapshots, sequence floors and time integrity. Privileged local tampering, CA compromise, external trust distribution and long-term custody retain independent acceptance gates. [Lab trust decision](docs/adr/0008-lab-release-trust.md)

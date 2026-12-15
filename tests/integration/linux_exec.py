@@ -391,14 +391,14 @@ def phase(session, seconds, workload):
                                                    (len(latencies)//2, (len(latencies)*95-1)//100, -1)] if latencies else []}
 
 
-def benchmark(binary):
+def benchmark(binary, idle=30, workload=60):
     for pair in range(3):
         result = {}
         for active in ([False, True] if pair != 1 else [True, False]):
             if active:
                 with Session(binary, duration=115, measure=True) as session:
                     session.ready()
-                    result["on"] = [phase(session, 30, False), phase(session, 60, True)]
+                    result["on"] = [phase(session, idle, False), phase(session, workload, True)]
                     final, elapsed = session.finish()
                     check(final["state"] == "stopped" and final["latency"]["clock_errors"] == 0, "benchmark loss or clock failure")
                     check(final["latency"]["capture_to_reader"]["samples"] == final["counts"]["written"],
@@ -406,7 +406,7 @@ def benchmark(binary):
                     result["on_accounting"] = {"kernel": final["kernel"], "counts": final["counts"],
                                                "bytes": session.bytes, "latency": final["latency"], "shutdown_s": round(elapsed, 3)}
             else:
-                result["off"] = [phase(None, 30, False), phase(None, 60, True)]
+                result["off"] = [phase(None, idle, False), phase(None, workload, True)]
             print(json.dumps({"pair": pair + 1, "arm": "on" if active else "off",
                               "measurements": result["on" if active else "off"],
                               "accounting": result.get("on_accounting") if active else None}), flush=True)
@@ -416,7 +416,11 @@ def main():
     p = argparse.ArgumentParser()
     p.add_argument("binary")
     p.add_argument("--benchmark", action="store_true")
+    p.add_argument("--audit-benchmark", action="store_true")
     args = p.parse_args()
+    if args.audit_benchmark:
+        benchmark(args.binary, idle=10, workload=20)
+        return
     if args.benchmark:
         benchmark(args.binary)
         return

@@ -14,3 +14,5 @@ The private lab build embeds its own compiled BPF object and has no external dis
 Pinned module checksums are in [go.sum](go.sum). An entry in the sums or the full tool and test module graph does not establish inclusion in the linked binary. Compare the linked binary's Go build information against the final SBOM.
 
 HELIOS ownership and distribution terms for user-space and the combined artifact require release review. Before distribution, produce a versioned SBOM, applicable license texts and notices, source offers where required, an updated vulnerability assessment and component-level legal signoff. Keep the repository and lab evidence private.
+
+The managed loopback peer policy, signed release verifier and supervisor reuse Go standard-library primitives and the existing pinned x/sys module. The native release fixture uses the host OpenSSL and systemd tools in the lab. Distribution and packaging retain their review requirements.

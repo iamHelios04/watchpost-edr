@@ -51,6 +51,9 @@ func run(args []string) (err error) {
 	cert := flags.String("tls-cert", "", "lab client certificate PEM")
 	private := flags.String("tls-key", "", "private lab client key PEM")
 	ca := flags.String("tls-ca", "", "lab receiver trust roots PEM")
+	peer := flags.String("tls-peer-uri", "", "expected peer URI SAN in managed mode")
+	crl := flags.String("tls-crl", "", "numbered full issuer CRLs in managed mode")
+	crlFloor := flags.Uint64("tls-min-crl", 0, "operator-supplied CRL number floor")
 	if err := flags.Parse(args); err != nil || *dir == "" || flags.NArg() < 1 || flags.NArg() > 2 || *keyFD < 3 {
 		return errors.New("invalid spool arguments")
 	}
@@ -113,7 +116,7 @@ func run(args []string) (err error) {
 			return nil
 		})
 	case "send":
-		client, e := labTransport(*target, *cert, *private, *ca)
+		client, e := labTransport(*target, *cert, *private, *ca, *peer, *crl, *crlFloor)
 		if e != nil {
 			return e
 		}
@@ -136,7 +139,7 @@ func run(args []string) (err error) {
 	}{"complete", count, s.Recovered})
 }
 
-func labTransport(target, certPath, keyPath, caPath string) (*transport.Client, error) {
+func labTransport(target, certPath, keyPath, caPath, peer, crl string, floor uint64) (*transport.Client, error) {
 	cert, err := readPEM(certPath, false)
 	if err != nil {
 		return nil, err
@@ -158,7 +161,19 @@ func labTransport(target, certPath, keyPath, caPath string) (*transport.Client, 
 	if !pool.AppendCertsFromPEM(root) {
 		return nil, errors.New("invalid receiver trust roots")
 	}
-	return transport.NewLoopbackClient(target, &tls.Config{Certificates: []tls.Certificate{pair}, RootCAs: pool})
+	identity := &tls.Config{Certificates: []tls.Certificate{pair}, RootCAs: pool}
+	if peer == "" && crl == "" && floor == 0 {
+		return transport.NewLoopbackClient(target, identity)
+	}
+	raw, err := readPEM(crl, false)
+	if err != nil {
+		return nil, err
+	}
+	policy, err := transport.NewPeerPolicy(peer, floor, raw)
+	if err != nil {
+		return nil, err
+	}
+	return transport.NewManagedLoopbackClient(target, identity, policy)
 }
 
 func readPEM(path string, private bool) ([]byte, error) {
