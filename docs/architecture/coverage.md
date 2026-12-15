@@ -19,3 +19,5 @@ The [stable parent edge](../development/linux-ancestry.md) is available on opted
 The opt-in [file profile](../development/linux-files.md) observes successful regular-file object opens from do_filp_open in one cgroup. Other file operations have separate gates. The [stream connect profile](../development/linux-network.md) observes scoped successful IPv4 and IPv6 addresses and ports at the helper boundary.
 
 Process creation establishes a new task or process. An execution attempt requests a replacement and may fail. Successful execution replaces the image and can retain the PID. Process exit requires evidence that the last thread is exiting before it can be described as termination of the process.
+
+Scoped [credential transitions](../development/linux-credentials.md) and [memory protection requests](../development/linux-memory.md) passed on this boot. The [module hook preflight](../development/linux-kernel-activity.md) establishes attachment only.
