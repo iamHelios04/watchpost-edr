@@ -20,6 +20,7 @@ import (
 	"github.com/cilium/ebpf/link"
 	"github.com/cilium/ebpf/ringbuf"
 	"golang.org/x/sys/unix"
+	"helios.local/edr/internal/collector"
 	"helios.local/edr/schema/events"
 )
 
@@ -37,40 +38,29 @@ type Config struct {
 	CredentialCgroup                         string
 	MemoryCgroup                             string
 	IPCCgroup, NamespaceCgroup, ModuleCgroup string
+	QueueDepth                               int
+	HealthInterval                           time.Duration
 }
 
-type Health struct {
-	State      string          `json:"state"`
-	SessionID  string          `json:"session_id"`
-	Kernel     *KernelCounts   `json:"kernel,omitempty"`
-	Counts     *Counts         `json:"counts,omitempty"`
-	Reconciled bool            `json:"reconciled"`
-	Stage      string          `json:"stage,omitempty"`
-	ErrorClass string          `json:"error_class,omitempty"`
-	Latency    *latencySummary `json:"latency,omitempty"`
-}
+type Health = collector.Health
+type Counts = collector.Counts
+type KernelCounts = collector.KernelCounts
 
-type KernelCounts struct {
-	Hits                uint64 `json:"hits"`
-	ReservationFailures uint64 `json:"reservation_failures"`
-	Submitted           uint64 `json:"submitted"`
-	Discarded           uint64 `json:"discarded"`
-}
-
-type Counts struct {
-	Read               uint64 `json:"read"`
-	Invalid            uint64 `json:"invalid"`
-	ProcessingFailures uint64 `json:"processing_failures"`
-	WriteFailures      uint64 `json:"write_failures"`
-	Written            uint64 `json:"written"`
-	UnavailableFields  uint64 `json:"unavailable_fields"`
-	FilenameTooLong    uint64 `json:"filename_too_long"`
-}
-
-func Run(ctx context.Context, cfg Config, output func([]byte, time.Time) error, health func(Health) error) (err error) {
+func (cfg Config) Run(ctx context.Context, output collector.Output, health collector.Reporter) (err error) {
 	if !events.ValidUUID(cfg.EndpointID) || cfg.RingBytes < uint32(os.Getpagesize()) ||
 		cfg.RingBytes > DefaultRing || cfg.RingBytes&(cfg.RingBytes-1) != 0 {
 		return &StageError{"configuration", errors.New("invalid endpoint UUID or ring capacity")}
+	}
+	if cfg.QueueDepth < 0 || cfg.QueueDepth > collector.MaxQueue ||
+		(cfg.HealthInterval != 0 && (cfg.HealthInterval < time.Second || cfg.HealthInterval > 30*time.Second)) {
+		return &StageError{"configuration", errors.New("invalid queue or health interval")}
+	}
+	var queue *collector.Queue
+	if cfg.QueueDepth != 0 {
+		queue, err = collector.NewQueue(cfg.QueueDepth)
+		if err != nil {
+			return &StageError{"configuration", err}
+		}
 	}
 	var fileCgroup, networkCgroup, credentialCgroup, memoryCgroup uint64
 	var activity activityScopes
@@ -223,7 +213,23 @@ func Run(ctx context.Context, cfg Config, output func([]byte, time.Time) error, 
 	if err != nil {
 		return cleanup(err, "detach", errors.Join(closeMemory(), closeCredentials(), closeNetwork(), closeFiles(), closeLifecycle(), attached.Close()))
 	}
-	readyErr := health(Health{State: "running", SessionID: session})
+	profiles := []string{"process.exec"}
+	for _, enabled := range []struct {
+		on    bool
+		names []string
+	}{
+		{cfg.Lifecycle, []string{"process.create", "process.exit"}},
+		{fileCgroup != 0, []string{"file.open"}}, {networkCgroup != 0, []string{"network.connect"}},
+		{credentialCgroup != 0, []string{"process.credential_commit"}}, {memoryCgroup != 0, []string{"memory.protect"}},
+		{activity.ipc != 0, []string{"ipc.socketpair"}}, {activity.namespace != 0, []string{"namespace.uts_create"}},
+		{activity.module != 0, []string{"kernel.module_lifecycle"}},
+	} {
+		if enabled.on {
+			profiles = append(profiles, enabled.names...)
+		}
+	}
+	ready := Health{State: "running", SessionID: session, Platform: "linux/amd64", Profiles: profiles}
+	readyErr := health(ready)
 	var counts Counts
 	var latency *latencyStats
 	if cfg.MeasureLatency {
@@ -231,7 +237,23 @@ func Run(ctx context.Context, cfg Config, output func([]byte, time.Time) error, 
 	}
 	var runErr error
 	if readyErr == nil {
-		runErr = consume(ctx, reader, p, output, &counts, time.Time{}, latency)
+		var heartbeat func() error
+		if cfg.HealthInterval > 0 {
+			heartbeat = func() error {
+				h := ready
+				h.SampledAt = time.Now().UTC().Format(time.RFC3339Nano)
+				countsCopy := counts
+				h.Counts = &countsCopy
+				kernel, err := snapshot(obj.Counters)
+				if err != nil {
+					h.Stage, h.ErrorClass = "counters", "unavailable"
+				} else {
+					h.Kernel = kernel
+				}
+				return health(h)
+			}
+		}
+		runErr = consumeWithDelivery(ctx, reader, p, output, &counts, time.Time{}, latency, queue, cfg.HealthInterval, heartbeat)
 	} else {
 		runErr = &StageError{"diagnostics", readyErr}
 	}
@@ -243,10 +265,14 @@ func Run(ctx context.Context, cfg Config, output func([]byte, time.Time) error, 
 		if err := reader.Flush(); err != nil {
 			runErr = &StageError{"flush", err}
 		} else {
-			drainErr := consume(context.Background(), reader, p, output, &counts, deadline, latency)
+			drainErr := consumeWithDelivery(context.Background(), reader, p, output, &counts, deadline, latency, queue, 0, nil)
 			drained = drainErr == nil
 			runErr = drainErr
 		}
+	}
+	if queue != nil && queue.Len() != 0 {
+		counts.Abandoned += uint64(queue.Len())
+		queue.Reset()
 	}
 	kernel, countErr := snapshot(obj.Counters)
 	runErr = cleanup(runErr, "counters", countErr)
@@ -257,9 +283,9 @@ func Run(ctx context.Context, cfg Config, output func([]byte, time.Time) error, 
 	runErr = cleanup(runErr, "reader_close", closeReader())
 	runErr = cleanup(runErr, "objects_close", closeObjects())
 	runErr = cleanup(runErr, "cgroup_scope_close", closeScopes())
-	h := Health{State: "stopped", SessionID: session, Kernel: kernel, Counts: &counts, Reconciled: reconciled}
+	h := Health{State: "stopped", SessionID: session, Platform: ready.Platform, Profiles: profiles, Kernel: kernel, Counts: &counts, Reconciled: reconciled}
 	if latency != nil {
-		h.Latency = &latencySummary{latency.captureToReader.summary(), latency.readerToWrite.summary(), latency.clockErrors}
+		h.Latency = &latencySummary{CaptureToReader: latency.captureToReader.summary(), ReaderToWrite: latency.readerToWrite.summary(), ClockErrors: latency.clockErrors}
 	}
 	if runErr != nil {
 		h.State = "failed"
@@ -301,29 +327,67 @@ type recordReader interface {
 	SetDeadline(time.Time)
 }
 
-func consume(ctx context.Context, reader recordReader, p profile, output func([]byte, time.Time) error, c *Counts, drainEnd time.Time, latency *latencyStats) error {
+func consumeWithDelivery(ctx context.Context, reader recordReader, p profile, output collector.Output, c *Counts, drainEnd time.Time, latency *latencyStats, queue *collector.Queue, interval time.Duration, heartbeat func() error) error {
 	draining := !drainEnd.IsZero()
 	var record ringbuf.Record
-	readDeadline := time.Time{}
+	nextHeartbeat := time.Now().Add(interval)
+	write := func(item collector.Entry) error {
+		until := item.Received.Add(500 * time.Millisecond)
+		if draining && drainEnd.Before(until) {
+			until = drainEnd
+		}
+		if err := output(item.Line, until); err != nil {
+			c.WriteFailures++
+			return &StageError{"output", err}
+		}
+		c.Written++
+		if latency != nil {
+			latency.readerToWrite.record(uint64(time.Since(item.Received)))
+		}
+		return nil
+	}
+	flush := func() error {
+		abandoned, err := queue.Drain(write)
+		c.Abandoned += uint64(abandoned)
+		return err
+	}
 	for ctx.Err() == nil {
 		now := time.Now()
 		if draining && !now.Before(drainEnd) {
 			return &StageError{"drain", os.ErrDeadlineExceeded}
 		}
-		// A deadline also bounds idle-signal latency without a reader goroutine.
-		if readDeadline.IsZero() || !now.Before(readDeadline) {
-			readDeadline = now.Add(200 * time.Millisecond)
-			if draining {
-				readDeadline = drainEnd
+		if heartbeat != nil && !now.Before(nextHeartbeat) {
+			if err := heartbeat(); err != nil {
+				return &StageError{"diagnostics", err}
 			}
-			reader.SetDeadline(readDeadline)
+			nextHeartbeat = time.Now().Add(interval)
 		}
+		deadline := now.Add(200 * time.Millisecond)
+		if queue != nil && queue.Len() > 0 {
+			flushAt := queue.Oldest().Add(40 * time.Millisecond)
+			if !now.Before(flushAt) {
+				if err := flush(); err != nil {
+					return err
+				}
+			} else {
+				deadline = minTime(deadline, flushAt)
+			}
+		}
+		if draining {
+			deadline = minTime(deadline, drainEnd)
+		}
+		if heartbeat != nil {
+			deadline = minTime(deadline, nextHeartbeat)
+		}
+		reader.SetDeadline(deadline)
 		err := reader.ReadInto(&record)
 		switch {
 		case errors.Is(err, ringbuf.ErrFlushed) && draining:
+			if queue != nil {
+				return flush()
+			}
 			return nil
-		case errors.Is(err, os.ErrDeadlineExceeded) && !draining:
-			readDeadline = time.Time{}
+		case errors.Is(err, os.ErrDeadlineExceeded):
 			continue
 		case err != nil:
 			return &StageError{"ring_read", err}
@@ -353,21 +417,34 @@ func consume(ctx context.Context, reader recordReader, p profile, output func([]
 			c.ProcessingFailures++
 			return &StageError{"encode", err}
 		}
-		writeEnd := received.Add(500 * time.Millisecond)
-		if draining && drainEnd.Before(writeEnd) {
-			writeEnd = drainEnd
-		}
-		if err := output(line, writeEnd); err != nil {
-			c.WriteFailures++
-			return &StageError{"output", err}
-		}
-		c.Written++
 		if latency != nil {
 			latency.recordCapture(binary.LittleEndian.Uint64(record.RawSample[:8]), receipt, clockErr)
-			latency.readerToWrite.record(uint64(time.Since(received)))
+		}
+		item := collector.Entry{Line: line, Received: received}
+		if queue == nil {
+			if err := write(item); err != nil {
+				return err
+			}
+		} else {
+			if err := queue.Add(item); err != nil {
+				c.ProcessingFailures++
+				return &StageError{"queue", err}
+			}
+			if queue.Full() {
+				if err := flush(); err != nil {
+					return err
+				}
+			}
 		}
 	}
 	return nil
+}
+
+func minTime(a, b time.Time) time.Time {
+	if a.Before(b) {
+		return a
+	}
+	return b
 }
 
 func snapshot(m *ebpf.Map) (*KernelCounts, error) {
@@ -393,5 +470,5 @@ func snapshot(m *ebpf.Map) (*KernelCounts, error) {
 func reconcile(k KernelCounts, c Counts) bool {
 	return k.ReservationFailures <= k.Hits && k.Discarded <= k.Hits-k.ReservationFailures &&
 		k.Hits-k.ReservationFailures-k.Discarded == k.Submitted &&
-		k.Submitted == c.Read && c.Read == c.Invalid+c.ProcessingFailures+c.WriteFailures+c.Written
+		k.Submitted == c.Read && c.Read == c.Invalid+c.ProcessingFailures+c.WriteFailures+c.Written+c.Abandoned
 }

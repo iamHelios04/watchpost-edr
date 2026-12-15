@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"golang.org/x/sys/unix"
+	"helios.local/edr/internal/collector"
 	"helios.local/edr/sensors/linux/loader"
 )
 
@@ -42,6 +43,8 @@ func run(args []string) int {
 	ipc := flags.String("ipc-cgroup", "", "observe UNIX socketpairs")
 	namespaces := flags.String("namespace-cgroup", "", "observe UTS namespace creation")
 	modules := flags.String("module-cgroup", "", "observe module lifecycle phases")
+	queue := flags.Int("queue-depth", 0, "bounded user-space output queue")
+	interval := flags.Duration("health-interval", 0, "optional runtime health interval")
 	measure := flags.Bool("measure-latency", false, "report bounded lab latency summaries")
 	ring := flags.Uint("ring-bytes", loader.DefaultRing, "power-of-two ring capacity")
 	if err := flags.Parse(args); err != nil || flags.NArg() != 0 ||
@@ -59,9 +62,10 @@ func run(args []string) int {
 		return health(h)
 	}
 	output := func(b []byte, deadline time.Time) error { return pipeWrite(1, b, deadline) }
-	if err := loader.Run(ctx, loader.Config{
-		EndpointID: *endpoint, Details: *details, RingBytes: uint32(*ring), MeasureLatency: *measure, Lifecycle: *lifecycle, FileCgroup: *fileCgroup, NetworkCgroup: *networkCgroup, CredentialCgroup: *credentialCgroup, MemoryCgroup: *memoryCgroup, IPCCgroup: *ipc, NamespaceCgroup: *namespaces, ModuleCgroup: *modules,
-	}, output, report); err != nil {
+	var sensor collector.Sensor = loader.Config{
+		EndpointID: *endpoint, Details: *details, RingBytes: uint32(*ring), MeasureLatency: *measure, Lifecycle: *lifecycle, FileCgroup: *fileCgroup, NetworkCgroup: *networkCgroup, CredentialCgroup: *credentialCgroup, MemoryCgroup: *memoryCgroup, IPCCgroup: *ipc, NamespaceCgroup: *namespaces, ModuleCgroup: *modules, QueueDepth: *queue, HealthInterval: *interval,
+	}
+	if err := sensor.Run(ctx, output, report); err != nil {
 		if !terminalSent {
 			stage, class := loader.Failure(err)
 			_ = health(loader.Health{State: "failed", Stage: stage, ErrorClass: class})

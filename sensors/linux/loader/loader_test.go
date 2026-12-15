@@ -129,21 +129,21 @@ func TestNormalizationIdentity(t *testing.T) {
 func TestConsumeAndAccounting(t *testing.T) {
 	var c Counts
 	reader := &fakeReader{samples: [][]byte{[]byte("bad"), minimalRecord()}}
-	err := consume(context.Background(), reader, testProfile(false), func(b []byte, deadline time.Time) error {
+	err := consumeWithDelivery(context.Background(), reader, testProfile(false), func(b []byte, deadline time.Time) error {
 		if _, err := events.ParseLine(b); err != nil || time.Until(deadline) > 500*time.Millisecond {
 			t.Fatalf("invalid sink input: %v", err)
 		}
 		return os.ErrDeadlineExceeded
-	}, &c, time.Now().Add(time.Second), nil)
+	}, &c, time.Now().Add(time.Second), nil, nil, 0, nil)
 	if !errors.Is(err, os.ErrDeadlineExceeded) || c.Read != 2 || c.Invalid != 1 || c.WriteFailures != 1 ||
 		!reconcile(KernelCounts{Hits: 3, ReservationFailures: 1, Submitted: 2}, c) ||
 		reconcile(KernelCounts{Hits: 4, ReservationFailures: 1, Submitted: 3}, c) {
 		t.Fatalf("counts %+v, err %v", c, err)
 	}
-	if err := consume(context.Background(), &fakeReader{}, testProfile(false), nil, &c, time.Now().Add(time.Second), nil); err != nil {
+	if err := consumeWithDelivery(context.Background(), &fakeReader{}, testProfile(false), nil, &c, time.Now().Add(time.Second), nil, nil, 0, nil); err != nil {
 		t.Fatalf("clean drain: %v", err)
 	}
-	if err := consume(context.Background(), &fakeReader{}, testProfile(false), nil, &c, time.Now().Add(-time.Second), nil); !errors.Is(err, os.ErrDeadlineExceeded) {
+	if err := consumeWithDelivery(context.Background(), &fakeReader{}, testProfile(false), nil, &c, time.Now().Add(-time.Second), nil, nil, 0, nil); !errors.Is(err, os.ErrDeadlineExceeded) {
 		t.Fatalf("expired drain: %v", err)
 	}
 }
@@ -233,7 +233,7 @@ func TestObjectIntegrityNativePreflight(t *testing.T) {
 	_ExecBytes = bytes.Clone(_ExecBytes)
 	_ExecBytes[0] ^= 1
 	cfg := Config{EndpointID: "11111111-1111-4111-8111-111111111111", RingBytes: DefaultRing}
-	err := Run(context.Background(), cfg, nil, func(Health) error {
+	err := cfg.Run(context.Background(), nil, func(Health) error {
 		t.Fatal("corrupt object reported health")
 		return nil
 	})

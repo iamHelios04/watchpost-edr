@@ -3,6 +3,7 @@
 package loader
 
 import (
+	"helios.local/edr/internal/collector"
 	"math/bits"
 
 	"golang.org/x/sys/unix"
@@ -19,18 +20,8 @@ type latencyStats struct {
 	clockErrors     uint64
 }
 
-type latencySummary struct {
-	CaptureToReader distribution `json:"capture_to_reader"`
-	ReaderToWrite   distribution `json:"reader_to_write"`
-	ClockErrors     uint64       `json:"clock_errors"`
-}
-
-type distribution struct {
-	Samples       uint64 `json:"samples"`
-	MedianUpperNS uint64 `json:"median_upper_ns"`
-	P95UpperNS    uint64 `json:"p95_upper_ns"`
-	MaxNS         uint64 `json:"max_ns"`
-}
+type latencySummary = collector.LatencySummary
+type distribution = collector.Distribution
 
 func (h *histogram) record(ns uint64) {
 	h.counts[bits.Len64(ns|1)-1]++
@@ -53,7 +44,7 @@ func (h *histogram) summary() distribution {
 	if h.samples == 0 {
 		return distribution{}
 	}
-	return distribution{h.samples, h.percentile((h.samples + 1) / 2), h.percentile(h.samples - h.samples/20), h.max}
+	return distribution{Samples: h.samples, MedianUpperNS: h.percentile((h.samples + 1) / 2), P95UpperNS: h.percentile(h.samples - h.samples/20), MaxNS: h.max}
 }
 
 func (l *latencyStats) recordCapture(capture uint64, receipt unix.Timespec, clockErr error) {

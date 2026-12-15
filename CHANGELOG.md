@@ -2,6 +2,8 @@
 
 ## Unreleased • 2026-12-15
 
+- Added the shared collector contract, optional bounded output queue and opt-in live health snapshots.
+
 - Added cgroup-scoped IPC socketpair and UTS namespace observations. Added scoped module lifecycle hooks with positive runtime verification pending an approved disposable Ubuntu VM.
 
 - Added cgroup-scoped successful Linux memory protection requests with lengths and requested flags.

@@ -62,6 +62,10 @@ Exercise read-only and no-access requests on a synthetic anonymous page. Verify 
 
 Verify scoped socketpair types and resulting UTS namespace inode against a disposable child, with failure and out-of-scope controls. Verify module phase ABI and attachment independently. Actual module loads and unloads require explicit approval in a disposable Ubuntu VM.
 
+## Portable delivery
+
+Check FIFO ordering, capacity and loss categories. Exercise failed writes, idle flushing, periodic snapshots and durable accounting separately.
+
 ## Later gates
 
 - Verify additional kernel versions, native provider compatibility and new process, file, network, credential, memory, kernel, IPC and container telemetry only as implemented. Test source semantics and failure modes independently.
