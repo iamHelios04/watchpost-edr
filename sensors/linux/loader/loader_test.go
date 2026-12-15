@@ -438,3 +438,35 @@ func TestCredentialRecord(t *testing.T) {
 		t.Fatal("accepted unchanged values")
 	}
 }
+
+func TestMemoryRecordAndZeroProtection(t *testing.T) {
+	b := make([]byte, memoryRecordSize)
+	binary.LittleEndian.PutUint64(b[8:16], 9)
+	binary.LittleEndian.PutUint64(b[24:32], 4096)
+	binary.LittleEndian.PutUint32(b[32:36], 48)
+	binary.LittleEndian.PutUint16(b[40:42], 1)
+	binary.LittleEndian.PutUint16(b[42:44], memoryRecordSize)
+	o, err := decodeMemory(b, 9)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e, _, err := testProfile(false).normalizeMemory(o, time.Unix(100, 0), bytes.NewReader(make([]byte, 16)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	line, err := e.Line()
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := events.ParseLine(line)
+	if err != nil || *got.Memory.RequestedProtection != 0 || got.Memory.Length != "4096" {
+		t.Fatalf("invalid zero-protection roundtrip: %+v, %v", got.Memory, err)
+	}
+	if _, err := decodeMemory(b, 10); err == nil {
+		t.Fatal("accepted wrong scope")
+	}
+	b[55] = 1
+	if _, err := decodeMemory(b, 9); err == nil {
+		t.Fatal("accepted nonzero padding")
+	}
+}

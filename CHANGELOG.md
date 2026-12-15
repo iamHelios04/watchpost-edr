@@ -2,6 +2,8 @@
 
 ## Unreleased • 2026-12-15
 
+- Added cgroup-scoped successful Linux memory protection requests with lengths and requested flags.
+
 - Added scoped real/effective UID, GID and capability changes at the Linux credential commit boundary.
 
 - Added optional cgroup-scoped IPv4 and IPv6 stream connect telemetry and verified it in a temporary network namespace.

@@ -63,6 +63,10 @@ One illustrative off/on pair used 15 sequential true launches per arm, with deta
 
 The later ancestry build repeated the 15-launch off/on pair. Host CPU was 11.579% off and 12.256% on. Peak collector RSS was 40,210,432 bytes and collector CPU was 0.333% of one core. It emitted 45 controlled events without recorded loss. The 256-byte native record and stable parent key produced 42,758 event bytes. Capture-to-reader p95 upper bound was 0.524 ms and reader-to-write p95 upper bound was 1.049 ms. This is a separate short trial for the new artifact.
 
+## Scoped memory smoke measurement
+
+The two-event test peaked at 37,736,448 bytes RSS. No throughput estimate is available. [Native evidence](docs/development/linux-memory.md)
+
 ## Scoped credential smoke measurement
 
 The verified credential session peaked at 39,600,128 bytes RSS with two matched records and no observed loss. [Native evidence](docs/development/linux-credentials.md)

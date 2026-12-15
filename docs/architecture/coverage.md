@@ -1,6 +1,6 @@
 # Event coverage registry
 
-The current sensor covers six event types on one verified lab configuration. Record a native source, field semantics, tests and cost for each additional profile.
+The current sensor covers seven event types on one verified lab configuration. Record a native source, field semantics, tests and cost for each additional profile.
 
 | Attribute | Linux successful exec |
 | --- | --- |

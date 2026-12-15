@@ -35,6 +35,7 @@ type Config struct {
 	FileCgroup       string
 	NetworkCgroup    string
 	CredentialCgroup string
+	MemoryCgroup     string
 }
 
 type Health struct {
@@ -70,7 +71,7 @@ func Run(ctx context.Context, cfg Config, output func([]byte, time.Time) error, 
 		cfg.RingBytes > DefaultRing || cfg.RingBytes&(cfg.RingBytes-1) != 0 {
 		return &StageError{"configuration", errors.New("invalid endpoint UUID or ring capacity")}
 	}
-	var fileCgroup, networkCgroup, credentialCgroup uint64
+	var fileCgroup, networkCgroup, credentialCgroup, memoryCgroup uint64
 	scopes := []struct {
 		path, stage string
 		id          *uint64
@@ -79,6 +80,7 @@ func Run(ctx context.Context, cfg Config, output func([]byte, time.Time) error, 
 		{path: cfg.FileCgroup, stage: "file_scope", id: &fileCgroup},
 		{path: cfg.NetworkCgroup, stage: "network_scope", id: &networkCgroup},
 		{path: cfg.CredentialCgroup, stage: "credential_scope", id: &credentialCgroup},
+		{path: cfg.MemoryCgroup, stage: "memory_scope", id: &memoryCgroup},
 	}
 	closeScopes := func() error {
 		var err error
@@ -110,8 +112,8 @@ func Run(ctx context.Context, cfg Config, output func([]byte, time.Time) error, 
 	if err != nil {
 		return &StageError{"sensor_version", err}
 	}
-	p := profile{details: cfg.Details, lifecycle: cfg.Lifecycle, fileCgroup: fileCgroup, networkCgroup: networkCgroup, credentialCgroup: credentialCgroup, endpoint: cfg.EndpointID, session: session, sensor: version}
-	if cfg.Details || cfg.Lifecycle || fileCgroup != 0 || networkCgroup != 0 || credentialCgroup != 0 {
+	p := profile{details: cfg.Details, lifecycle: cfg.Lifecycle, fileCgroup: fileCgroup, networkCgroup: networkCgroup, credentialCgroup: credentialCgroup, memoryCgroup: memoryCgroup, endpoint: cfg.EndpointID, session: session, sensor: version}
+	if cfg.Details || cfg.Lifecycle || fileCgroup != 0 || networkCgroup != 0 || credentialCgroup != 0 || memoryCgroup != 0 {
 		boot, err := readSmall("/proc/sys/kernel/random/boot_id", 128)
 		p.boot = strings.TrimSpace(boot)
 		if err != nil || !events.ValidUUID(p.boot) {
@@ -205,6 +207,13 @@ func Run(ctx context.Context, cfg Config, output func([]byte, time.Time) error, 
 			return cleanup(err, "detach", errors.Join(closeNetwork(), closeFiles(), closeLifecycle(), attached.Close()))
 		}
 	}
+	closeMemory := func() error { return nil }
+	if memoryCgroup != 0 {
+		closeMemory, err = attachMemory(kernelBTF, &obj, cfg.RingBytes, memoryCgroup)
+		if err != nil {
+			return cleanup(err, "detach", errors.Join(closeCredentials(), closeNetwork(), closeFiles(), closeLifecycle(), attached.Close()))
+		}
+	}
 	readyErr := health(Health{State: "running", SessionID: session})
 	var counts Counts
 	var latency *latencyStats
@@ -217,7 +226,7 @@ func Run(ctx context.Context, cfg Config, output func([]byte, time.Time) error, 
 	} else {
 		runErr = &StageError{"diagnostics", readyErr}
 	}
-	detachErr := errors.Join(closeCredentials(), closeNetwork(), closeFiles(), closeLifecycle(), attached.Close())
+	detachErr := errors.Join(closeMemory(), closeCredentials(), closeNetwork(), closeFiles(), closeLifecycle(), attached.Close())
 	runErr = cleanup(runErr, "detach", detachErr)
 	drained := false
 	if runErr == nil {

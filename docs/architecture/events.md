@@ -32,6 +32,10 @@ Format 0.6 adds category network, type network.connect, action connect, outcome 
 
 Format 0.7 adds process.credential_commit with action commit_credentials and outcome observed. The credentials object carries before and next numeric values at the commit boundary. The profile reports the task's cgroup and process lifetime key when available. [Native evidence](../development/linux-credentials.md)
 
+## Scoped memory profile
+
+Format 0.8 adds memory.protect with category memory, action protect and outcome success. The requested protection bitmask and length describe the original request. [Native evidence](../development/linux-memory.md)
+
 ## Process details
 
 | Optional field | Source and bounds |

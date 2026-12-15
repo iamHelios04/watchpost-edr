@@ -54,6 +54,10 @@ Verify successful IPv4 and IPv6 stream connects, numeric address, port, source, 
 
 Compare both commit snapshots with a synthetic child's independently read UID, GID and capability state. Verify unchanged and out-of-scope controls, malformed records, loss and teardown.
 
+## Scoped memory protection
+
+Exercise read-only and no-access requests on a synthetic anonymous page. Verify lengths, flags, cgroup, failed and zero-length controls, loss and cleanup.
+
 ## Later gates
 
 - Verify additional kernel versions, native provider compatibility and new process, file, network, credential, memory, kernel, IPC and container telemetry only as implemented. Test source semantics and failure modes independently.

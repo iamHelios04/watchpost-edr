@@ -14,9 +14,9 @@ import (
 )
 
 type profile struct {
-	details, lifecycle                          bool
-	fileCgroup, networkCgroup, credentialCgroup uint64
-	endpoint, session, boot, sensor             string
+	details, lifecycle                                        bool
+	fileCgroup, networkCgroup, credentialCgroup, memoryCgroup uint64
+	endpoint, session, boot, sensor                           string
 }
 
 func (p profile) newEvent(pid uint32, monotonic uint64, received time.Time, random io.Reader) (events.Event, error) {
@@ -151,6 +151,14 @@ func (p profile) decodeAndNormalize(b []byte, received time.Time, random io.Read
 			return events.Event{}, 0, false, errInvalidRecord
 		}
 		e, missing, err := p.normalizeCredentials(o, received, random)
+		return e, missing, false, err
+	}
+	if len(b) == memoryRecordSize {
+		o, err := decodeMemory(b, p.memoryCgroup)
+		if err != nil {
+			return events.Event{}, 0, false, errInvalidRecord
+		}
+		e, missing, err := p.normalizeMemory(o, received, random)
 		return e, missing, false, err
 	}
 	o, err := decode(b, p.details)

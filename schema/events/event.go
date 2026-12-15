@@ -23,6 +23,7 @@ const (
 	FileVersion       = "0.5"
 	NetworkVersion    = "0.6"
 	CredentialVersion = "0.7"
+	MemoryVersion     = "0.8"
 	MaxLine           = 4096
 	ExecSource        = "linux.sched.sched_process_exec"
 	CreationSource    = "linux.sched.sched_process_fork"
@@ -30,6 +31,7 @@ const (
 	FileSource        = "linux.vfs.do_filp_open"
 	NetworkSource     = "linux.inet_stream_connect"
 	CredentialSource  = "linux.credentials.commit_creds"
+	MemorySource      = "linux.memory.do_mprotect_pkey"
 )
 
 type Event struct {
@@ -46,6 +48,7 @@ type Event struct {
 	Time          CaptureTime           `json:"time"`
 	Host          Host                  `json:"host"`
 	Process       Process               `json:"process"`
+	Memory        *Memory               `json:"memory,omitempty"`
 	Credentials   *CredentialTransition `json:"credentials,omitempty"`
 	Network       *Network              `json:"network,omitempty"`
 	File          *File                 `json:"file,omitempty"`
@@ -73,6 +76,18 @@ type Process struct {
 	ParentEntityID string  `json:"parent_entity_id,omitempty"`
 	Name           string  `json:"name,omitempty"`
 	ExecFilename   string  `json:"exec_filename,omitempty"`
+}
+
+type Memory struct {
+	Length              string  `json:"length"`
+	RequestedProtection *uint32 `json:"requested_protection"`
+}
+
+func ValidMemoryProtection(protection uint32) bool {
+	const rwx = 7
+	const growDown = 0x01000000
+	const growUp = 0x02000000
+	return protection & ^uint32(rwx|growDown|growUp) == 0 && protection&(growDown|growUp) != (growDown|growUp)
 }
 
 type CredentialTransition struct {
@@ -189,7 +204,8 @@ func (e Event) Validate() error {
 		return errors.New("unsupported platform profile")
 	}
 	credentialCommit := e.Type == "process.credential_commit"
-	scoped := e.Type == "file.open" || e.Type == "network.connect" || credentialCommit
+	memoryProtect := e.Type == "memory.protect"
+	scoped := e.Type == "file.open" || e.Type == "network.connect" || credentialCommit || memoryProtect
 	if scoped {
 		cgroup, err := strconv.ParseUint(e.Extensions.Linux.CgroupID, 10, 64)
 		if err != nil || cgroup == 0 || strconv.FormatUint(cgroup, 10) != e.Extensions.Linux.CgroupID {
@@ -200,6 +216,16 @@ func (e Event) Validate() error {
 	}
 	if (e.File != nil) != (e.Type == "file.open") || (e.Network != nil) != (e.Type == "network.connect") {
 		return errors.New("incorrect source-specific fields")
+	}
+	if (e.Memory != nil) != memoryProtect {
+		return errors.New("incorrect memory fields")
+	}
+	if memory := e.Memory; memory != nil {
+		size, err := strconv.ParseUint(memory.Length, 10, 64)
+		if err != nil || size == 0 || strconv.FormatUint(size, 10) != memory.Length ||
+			memory.RequestedProtection == nil || !ValidMemoryProtection(*memory.RequestedProtection) {
+			return errors.New("invalid memory request")
+		}
 	}
 	if (e.Credentials != nil) != credentialCommit {
 		return errors.New("incorrect credential fields")
@@ -289,6 +315,10 @@ func (e Event) validClassification(minor uint64) bool {
 		return minor >= 6 && e.Category == "network" && e.Action == "connect" &&
 			e.Outcome == "success" && e.Source == NetworkSource
 	}
+	if e.Type == "memory.protect" {
+		return minor >= 8 && e.Category == "memory" && e.Action == "protect" &&
+			e.Outcome == "success" && e.Source == MemorySource
+	}
 	if e.Category != "process" {
 		return false
 	}
@@ -331,7 +361,7 @@ func (e Event) availability(path string, present bool) error {
 }
 
 func (e Event) Line() ([]byte, error) {
-	if e.SchemaVersion != Version && e.SchemaVersion != LifecycleVersion && e.SchemaVersion != AncestryVersion && e.SchemaVersion != FileVersion && e.SchemaVersion != NetworkVersion && e.SchemaVersion != CredentialVersion {
+	if e.SchemaVersion != Version && e.SchemaVersion != LifecycleVersion && e.SchemaVersion != AncestryVersion && e.SchemaVersion != FileVersion && e.SchemaVersion != NetworkVersion && e.SchemaVersion != CredentialVersion && e.SchemaVersion != MemoryVersion {
 		return nil, errors.New("cannot emit another schema version")
 	}
 	if err := e.Validate(); err != nil {
