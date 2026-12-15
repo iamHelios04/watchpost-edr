@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/cilium/ebpf"
 	"github.com/cilium/ebpf/btf"
 	"github.com/cilium/ebpf/link"
 )
@@ -29,13 +28,7 @@ func attachLifecycle(types *btf.Spec, obj *execObjects, ring uint32) (func() err
 	}
 	spec.Maps[lifeMapEvents].MaxEntries = ring
 	var programs lifePrograms
-	if err = spec.LoadAndAssign(&programs, &ebpf.CollectionOptions{
-		Programs: ebpf.ProgramOptions{KernelTypes: types},
-		MapReplacements: map[string]*ebpf.Map{
-			lifeMapEvents:   obj.Events,
-			lifeMapCounters: obj.Counters,
-		},
-	}); err != nil {
+	if err = spec.LoadAndAssign(&programs, obj.sharedOptions(types)); err != nil {
 		return nil, &StageError{"lifecycle_load", err}
 	}
 	closePrograms := func() error {

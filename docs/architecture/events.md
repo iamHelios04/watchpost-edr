@@ -20,6 +20,10 @@ One UTF-8 JSON object per LF-terminated line. A portable envelope carries identi
 
 Format 0.3 adds `process.create` and `process.exit`. A creation uses action create, outcome success and source `linux.sched.sched_process_fork`. An exit uses action exit, outcome observed and source `linux.taskstats_exit`. Observed refers to the last-thread exit path and supplies no application status. Lifecycle events supply the group-scoped process key when available and exclude executable details. Minimized exec still uses 0.2. Creation and detailed exec may use 0.4 to carry the optional stable parent key. Readers must understand the new profile to interpret it. See [lifecycle sources](linux-lifecycle.md).
 
+## Scoped file profile
+
+Format 0.5 adds category file, type file.open, action open, outcome success and source linux.vfs.do_filp_open. The event identifies the observed successful regular-file object open in the named kernel helper. File data includes the inode as a canonical decimal string, device major and minor numbers, and access as read, write or read_write. The cgroup ID is a canonical decimal string under extensions.linux. Neither the cgroup name nor file path is captured. See [native file scope](../development/linux-files.md).
+
 ## Process details
 
 | Optional field | Source and bounds |

@@ -19,10 +19,12 @@ const (
 	Version           = "0.2"
 	LifecycleVersion  = "0.3"
 	AncestryVersion   = "0.4"
+	FileVersion       = "0.5"
 	MaxLine           = 4096
 	ExecSource        = "linux.sched.sched_process_exec"
 	CreationSource    = "linux.sched.sched_process_fork"
 	TerminationSource = "linux.taskstats_exit"
+	FileSource        = "linux.vfs.do_filp_open"
 )
 
 type Event struct {
@@ -39,6 +41,7 @@ type Event struct {
 	Time          CaptureTime       `json:"time"`
 	Host          Host              `json:"host"`
 	Process       Process           `json:"process"`
+	File          *File             `json:"file,omitempty"`
 	User          *User             `json:"user,omitempty"`
 	Extensions    Extensions        `json:"extensions"`
 	FieldStatus   map[string]string `json:"field_status"`
@@ -65,6 +68,13 @@ type Process struct {
 	ExecFilename   string  `json:"exec_filename,omitempty"`
 }
 
+type File struct {
+	Inode       string  `json:"inode"`
+	DeviceMajor *uint32 `json:"device_major"`
+	DeviceMinor *uint32 `json:"device_minor"`
+	Access      string  `json:"access"`
+}
+
 type User struct {
 	UID *uint32 `json:"uid"`
 	GID *uint32 `json:"gid"`
@@ -78,6 +88,7 @@ type Linux struct {
 	Version   string `json:"version"`
 	PIDScope  string `json:"pid_scope"`
 	UserScope string `json:"user_scope,omitempty"`
+	CgroupID  string `json:"cgroup_id,omitempty"`
 }
 
 func NewUUID(random io.Reader) (string, error) {
@@ -121,7 +132,7 @@ func (e Event) Validate() error {
 		(e.Host.EndpointID != "" && !ValidUUID(e.Host.EndpointID)) {
 		return errors.New("invalid identifiers")
 	}
-	if e.Category != "process" || !e.validClassification(v) || !Text(e.SensorVersion, 128) {
+	if !e.validClassification(v) || !Text(e.SensorVersion, 128) {
 		return errors.New("invalid event classification or source")
 	}
 	t, err := time.Parse(time.RFC3339Nano, e.ObservedAt)
@@ -136,6 +147,21 @@ func (e Event) Validate() error {
 	if e.Host.OS != "linux" || e.Host.Arch != "amd64" ||
 		e.Extensions.Linux.Version != "1" || e.Extensions.Linux.PIDScope != "initial_pid_namespace" {
 		return errors.New("unsupported platform profile")
+	}
+	if e.Type == "file.open" {
+		cgroup, cgroupErr := strconv.ParseUint(e.Extensions.Linux.CgroupID, 10, 64)
+		if e.File == nil || cgroupErr != nil || cgroup == 0 || strconv.FormatUint(cgroup, 10) != e.Extensions.Linux.CgroupID {
+			return errors.New("invalid file scope")
+		}
+		file := e.File
+		ino, err := strconv.ParseUint(file.Inode, 10, 64)
+		if err != nil || ino == 0 || strconv.FormatUint(ino, 10) != file.Inode ||
+			file.DeviceMajor == nil || file.DeviceMinor == nil || *file.DeviceMajor > 4095 || *file.DeviceMinor > 1048575 ||
+			(file.Access != "read" && file.Access != "write" && file.Access != "read_write") {
+			return errors.New("invalid file identity or access")
+		}
+	} else if e.File != nil || e.Extensions.Linux.CgroupID != "" {
+		return errors.New("unexpected file fields")
 	}
 	p := e.Process
 	if p.PID == 0 || p.PID > math.MaxInt32 ||
@@ -163,11 +189,11 @@ func (e Event) Validate() error {
 			return err
 		}
 	}
-	if p.ParentEntityID != "" && (v < 4 || e.Type == "process.exit" || e.Host.EndpointID == "" ||
+	if p.ParentEntityID != "" && (v < 4 || (e.Type != "process.exec" && e.Type != "process.create") || e.Host.EndpointID == "" ||
 		p.PPID == nil || *p.PPID == 0 || !lowerHex(p.ParentEntityID, 64)) {
 		return errors.New("invalid stable parent identity")
 	}
-	if v >= 4 && e.Type != "process.exit" {
+	if v >= 4 && (e.Type == "process.exec" || e.Type == "process.create") {
 		if err := e.availability("process.parent_entity_id", p.ParentEntityID != ""); err != nil {
 			return err
 		}
@@ -189,6 +215,13 @@ func (e Event) Validate() error {
 }
 
 func (e Event) validClassification(minor uint64) bool {
+	if e.Type == "file.open" {
+		return minor >= 5 && e.Category == "file" && e.Action == "open" &&
+			e.Outcome == "success" && e.Source == FileSource
+	}
+	if e.Category != "process" {
+		return false
+	}
 	switch e.Type {
 	case "process.exec":
 		return e.Action == "exec" && e.Outcome == "success" && e.Source == ExecSource
@@ -226,7 +259,7 @@ func (e Event) availability(path string, present bool) error {
 }
 
 func (e Event) Line() ([]byte, error) {
-	if e.SchemaVersion != Version && e.SchemaVersion != LifecycleVersion && e.SchemaVersion != AncestryVersion {
+	if e.SchemaVersion != Version && e.SchemaVersion != LifecycleVersion && e.SchemaVersion != AncestryVersion && e.SchemaVersion != FileVersion {
 		return nil, errors.New("cannot emit another schema version")
 	}
 	if err := e.Validate(); err != nil {

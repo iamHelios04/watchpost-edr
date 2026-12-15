@@ -1,6 +1,6 @@
 # HELIOS EDR
 
-HELIOS is a private endpoint security project. The initial Layer 1 artifact is a bounded, audit-only Linux amd64 lab sensor for successful process image replacement. The opt-in `-process-lifecycle` profile adds process creation and last-thread termination on the verified kernel. See [progress](PROGRESS.md), [verification](TEST_PLAN.md) and [scope](ARCHITECTURE.md).
+HELIOS is a private endpoint security project. The initial Layer 1 artifact is a bounded, audit-only Linux amd64 lab sensor for successful process image replacement. The opt-in `-process-lifecycle` profile adds process creation and last-thread termination on the verified kernel. The opt-in `-file-cgroup` lab profile observes regular-file opens in one existing non-root cgroup v2 scope. See [progress](PROGRESS.md), [verification](TEST_PLAN.md) and [scope](ARCHITECTURE.md).
 
 ## Build as the development user
 

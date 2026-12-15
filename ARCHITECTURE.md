@@ -30,6 +30,8 @@ M1 uses a foreground C eBPF sensor at sched_process_exec. It submits a fixed rec
 
 The [observed parent edge](docs/development/linux-ancestry.md) links detailed exec and creation to the parent process lifetime when verified. The [optional process lifecycle profile](docs/architecture/linux-lifecycle.md) adds distinct process creation and last-thread termination sources that share the existing bounded ring, Go reader and terminal accounting.
 
+The [scoped file-open profile](docs/development/linux-files.md) collects file device, inode and access mode without file paths or contents. It shares the bounded reader and health accounting.
+
 ## Deployment and trust
 
 Treat host-derived strings and incoming records as untrusted. Privileged collection is a narrow trust boundary. Start with a short-lived approved lab run. Evaluate a separate loader and restricted worker before unattended deployment. Do not expose control sockets in M1.

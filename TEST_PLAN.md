@@ -42,6 +42,10 @@ Exercise fork without exec, failed exec, successful exec, ordinary threaded exit
 
 Verify process and parent keys across controlled reparenting and synthetic PID reuse. Check distinct IDs for reused parent PIDs with different start times and reject parent keys without a verified parent PID. Rerun exec and lifecycle regressions.
 
+## Scoped file increment
+
+Independently verify read, write and read/write regular-file opens, inode and filesystem device, PID and scope. Require no matching events from outside the cgroup, failed opens, directories or O_PATH handles. Verify versioned decoding, missing and out-of-scope inputs, shared delivery, resource sampling and teardown.
+
 ## Later gates
 
 - Verify additional kernel versions, native provider compatibility and new process, file, network, credential, memory, kernel, IPC and container telemetry only as implemented. Test source semantics and failure modes independently.

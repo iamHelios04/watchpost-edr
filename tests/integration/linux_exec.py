@@ -28,7 +28,7 @@ def check(condition, reason):
 
 
 class Session:
-    def __init__(self, binary, *, details=False, ring=262144, duration=30, small_pipe=False, measure=False, lifecycle=False):
+    def __init__(self, binary, *, details=False, ring=262144, duration=30, small_pipe=False, measure=False, lifecycle=False, file_cgroup=""):
         args = ["/usr/bin/setpriv", "--no-new-privs", "--bounding-set=" + CAPS, binary,
                 "-endpoint-id", ENDPOINT, "-duration", f"{duration}s", "-ring-bytes", str(ring)]
         if details:
@@ -37,6 +37,8 @@ class Session:
             args.append("-measure-latency")
         if lifecycle:
             args.append("-process-lifecycle")
+        if file_cgroup:
+            args.extend(["-file-cgroup", file_cgroup])
         self.proc = subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         self.selector = selectors.DefaultSelector()
         self.buffers = {"out": b"", "err": b""}

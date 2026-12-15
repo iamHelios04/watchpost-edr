@@ -325,3 +325,46 @@ func TestStableParentAndPIDReuse(t *testing.T) {
 		t.Fatal("parent identity without parent PID was accepted")
 	}
 }
+
+func TestFileABIAndScope(t *testing.T) {
+	b := make([]byte, fileRecordSize)
+	binary.LittleEndian.PutUint64(b[:8], 12)
+	binary.LittleEndian.PutUint64(b[8:16], 831)
+	binary.LittleEndian.PutUint64(b[16:24], 39)
+	binary.LittleEndian.PutUint64(b[24:32], 92)
+	binary.LittleEndian.PutUint32(b[32:36], 51)
+	binary.LittleEndian.PutUint32(b[36:40], 8<<20|1)
+	binary.LittleEndian.PutUint16(b[40:42], 1)
+	binary.LittleEndian.PutUint16(b[42:44], fileRecordSize)
+	b[44], b[45] = 2, 1
+	o, err := decodeFile(b, 39)
+	if err != nil || o.access != 2 {
+		t.Fatalf("decode %+v: %v", o, err)
+	}
+	p := testProfile(false)
+	e, missing, err := p.normalizeFile(o, time.Unix(1000, 0), bytes.NewReader(make([]byte, 16)))
+	if err != nil || missing != 0 || e.Process.EntityID == "" || e.File.Access != "read_write" ||
+		*e.File.DeviceMajor != 8 || *e.File.DeviceMinor != 1 {
+		t.Fatalf("normalize %+v, %d: %v", e, missing, err)
+	}
+	line, err := e.Line()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := events.ParseLine(line); err != nil || got.File.Inode != "831" {
+		t.Fatalf("roundtrip %+v: %v", got, err)
+	}
+	if _, err := decodeFile(b, 40); err == nil {
+		t.Fatal("out-of-scope file record accepted")
+	}
+	b[46] = 1
+	if _, err := decodeFile(b, 39); err == nil {
+		t.Fatal("nonzero file padding accepted")
+	}
+	for _, name := range []string{".", "..", "/sys/fs/cgroup"} {
+		if f, _, err := openFileCgroup(name); err == nil {
+			f.Close()
+			t.Fatalf("out-of-scope cgroup path accepted: %q", name)
+		}
+	}
+}

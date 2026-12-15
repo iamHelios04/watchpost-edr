@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"io"
@@ -31,6 +32,7 @@ type Config struct {
 	RingBytes      uint32
 	MeasureLatency bool
 	Lifecycle      bool
+	FileCgroup     string
 }
 
 type Health struct {
@@ -66,6 +68,24 @@ func Run(ctx context.Context, cfg Config, output func([]byte, time.Time) error, 
 		cfg.RingBytes > DefaultRing || cfg.RingBytes&(cfg.RingBytes-1) != 0 {
 		return &StageError{"configuration", errors.New("invalid endpoint UUID or ring capacity")}
 	}
+	var fileCgroup uint64
+	var scope *os.File
+	closeScope := func() error {
+		if scope == nil {
+			return nil
+		}
+		err := scope.Close()
+		scope = nil
+		return err
+	}
+	defer func() { err = cleanup(err, "file_scope_close", closeScope()) }()
+	if cfg.FileCgroup != "" {
+		cgroup, id, err := openFileCgroup(cfg.FileCgroup)
+		if err != nil {
+			return &StageError{"file_scope", err}
+		}
+		fileCgroup, scope = id, cgroup
+	}
 	session, err := events.NewUUID(rand.Reader)
 	if err != nil {
 		return &StageError{"identity", err}
@@ -74,8 +94,8 @@ func Run(ctx context.Context, cfg Config, output func([]byte, time.Time) error, 
 	if err != nil {
 		return &StageError{"sensor_version", err}
 	}
-	p := profile{details: cfg.Details, lifecycle: cfg.Lifecycle, endpoint: cfg.EndpointID, session: session, sensor: version}
-	if cfg.Details || cfg.Lifecycle {
+	p := profile{details: cfg.Details, lifecycle: cfg.Lifecycle, fileCgroup: fileCgroup, endpoint: cfg.EndpointID, session: session, sensor: version}
+	if cfg.Details || cfg.Lifecycle || fileCgroup != 0 {
 		boot, err := readSmall("/proc/sys/kernel/random/boot_id", 128)
 		p.boot = strings.TrimSpace(boot)
 		if err != nil || !events.ValidUUID(p.boot) {
@@ -148,6 +168,13 @@ func Run(ctx context.Context, cfg Config, output func([]byte, time.Time) error, 
 			return cleanup(err, "detach", attached.Close())
 		}
 	}
+	closeFiles := func() error { return nil }
+	if fileCgroup != 0 {
+		closeFiles, err = attachFiles(kernelBTF, &obj, cfg.RingBytes, fileCgroup)
+		if err != nil {
+			return cleanup(err, "detach", errors.Join(closeLifecycle(), attached.Close()))
+		}
+	}
 	readyErr := health(Health{State: "running", SessionID: session})
 	var counts Counts
 	var latency *latencyStats
@@ -160,7 +187,7 @@ func Run(ctx context.Context, cfg Config, output func([]byte, time.Time) error, 
 	} else {
 		runErr = &StageError{"diagnostics", readyErr}
 	}
-	detachErr := errors.Join(closeLifecycle(), attached.Close())
+	detachErr := errors.Join(closeFiles(), closeLifecycle(), attached.Close())
 	runErr = cleanup(runErr, "detach", detachErr)
 	drained := false
 	if runErr == nil {
@@ -181,6 +208,7 @@ func Run(ctx context.Context, cfg Config, output func([]byte, time.Time) error, 
 	}
 	runErr = cleanup(runErr, "reader_close", closeReader())
 	runErr = cleanup(runErr, "objects_close", closeObjects())
+	runErr = cleanup(runErr, "file_scope_close", closeScope())
 	h := Health{State: "stopped", SessionID: session, Kernel: kernel, Counts: &counts, Reconciled: reconciled}
 	if latency != nil {
 		h.Latency = &latencySummary{latency.captureToReader.summary(), latency.readerToWrite.summary(), latency.clockErrors}
@@ -259,18 +287,17 @@ func consume(ctx context.Context, reader recordReader, p profile, output func([]
 			clockErr = unix.ClockGettime(unix.CLOCK_MONOTONIC, &receipt)
 		}
 		c.Read++
-		o, err := decode(record.RawSample, p.details)
-		if err != nil || !p.lifecycle && o.flags&kindBits != 0 {
+		event, missing, longName, err := p.decodeAndNormalize(record.RawSample, received, rand.Reader)
+		if errors.Is(err, errInvalidRecord) {
 			c.Invalid++
 			continue
 		}
-		event, missing, err := p.normalize(o, received, rand.Reader)
 		if err != nil {
 			c.ProcessingFailures++
 			return &StageError{"normalize", err}
 		}
 		c.UnavailableFields += missing
-		if o.flags&filenameTooLong != 0 {
+		if longName {
 			c.FilenameTooLong++
 		}
 		line, err := event.Line()
@@ -288,7 +315,7 @@ func consume(ctx context.Context, reader recordReader, p profile, output func([]
 		}
 		c.Written++
 		if latency != nil {
-			latency.recordCapture(o.monotonic, receipt, clockErr)
+			latency.recordCapture(binary.LittleEndian.Uint64(record.RawSample[:8]), receipt, clockErr)
 			latency.readerToWrite.record(uint64(time.Since(received)))
 		}
 	}

@@ -4,6 +4,7 @@ package loader
 
 import (
 	"crypto/sha256"
+	"errors"
 	"fmt"
 	"io"
 	"strconv"
@@ -14,24 +15,32 @@ import (
 
 type profile struct {
 	details, lifecycle              bool
+	fileCgroup                      uint64
 	endpoint, session, boot, sensor string
 }
 
-func (p profile) normalize(o observation, received time.Time, random io.Reader) (events.Event, uint64, error) {
+func (p profile) newEvent(pid uint32, monotonic uint64, received time.Time, random io.Reader) (events.Event, error) {
 	eventID, err := events.NewUUID(random)
 	if err != nil {
-		return events.Event{}, 0, err
+		return events.Event{}, err
 	}
-	e := events.Event{
+	return events.Event{
 		SchemaVersion: events.Version, EventID: eventID, SessionID: p.session,
 		Category: "process", Type: "process.exec", Action: "exec", Outcome: "success",
 		Source: events.ExecSource, SensorVersion: p.sensor,
 		ObservedAt:  received.UTC().Format(time.RFC3339Nano),
-		Time:        events.CaptureTime{MonotonicNS: strconv.FormatUint(o.monotonic, 10), Clock: "CLOCK_MONOTONIC", Quality: "monotonic_only"},
+		Time:        events.CaptureTime{MonotonicNS: strconv.FormatUint(monotonic, 10), Clock: "CLOCK_MONOTONIC", Quality: "monotonic_only"},
 		Host:        events.Host{OS: "linux", Arch: "amd64", EndpointID: p.endpoint},
-		Process:     events.Process{PID: o.pid},
+		Process:     events.Process{PID: pid},
 		Extensions:  events.Extensions{Linux: events.Linux{Version: "1", PIDScope: "initial_pid_namespace"}},
 		FieldStatus: make(map[string]string, 6),
+	}, nil
+}
+
+func (p profile) normalize(o observation, received time.Time, random io.Reader) (events.Event, uint64, error) {
+	e, err := p.newEvent(o.pid, o.monotonic, received, random)
+	if err != nil {
+		return events.Event{}, 0, err
 	}
 	if o.flags&kindBits != 0 {
 		return p.normalizeLifecycle(e, o)
@@ -115,4 +124,23 @@ func (p profile) setParent(e *events.Event, o observation) uint64 {
 		}
 	}
 	return missing
+}
+
+var errInvalidRecord = errors.New("invalid native record")
+
+func (p profile) decodeAndNormalize(b []byte, received time.Time, random io.Reader) (events.Event, uint64, bool, error) {
+	if len(b) == fileRecordSize {
+		o, err := decodeFile(b, p.fileCgroup)
+		if err != nil {
+			return events.Event{}, 0, false, errInvalidRecord
+		}
+		e, missing, err := p.normalizeFile(o, received, random)
+		return e, missing, false, err
+	}
+	o, err := decode(b, p.details)
+	if err != nil || (!p.lifecycle && o.flags&kindBits != 0) {
+		return events.Event{}, 0, false, errInvalidRecord
+	}
+	e, missing, err := p.normalize(o, received, random)
+	return e, missing, o.flags&filenameTooLong != 0, err
 }

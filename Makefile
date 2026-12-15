@@ -7,7 +7,7 @@ export CGO_ENABLED = 0
 .PHONY: generate test build verify
 generate:
 	$(GO) generate ./sensors/linux/loader
-	sha256sum sensors/linux/loader/exec_bpfel.o
+	sha256sum sensors/linux/loader/*_bpfel.o
 
 test:
 	$(GO) test ./...

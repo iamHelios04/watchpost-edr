@@ -2,6 +2,8 @@
 
 ## Unreleased • 2026-12-15
 
+- Added a separately enabled, cgroup-v2-scoped regular-file open profile. Verified cgroup isolation, filesystem identity, access modes and shared-ring delivery.
+
 - Added stable parent process keys for opted-in exec and creation. Verified an event-time parent change without changing the child's process identity.
 
 - Added optional process creation and last-thread termination profiles, versioned independently from existing exec output. Verified thread exclusion, cross-event process identity, shared ring loss and cleanup.
