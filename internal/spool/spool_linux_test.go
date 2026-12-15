@@ -1,0 +1,107 @@
+//go:build linux
+
+package spool
+
+import (
+	"bytes"
+	"errors"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"helios.local/edr/schema/events"
+)
+
+func fixture(t *testing.T, id string) []byte {
+	t.Helper()
+	e := events.Event{
+		SchemaVersion: events.Version, EventID: id, SessionID: "1f7d4b67-091d-4026-a4fc-d481230b45ac",
+		Category: "process", Type: "process.exec", Action: "exec", Outcome: "success", Source: events.ExecSource,
+		SensorVersion: "synthetic", ObservedAt: "2026-12-15T12:00:00Z",
+		Host:        events.Host{OS: "linux", Arch: "amd64", EndpointID: "1f7d4b67-091d-4026-a4fc-d481230b45ad"},
+		Process:     events.Process{PID: 1},
+		Time:        events.CaptureTime{Clock: "CLOCK_MONOTONIC", Quality: "monotonic_only", MonotonicNS: "1"},
+		Extensions:  events.Extensions{Linux: events.Linux{Version: "1", PIDScope: "initial_pid_namespace"}},
+		FieldStatus: map[string]string{"process.ppid": "unsupported", "process.entity_id": "redacted", "process.name": "redacted", "process.exec_filename": "redacted", "user.uid": "redacted", "user.gid": "redacted"},
+	}
+	b, err := e.Line()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b
+}
+
+func TestEncryptedRestartReplayAndAcknowledgment(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "queue")
+	if err := os.Mkdir(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	var key [32]byte
+	key[0] = 9
+	now := time.Unix(1000, 0)
+	limits := Limits{Records: 1, Bytes: 8192, Age: time.Hour}
+	id := "1f7d4b67-091d-4026-a4fc-d481230b45ae"
+	line := fixture(t, id)
+	s, err := Open(dir, key[:], limits)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if second, err := Open(dir, key[:], limits); err == nil {
+		second.Close()
+		t.Fatal("directory lock permitted concurrent open")
+	}
+	if err := s.Append(line, now); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Append(line, now); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Append(fixture(t, "1f7d4b67-091d-4026-a4fc-d481230b45af"), now); !errors.Is(err, ErrFull) {
+		t.Fatalf("expected quota error: %v", err)
+	}
+	name := s.entries[id].name
+	ciphertext, err := os.ReadFile(filepath.Join(dir, name))
+	if err != nil || bytes.Contains(ciphertext, []byte("synthetic")) {
+		t.Fatalf("plaintext exposure or read error: %v", err)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, pendingPrefix+name), []byte("incomplete"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	wrong := key
+	wrong[1] = 1
+	if corrupt, err := Open(dir, wrong[:], limits); err == nil {
+		corrupt.Close()
+		t.Fatal("wrong key accepted")
+	}
+	s, err = Open(dir, key[:], limits)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if s.Recovered != 1 {
+		t.Fatal("incomplete write not recovered")
+	}
+	deliveries := 0
+	if err := s.Replay(now, func(got []byte) error {
+		deliveries++
+		if !bytes.Equal(got, line) {
+			t.Fatal("changed event or identity")
+		}
+		return nil
+	}); err != nil || deliveries != 1 {
+		t.Fatalf("replay %d: %v", deliveries, err)
+	}
+	if err := s.Replay(now.Add(time.Hour), func([]byte) error { return nil }); !errors.Is(err, ErrExpired) {
+		t.Fatalf("replay expiry: %v", err)
+	}
+	if err := s.Ack(id); err != nil {
+		t.Fatal(err)
+	}
+	if len(s.entries) != 0 || s.used != 0 {
+		t.Fatal("acknowledgment did not release quota")
+	}
+}
