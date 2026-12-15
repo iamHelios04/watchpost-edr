@@ -18,6 +18,18 @@ import (
 func main() { os.Exit(run(os.Args[1:])) }
 
 func run(args []string) int {
+	if len(args) == 1 && args[0] == "-diagnostics" {
+		report := loader.Inspect()
+		if err := json.NewEncoder(os.Stdout).Encode(report); err != nil {
+			return 1
+		}
+		for _, valid := range report.EmbeddedObjects {
+			if !valid {
+				return 1
+			}
+		}
+		return 0
+	}
 	// Handle EPIPE as an output error, including on standard descriptors.
 	signal.Ignore(unix.SIGPIPE)
 	if err := preparePipes(); err != nil {
@@ -45,6 +57,9 @@ func run(args []string) int {
 	modules := flags.String("module-cgroup", "", "observe module lifecycle phases")
 	queue := flags.Int("queue-depth", 0, "bounded user-space output queue")
 	interval := flags.Duration("health-interval", 0, "optional runtime health interval")
+	signedFD := flags.Int("signed-config-fd", -1, "inherited signed configuration pipe")
+	keyFD := flags.Int("config-key-fd", -1, "inherited trusted Ed25519 public key pipe")
+	minSequence := flags.Uint64("config-min-sequence", 0, "operator-provided minimum sequence")
 	measure := flags.Bool("measure-latency", false, "report bounded lab latency summaries")
 	ring := flags.Uint("ring-bytes", loader.DefaultRing, "power-of-two ring capacity")
 	if err := flags.Parse(args); err != nil || flags.NArg() != 0 ||
@@ -52,9 +67,32 @@ func run(args []string) int {
 		_ = health(loader.Health{State: "failed", Stage: "configuration", ErrorClass: "invalid"})
 		return 2
 	}
+	cfg := loader.Config{
+		EndpointID: *endpoint, Details: *details, RingBytes: uint32(*ring), MeasureLatency: *measure, Lifecycle: *lifecycle, FileCgroup: *fileCgroup, NetworkCgroup: *networkCgroup, CredentialCgroup: *credentialCgroup, MemoryCgroup: *memoryCgroup, IPCCgroup: *ipc, NamespaceCgroup: *namespaces, ModuleCgroup: *modules, QueueDepth: *queue, HealthInterval: *interval,
+	}
+	now := time.Now()
+	deadline := now.Add(*duration)
+	if *signedFD != -1 || *keyFD != -1 || *minSequence != 0 {
+		overridden := false
+		flags.Visit(func(f *flag.Flag) {
+			switch f.Name {
+			case "signed-config-fd", "config-key-fd", "config-min-sequence", "endpoint-id":
+			default:
+				overridden = true
+			}
+		})
+		var err error
+		if !overridden {
+			cfg, deadline, err = signedConfig(*signedFD, *keyFD, *endpoint, *minSequence, now)
+		}
+		if overridden || err != nil {
+			_ = health(loader.Health{State: "failed", Stage: "signed_configuration", ErrorClass: "invalid"})
+			return 2
+		}
+	}
 	ctx, stop := signal.NotifyContext(context.Background(), unix.SIGINT, unix.SIGTERM)
 	defer stop()
-	ctx, cancel := context.WithTimeout(ctx, *duration)
+	ctx, cancel := context.WithDeadline(ctx, deadline)
 	defer cancel()
 	terminalSent := false
 	report := func(h loader.Health) error {
@@ -62,9 +100,7 @@ func run(args []string) int {
 		return health(h)
 	}
 	output := func(b []byte, deadline time.Time) error { return pipeWrite(1, b, deadline) }
-	var sensor collector.Sensor = loader.Config{
-		EndpointID: *endpoint, Details: *details, RingBytes: uint32(*ring), MeasureLatency: *measure, Lifecycle: *lifecycle, FileCgroup: *fileCgroup, NetworkCgroup: *networkCgroup, CredentialCgroup: *credentialCgroup, MemoryCgroup: *memoryCgroup, IPCCgroup: *ipc, NamespaceCgroup: *namespaces, ModuleCgroup: *modules, QueueDepth: *queue, HealthInterval: *interval,
-	}
+	var sensor collector.Sensor = cfg
 	if err := sensor.Run(ctx, output, report); err != nil {
 		if !terminalSent {
 			stage, class := loader.Failure(err)

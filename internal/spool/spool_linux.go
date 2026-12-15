@@ -271,6 +271,26 @@ func (s *Spool) Replay(now time.Time, accept func([]byte) error) error {
 	return nil
 }
 
+// SendPending releases a record only after its authenticated sender accepts it.
+func (s *Spool) SendPending(now time.Time, send func([]byte) error) (int, error) {
+	count := 0
+	err := s.Replay(now, func(line []byte) error {
+		event, err := events.ParseLine(line)
+		if err != nil {
+			return err
+		}
+		if err := send(line); err != nil {
+			return err
+		}
+		if err := s.Ack(event.EventID); err != nil {
+			return err
+		}
+		count++
+		return nil
+	})
+	return count, err
+}
+
 func (s *Spool) Ack(id string) error {
 	e, exists := s.entries[id]
 	if !exists {

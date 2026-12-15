@@ -70,6 +70,10 @@ Check FIFO ordering, capacity and loss categories. Exercise failed writes, idle 
 
 Verify private file ownership, encryption and authentication, bounded records and bytes, restart and partial-write recovery, exact duplicate and conflicting identity handling, replay expiry and explicit acknowledgments. Hard power interruption and disk-full testing need a disposable filesystem.
 
+## Local trust and staging
+
+Verify endpoint-bound signed startup, rejected signatures, expiry and sequence floor. Verify loopback mutual TLS and that an unmatched acknowledgment leaves encrypted spool data pending. Verify staged digests, diagnostic permission reporting and offline service syntax.
+
 ## Later gates
 
 - Verify additional kernel versions, native provider compatibility and new process, file, network, credential, memory, kernel, IPC and container telemetry only as implemented. Test source semantics and failure modes independently.

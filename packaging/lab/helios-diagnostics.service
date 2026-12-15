@@ -1,0 +1,15 @@
+[Unit]
+Description=HELIOS read-only laboratory diagnostics
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/libexec/helios/helios-agent -diagnostics
+DynamicUser=yes
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+PrivateTmp=yes
+TimeoutStartSec=10s
+CapabilityBoundingSet=

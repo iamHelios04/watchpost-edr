@@ -98,6 +98,10 @@ func TestEncryptedRestartReplayAndAcknowledgment(t *testing.T) {
 	if err := s.Replay(now.Add(time.Hour), func([]byte) error { return nil }); !errors.Is(err, ErrExpired) {
 		t.Fatalf("replay expiry: %v", err)
 	}
+	mock := errors.New("peer did not acknowledge")
+	if n, err := s.SendPending(now, func([]byte) error { return mock }); n != 0 || !errors.Is(err, mock) || len(s.entries) != 1 {
+		t.Fatalf("failed receipt lost pending item: %d %v", n, err)
+	}
 	if err := s.Ack(id); err != nil {
 		t.Fatal(err)
 	}

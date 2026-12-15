@@ -2,6 +2,8 @@
 
 ## Unreleased • 2026-12-15
 
+- Added signed startup, authenticated loopback replay, read-only diagnostics and a private lab staging target.
+
 - Added a standalone encrypted offline lab spool with bounded storage and explicit replay acknowledgment.
 
 - Added the shared collector contract, optional bounded output queue and opt-in live health snapshots.

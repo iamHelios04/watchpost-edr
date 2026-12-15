@@ -1,0 +1,97 @@
+// Package transport implements the authenticated loopback lab delivery protocol.
+package transport
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"crypto/tls"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"io"
+	"net"
+	"net/http"
+	"net/netip"
+	"net/url"
+	"time"
+
+	"helios.local/edr/schema/events"
+)
+
+type Sender interface {
+	Send(context.Context, []byte) error
+}
+
+type Ack struct {
+	EventID string `json:"event_id"`
+	SHA256  string `json:"sha256"`
+}
+
+type Client struct {
+	client *http.Client
+	target string
+}
+
+func NewLoopbackClient(target string, identity *tls.Config) (*Client, error) {
+	parsed, err := url.Parse(target)
+	if err != nil || parsed.Scheme != "https" || parsed.User != nil || parsed.Fragment != "" ||
+		parsed.RawQuery != "" || parsed.Path != "/events" || parsed.Port() == "" {
+		return nil, errors.New("expected a loopback HTTPS event endpoint")
+	}
+	addr, err := netip.ParseAddr(parsed.Hostname())
+	if err != nil || !addr.IsLoopback() || addr.Zone() != "" {
+		return nil, errors.New("transport target is outside the loopback lab")
+	}
+	if identity == nil || identity.InsecureSkipVerify || identity.RootCAs == nil ||
+		len(identity.Certificates) != 1 || identity.GetClientCertificate != nil || identity.VerifyPeerCertificate != nil ||
+		identity.VerifyConnection != nil || identity.KeyLogWriter != nil {
+		return nil, errors.New("expected an explicit mutual TLS identity")
+	}
+	cfg := identity.Clone()
+	cfg.MinVersion = tls.VersionTLS13
+	cfg.ServerName = addr.String()
+	cfg.ClientSessionCache = nil
+	dial := &net.Dialer{Timeout: time.Second}
+	wire := &http.Transport{
+		DialContext: dial.DialContext, TLSClientConfig: cfg, DisableCompression: true,
+		MaxIdleConns: 1, MaxIdleConnsPerHost: 1, MaxConnsPerHost: 1, IdleConnTimeout: 3 * time.Second,
+		TLSHandshakeTimeout: time.Second, ResponseHeaderTimeout: time.Second, MaxResponseHeaderBytes: 8192,
+	}
+	return &Client{target: parsed.String(), client: &http.Client{
+		Transport: wire, Timeout: 2 * time.Second,
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}}, nil
+}
+
+func (c *Client) Close() { c.client.CloseIdleConnections() }
+
+func (c *Client) Send(ctx context.Context, line []byte) error {
+	event, err := events.ParseLine(line)
+	if err != nil {
+		return errors.New("invalid outbound event")
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.target, bytes.NewReader(line))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", "application/x-ndjson")
+	resp, err := c.client.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return errors.New("peer did not acknowledge event")
+	}
+	payload, err := io.ReadAll(io.LimitReader(resp.Body, 1025))
+	if err != nil || len(payload) > 1024 {
+		return errors.New("invalid acknowledgment length")
+	}
+	digest := sha256.Sum256(line)
+	expected, err := json.Marshal(Ack{EventID: event.EventID, SHA256: hex.EncodeToString(digest[:])})
+	if err != nil || !bytes.Equal(bytes.TrimSuffix(payload, []byte("\n")), expected) {
+		return errors.New("acknowledgment does not match event")
+	}
+	return nil
+}

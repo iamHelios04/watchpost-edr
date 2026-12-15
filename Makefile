@@ -19,3 +19,12 @@ build:
 
 verify:
 	GOPROXY=off $(MAKE) test build
+
+.PHONY: stage-lab
+stage-lab: build
+	$(GO) build -trimpath -buildvcs=false -o build/helios-labspool ./cmd/labspool
+	@set -eu; stage=$$(mktemp -d build/helios-lab.XXXXXXXX); \
+	install -m 0755 build/helios-agent build/helios-labspool "$$stage/"; \
+	install -m 0644 packaging/lab/helios-diagnostics.service THIRD_PARTY_NOTICES.md "$$stage/"; \
+	(cd "$$stage" && sha256sum helios-agent helios-labspool helios-diagnostics.service THIRD_PARTY_NOTICES.md > SHA256SUMS && sha256sum -c SHA256SUMS); \
+	printf 'Staged private lab bundle at %s\n' "$$stage"

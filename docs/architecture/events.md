@@ -36,6 +36,10 @@ Format 0.7 adds process.credential_commit with action commit_credentials and out
 
 Format 0.8 adds memory.protect with category memory, action protect and outcome success. The requested protection bitmask and length describe the original request. [Native evidence](../development/linux-memory.md)
 
+## Scoped IPC, UTS and kernel lifecycle profiles
+
+Format 0.9 adds ipc.socketpair for successful AF_UNIX socketpair creation, namespace.uts_create for successful unshare requests that create a UTS namespace, and kernel.module_lifecycle for formation and teardown hook observations. The IPC profile carries the socket type. The namespace profile carries the resulting UTS inode. The module profile carries an optional bounded module name and uses outcome observed. Formation is sampled before initialization and teardown marks entry to resource cleanup. Positive module event verification remains pending.
+
 ## Process details
 
 | Optional field | Source and bounds |

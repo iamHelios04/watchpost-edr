@@ -10,6 +10,8 @@ HELIOS is a private laboratory project with no supported releases. The active au
 - Pin reviewed sources and checksums. Review third-party notices, secrets, static analysis, vulnerabilities and generated objects before packaging. No bespoke cryptography or unverified update channel.
 - Preserve administrator visibility and recovery. Stop the experiment if scope or resource limits are exceeded. Detach, confirm cleanup, report uncertain loss and preserve only approved diagnostic evidence.
 
+Lab spool and transport use operator-supplied local trust with a dedicated key pipe, private storage and loopback-only mutual TLS. Signed collection configuration uses a separate public-key pipe. [Lab trust scope](docs/development/lab-trust.md)
+
 ## Before crossing a trust boundary
 
 - Before an authorized lab run document operator, exact artifact digest and object provenance, preflight access, approved duration and workload, data scope, destination, stop conditions and cleanup witness. No user-selectable object or arbitrary privileged path. Account for inherited descriptors, crash dumps and diagnostic capture. If isolation or bounded output cannot be demonstrated, leave the run blocked.
