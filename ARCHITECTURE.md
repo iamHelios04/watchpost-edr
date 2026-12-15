@@ -1,0 +1,51 @@
+# HELIOS architecture
+
+**Proposed for review.** One private repository and one endpoint contract across native builds. Only the Linux audit sensor is in initial scope. Every component below is a design target.
+
+## Product boundaries
+
+| Layer | Responsibility and interface |
+| --- | --- |
+| 1. Endpoint | Native sensors → shared Go validation, normalization, privacy and health → local output. Later bounded offline spool, authenticated transport, enrollment, signed configuration, approved deterministic local policy and updates |
+| 2. Central infrastructure | Authenticate endpoint and tenant, validate schema, deduplicate, acknowledge durable ingestion and control retention. Separate inventory, certificates and policy administration from event storage |
+| 3. Detection | Deterministic rules and correlation over identity, time and evidence. Preserve OS-specific semantics, rule version and uncertainty. Findings reference source events |
+| 4. Behavioural intelligence | Compare lightweight models with deterministic baselines. Track datasets, poisoning risk, drift, precision, recall and latency. Mandatory events cannot be suppressed by a model |
+| 5. LLM and retrieval | Provider-independent analysis of selected, authorized evidence. Keep original facts in structured storage. Cite evidence IDs and separate interpretations, hypotheses and unknowns. Support approved offline providers |
+| 6. Investigation | Bounded, audited workflows with allowlisted read-only tools, timeouts and human approval for sensitive actions. No model shell, generic database access or autonomous destructive action |
+| 7. AI runtime governance | Relate authenticated task context to observed process, file and network activity. Kernel observations alone cannot explain prompts. Deterministic local controls decide supported operations. No compliance guarantees |
+| 8. Enterprise management | Tenant-scoped RBAC, inventory, investigation, support, deployment and audit APIs. Future versioned connector to OpenHomeSIEM after verifying its interface. No assumption of a local SIEM |
+
+These are logical responsibilities. A layer need not become a separate service or a mandatory dependency of the next layer. Layer 8 authorizes administrative intent, Layer 2 authenticates delivery and Layer 1 checks scope, freshness and local capability before acting. Layer 3 can operate without Layers 4–7. Findings and derived evidence retain source IDs, processing version, tenant scope and uncertainty. Source observations never become instructions to the endpoint.
+
+Forensics spans these layers. Retain authorized original observations with integrity, provenance, collection gaps and access audit. Store derived links and AI conclusions separately. Chain of custody requires documented procedures and validation.
+
+## Endpoint path
+
+M1 starts with a foreground process. The [first sensor](docs/architecture/linux-exec.md) proposes a C eBPF program at sched_process_exec that submits a fixed record with capture time and TGID. Separate counters cover failed reservations. A Linux Go adapter owns the reader, link, programs and maps. It decodes the native layout, validates semantics and hands a typed observation to the shared core. The core adds identity, time context and privacy decisions, then emits one JSON object per line to local stdout. Diagnostics and health use stderr. Neither stream goes to the network.
+
+- Linux target uses BTF and CO-RE where type access is required. Verify the installed tracepoint separately. No kernel module.
+- Windows starts with an ETW consumer for a validated provider. Event Log is a separate optional source. Process creation, enumeration and successful Linux exec have separate meanings.
+- macOS starts with Endpoint Security notifications. Network Extension requires an independent provider and approval. Keep future authorization decisions within platform deadlines.
+- Build separate native artifacts with Go build constraints. Follow the [platform-specific boundaries](docs/architecture/platforms.md). Keep native types behind the [sensor contract](docs/architecture/sensor.md). See the [event model](docs/architecture/events.md) and [coverage registry](docs/architecture/coverage.md).
+
+## Deployment and trust
+
+Treat host-derived strings and incoming records as untrusted. Privileged collection is a narrow trust boundary. Start with a short-lived approved lab run. Evaluate a separate loader and restricted worker before unattended deployment. Do not expose control sockets in M1.
+
+Future endpoints continue explicitly authorized local monitoring during outages. Only current, verified and in-scope policies may operate. On expiry or uncertain freshness, suspend affected actions and report degraded health. Never extend data collection authority implicitly. Bound spool bytes, age and retries. Use versioned protobuf over mutually authenticated gRPC as a candidate. Assign event IDs before persistence and reuse on retry. Acknowledge durable writes and deduplicate by authenticated tenant, endpoint and ID. A server derives tenant identity from enrollment. Reject expired, replayed, out-of-scope or unauthenticated commands. Keep update signing authority separate from ingestion. See [threat model](THREAT_MODEL.md).
+
+Size initial ingestion from measured rates and recovery needs. A single service is a candidate for lab work. Keep control data separate from evidence. Design quotas, backpressure, failure isolation and recoverability before accepting traffic. Choose physical partitioning, replication and queues against availability, residency and load tests. See [deployment and recovery decisions](docs/adr/0005-deployment.md). Keep deployment, licensing and support functions outside the sensor ABI.
+
+## Repository growth after approval
+
+Create each path only with its first use. Keep dependencies directed from wiring and adapters toward shared contracts. M1 targets Linux amd64 only.
+
+| When needed | Location and boundary |
+| --- | --- |
+| First build | go.mod, go.sum when modules are resolved, Makefile for bounded generation and checks, cmd/agent for platform wiring, signals and exit status |
+| Portable contract | internal/collector for the interface and capability reports, schema/events for types and validation, adjacent testdata for versioned fixtures |
+| First observation | sensors/linux/ebpf for isolated C and layout definitions, sensors/linux/loader for generated bindings, embedded objects, decoding and lifecycle |
+| First output | internal/agent for policy-independent processing and output. Go tests beside their packages, tests/integration for authorized native scenarios |
+| Later | Add platform adapters, persistence and transport only with working increments. Avoid empty packages |
+
+Decisions are recorded in [platform boundary](docs/adr/0001-platform.md), [Linux execution](docs/adr/0002-exec.md), [event representation](docs/adr/0003-events.md), [minimal M1 profile](docs/adr/0004-first-observation.md) and [deployment boundaries](docs/adr/0005-deployment.md).

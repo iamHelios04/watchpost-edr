@@ -1,0 +1,13 @@
+# Known limitations • initial design
+
+- No executable or implementation exists. Every product feature, including collection, validation, loss metrics, protection, AI and integrations, is unimplemented. No test or production support is implied.
+- The [owner's tracepoint report and running BTF](docs/development/environment.md) corroborate one layout. Numeric IDs, offsets and access can vary. UID 1000 cannot read tracefs. BPF ring and helper symbols are present, but creation, verifier acceptance, attachment, actual event delivery and least privilege remain untested. The build toolchain is incomplete.
+- [Codex sandbox initialization](docs/development/codex-sandbox.md) fails during loopback setup before shell execution. AppArmor namespace restrictions are a likely contributor. The specific denial and a successful sandboxed retest remain unconfirmed.
+- The proposed event describes successful image replacement only. No pre-attach history, failed attempts, process birth or death, full ancestry, stable lifetime ID, container attribution or guaranteed parent or executable path. Scripts, truncated names, PID reuse and namespace differences require careful interpretation.
+- Monotonic time has a local clock domain. UTC estimation can drift. Ordering across machines, sleep and clock changes is uncertain.
+- Even the minimal host-wide event may disclose process activity through timing and TGID. Names and other sensitive strings are excluded from the proposed M1 payload. Restrict lab scope and output access. Bounded rings can lose data. Counters cannot prove completeness before attachment, after a crash or on a compromised kernel. Local JSON has no persistence, delivery, integrity or chain-of-custody guarantee.
+- Privilege isolation, security assessment, ownership and license review, signed distribution, recovery, benchmarks, compatibility, capacity and commercial validation are outstanding. No runtime defect inventory is possible before implementation.
+- The [first experiment](docs/architecture/linux-exec.md) proposes a helper-only tracepoint, a single reader and dedicated pipes. It cannot identify which binary ran. A stalled sink can cause loss. Five-second cleanup and precise accounting remain hypotheses. Hook counters have blind spots before entry, on counter lookup failure and after interrupted drains.
+- The event draft has no executable validator or compatibility fixtures. Native SDK requirements, future IPC isolation, disconnected trust expiry, recovery objectives and service capacity remain open. See the [design review](docs/architecture/review.md).
+
+Record new issues with affected version, reproduction, impact, mitigation, owner and retest evidence. See [status](PROGRESS.md).

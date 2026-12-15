@@ -1,0 +1,30 @@
+# Product threat model • initial review
+
+Protect host availability, event accuracy, privacy, sensor integrity and build provenance. Future assets include keys, policies, evidence stores, tenant data and response authority. Assume a trusted lab administrator, approved build source and functioning kernel. Ordinary local workloads may be hostile. Kernel or administrator compromise can disable collection or falsify evidence. No tamper-proof guarantee.
+
+## First trust boundaries
+
+| Flow and threat | Required mitigation | Residual risk and verification |
+| --- | --- | --- |
+| Workload → hook. Crafted names, secrets and high exec rate | Minimize at collection, cap reads, zero padding, avoid arguments, nonblocking ring reservations and independent counters | PIDs and timing can identify activity. Host-wide observation requires isolation. T2, T6, T7 |
+| Native record → Go. Corrupt lengths, mismatched layouts or control characters | Check ABI and bounds, typed validation, JSON escaping and structured errors | A valid record does not prove an uncompromised source. T1–T3 |
+| Loader → kernel. Excess access, malicious object, failed attach or abandoned resources | Review provenance, authorize least privilege for fixed objects, no arbitrary input paths or pins, unwind failures and test detach | Privileged code increases impact. Review separation before service mode. T4, T8 |
+| Reader → output. Blocking, disclosure, log injection or disk exhaustion | Separate restricted pipes, privacy at source, finite writes, explicit broken-pipe handling and terminal status | Redirected stdout can persist beyond agent control. No durability or custody guarantee. T2, T7–T9 |
+| Build inputs → privileged loader. Substituted object, stale generated code or implicit download | Approve sources separately, pin the generator, compare embedded digest to reviewed output, reject mismatches before load | Compiler and dependency trust remains. T1, T4 and release review |
+| Time and process identifiers → analysis. PID reuse and clock shifts | Preserve clock domain, uncertainty and scope. Withhold unsupported joins | Missing lifecycle data prevents definitive ancestry. T3, T6 |
+
+## Future gates before enabling each flow
+
+| Risk | Design and adversarial test |
+| --- | --- |
+| Unauthorized enrollment, stolen keys, impersonation or replay | Scoped single-use enrollment, protected keys, mutual identity validation, rotation and revocation. Reject wrong peer, expired identity and replayed requests |
+| Forged evidence, cross-tenant access or compromised endpoint | Derive tenant from authenticated identity, validate quotas and schema, isolate storage and queries, audit access, retain provenance. Test forged tenant IDs and poisoned observations |
+| Invalid policies, commands or privilege escalation | Signed versioned scope, authorization, expiry, replay protection, deterministic capability checks, rollback and audited approval. Test stale and out-of-scope commands offline |
+| Malicious dependencies or updates | Pin and review provenance, independent signing keys, verified manifests, staged rollout, protected rollback and interrupted-update recovery tests |
+| Outages, tampering or resource exhaustion | Bounded spools, backoff, explicit health gaps, independent liveness checks and audited recovery. Exercise corruption, restart and full disks |
+| Hostile local IPC or stale extension after restart | Authenticate both peers, bound messages, negotiate compatible schemas, revoke old sessions and reject handle injection. Test crash loops and version mismatch |
+| Offline stale trust or malicious removable media | Limit offline validity, verify signed scope and monotonic version state, audit import and recovery. Test clock reversal, expired keys and replayed updates |
+| Evidence retention beyond authorization or support abuse | Least privilege with time-limited approval, tenant-scoped audit, key lifecycle and deletion across derived data and restored backups. Test offboarding and holds |
+| Prompt injection, misleading retrieval, tool abuse and poisoning | Treat evidence as data, restrict retrieval by tenant, allowlist read-only tools, bound execution, require approvals and protect training baselines. Test hostile documents and denied access |
+
+All mitigations are requirements pending implementation and verification. Reassess after new platforms, privileges, persistence, remote access or AI integration.
