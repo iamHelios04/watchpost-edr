@@ -17,21 +17,26 @@ import (
 )
 
 const (
-	Version           = "0.2"
-	LifecycleVersion  = "0.3"
-	AncestryVersion   = "0.4"
-	FileVersion       = "0.5"
-	NetworkVersion    = "0.6"
-	CredentialVersion = "0.7"
-	MemoryVersion     = "0.8"
-	MaxLine           = 4096
-	ExecSource        = "linux.sched.sched_process_exec"
-	CreationSource    = "linux.sched.sched_process_fork"
-	TerminationSource = "linux.taskstats_exit"
-	FileSource        = "linux.vfs.do_filp_open"
-	NetworkSource     = "linux.inet_stream_connect"
-	CredentialSource  = "linux.credentials.commit_creds"
-	MemorySource      = "linux.memory.do_mprotect_pkey"
+	Version              = "0.2"
+	LifecycleVersion     = "0.3"
+	AncestryVersion      = "0.4"
+	FileVersion          = "0.5"
+	NetworkVersion       = "0.6"
+	CredentialVersion    = "0.7"
+	MemoryVersion        = "0.8"
+	ActivityVersion      = "0.9"
+	MaxLine              = 4096
+	ExecSource           = "linux.sched.sched_process_exec"
+	CreationSource       = "linux.sched.sched_process_fork"
+	TerminationSource    = "linux.taskstats_exit"
+	FileSource           = "linux.vfs.do_filp_open"
+	NetworkSource        = "linux.inet_stream_connect"
+	CredentialSource     = "linux.credentials.commit_creds"
+	MemorySource         = "linux.memory.do_mprotect_pkey"
+	IPCSource            = "linux.socket.__sys_socketpair"
+	NamespaceSource      = "linux.namespace.ksys_unshare"
+	ModuleFormedSource   = "linux.module.module_load"
+	ModuleTeardownSource = "linux.module.module_free"
 )
 
 type Event struct {
@@ -48,6 +53,9 @@ type Event struct {
 	Time          CaptureTime           `json:"time"`
 	Host          Host                  `json:"host"`
 	Process       Process               `json:"process"`
+	IPC           *IPC                  `json:"ipc,omitempty"`
+	Namespace     *Namespace            `json:"namespace,omitempty"`
+	Module        *Module               `json:"module,omitempty"`
 	Memory        *Memory               `json:"memory,omitempty"`
 	Credentials   *CredentialTransition `json:"credentials,omitempty"`
 	Network       *Network              `json:"network,omitempty"`
@@ -76,6 +84,30 @@ type Process struct {
 	ParentEntityID string  `json:"parent_entity_id,omitempty"`
 	Name           string  `json:"name,omitempty"`
 	ExecFilename   string  `json:"exec_filename,omitempty"`
+}
+
+type IPC struct {
+	SocketType string `json:"socket_type"`
+}
+
+type Namespace struct {
+	Inode uint32 `json:"inode"`
+}
+
+type Module struct {
+	Name string `json:"name,omitempty"`
+}
+
+func ValidModuleName(name string) bool {
+	if len(name) == 0 || len(name) > 46 {
+		return false
+	}
+	for _, c := range name {
+		if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '_' || c == '-') {
+			return false
+		}
+	}
+	return true
 }
 
 type Memory struct {
@@ -205,7 +237,25 @@ func (e Event) Validate() error {
 	}
 	credentialCommit := e.Type == "process.credential_commit"
 	memoryProtect := e.Type == "memory.protect"
-	scoped := e.Type == "file.open" || e.Type == "network.connect" || credentialCommit || memoryProtect
+	ipc, namespace, module := e.Type == "ipc.socketpair", e.Type == "namespace.uts_create", e.Type == "kernel.module_lifecycle"
+	scoped := e.Type == "file.open" || e.Type == "network.connect" || credentialCommit || memoryProtect || ipc || namespace || module
+	if (e.IPC != nil) != ipc || (e.Namespace != nil) != namespace || (e.Module != nil) != module {
+		return errors.New("incorrect activity payload")
+	}
+	if ipc && e.IPC.SocketType != "stream" && e.IPC.SocketType != "datagram" && e.IPC.SocketType != "seqpacket" {
+		return errors.New("invalid IPC socket type")
+	}
+	if namespace && e.Namespace.Inode == 0 {
+		return errors.New("invalid UTS namespace inode")
+	}
+	if module {
+		if e.Module.Name != "" && !ValidModuleName(e.Module.Name) {
+			return errors.New("invalid module name")
+		}
+		if err := e.availability("module.name", e.Module.Name != ""); err != nil {
+			return err
+		}
+	}
 	if scoped {
 		cgroup, err := strconv.ParseUint(e.Extensions.Linux.CgroupID, 10, 64)
 		if err != nil || cgroup == 0 || strconv.FormatUint(cgroup, 10) != e.Extensions.Linux.CgroupID {
@@ -319,6 +369,15 @@ func (e Event) validClassification(minor uint64) bool {
 		return minor >= 8 && e.Category == "memory" && e.Action == "protect" &&
 			e.Outcome == "success" && e.Source == MemorySource
 	}
+	switch e.Type {
+	case "ipc.socketpair":
+		return minor >= 9 && e.Category == "ipc" && e.Action == "create" && e.Outcome == "success" && e.Source == IPCSource
+	case "namespace.uts_create":
+		return minor >= 9 && e.Category == "namespace" && e.Action == "create" && e.Outcome == "success" && e.Source == NamespaceSource
+	case "kernel.module_lifecycle":
+		return minor >= 9 && e.Category == "kernel" && e.Outcome == "observed" &&
+			((e.Source == ModuleFormedSource && e.Action == "formed") || (e.Source == ModuleTeardownSource && e.Action == "teardown"))
+	}
 	if e.Category != "process" {
 		return false
 	}
@@ -361,7 +420,7 @@ func (e Event) availability(path string, present bool) error {
 }
 
 func (e Event) Line() ([]byte, error) {
-	if e.SchemaVersion != Version && e.SchemaVersion != LifecycleVersion && e.SchemaVersion != AncestryVersion && e.SchemaVersion != FileVersion && e.SchemaVersion != NetworkVersion && e.SchemaVersion != CredentialVersion && e.SchemaVersion != MemoryVersion {
+	if e.SchemaVersion != Version && e.SchemaVersion != LifecycleVersion && e.SchemaVersion != AncestryVersion && e.SchemaVersion != FileVersion && e.SchemaVersion != NetworkVersion && e.SchemaVersion != CredentialVersion && e.SchemaVersion != MemoryVersion && e.SchemaVersion != ActivityVersion {
 		return nil, errors.New("cannot emit another schema version")
 	}
 	if err := e.Validate(); err != nil {

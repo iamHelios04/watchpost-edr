@@ -22,6 +22,8 @@ The [credential profile](docs/development/linux-credentials.md) requires cgroup 
 
 The [memory profile](docs/development/linux-memory.md) requires cgroup v2 and the verified do_mprotect_pkey prototype.
 
+The [IPC and UTS profiles](docs/development/linux-ipc-namespace.md) require matching socketpair and unshare BTF prototypes. [Positive module events](docs/development/linux-kernel-activity.md) remain pending.
+
 ## Linux preflight contract
 
 1. Confirm running build and architecture, BPF syscall, tracing, tracepoints, perf events and BPF events. Record BTF availability. Inspect the compiled object for actual type and relocation requirements before declaring target BTF essential. CO-RE adapts compatible type layouts. It cannot add missing hooks or permissions.

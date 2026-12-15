@@ -39,6 +39,9 @@ func run(args []string) int {
 	networkCgroup := flags.String("network-cgroup", "", "observe successful IP stream connects in this lab cgroup")
 	credentialCgroup := flags.String("credential-cgroup", "", "observe numeric credential transitions in this lab cgroup")
 	memoryCgroup := flags.String("memory-cgroup", "", "observe successful memory protection requests in this lab cgroup")
+	ipc := flags.String("ipc-cgroup", "", "observe UNIX socketpairs")
+	namespaces := flags.String("namespace-cgroup", "", "observe UTS namespace creation")
+	modules := flags.String("module-cgroup", "", "observe module lifecycle phases")
 	measure := flags.Bool("measure-latency", false, "report bounded lab latency summaries")
 	ring := flags.Uint("ring-bytes", loader.DefaultRing, "power-of-two ring capacity")
 	if err := flags.Parse(args); err != nil || flags.NArg() != 0 ||
@@ -57,7 +60,7 @@ func run(args []string) int {
 	}
 	output := func(b []byte, deadline time.Time) error { return pipeWrite(1, b, deadline) }
 	if err := loader.Run(ctx, loader.Config{
-		EndpointID: *endpoint, Details: *details, RingBytes: uint32(*ring), MeasureLatency: *measure, Lifecycle: *lifecycle, FileCgroup: *fileCgroup, NetworkCgroup: *networkCgroup, CredentialCgroup: *credentialCgroup, MemoryCgroup: *memoryCgroup,
+		EndpointID: *endpoint, Details: *details, RingBytes: uint32(*ring), MeasureLatency: *measure, Lifecycle: *lifecycle, FileCgroup: *fileCgroup, NetworkCgroup: *networkCgroup, CredentialCgroup: *credentialCgroup, MemoryCgroup: *memoryCgroup, IPCCgroup: *ipc, NamespaceCgroup: *namespaces, ModuleCgroup: *modules,
 	}, output, report); err != nil {
 		if !terminalSent {
 			stage, class := loader.Failure(err)

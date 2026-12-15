@@ -28,7 +28,7 @@ def check(condition, reason):
 
 
 class Session:
-    def __init__(self, binary, *, details=False, ring=262144, duration=30, small_pipe=False, measure=False, lifecycle=False, file_cgroup="", network_cgroup="", credential_cgroup="", memory_cgroup=""):
+    def __init__(self, binary, *, details=False, ring=262144, duration=30, small_pipe=False, measure=False, lifecycle=False, file_cgroup="", network_cgroup="", credential_cgroup="", memory_cgroup="", activity_group=""):
         args = ["/usr/bin/setpriv", "--no-new-privs", "--bounding-set=" + CAPS, binary,
                 "-endpoint-id", ENDPOINT, "-duration", f"{duration}s", "-ring-bytes", str(ring)]
         if details:
@@ -45,6 +45,9 @@ class Session:
             args.extend(["-credential-cgroup", credential_cgroup])
         if memory_cgroup:
             args.extend(["-memory-cgroup", memory_cgroup])
+        if activity_group:
+            for source in ("ipc", "namespace", "module"):
+                args.extend(["-" + source + "-cgroup", activity_group])
         self.proc = subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         self.selector = selectors.DefaultSelector()
         self.buffers = {"out": b"", "err": b""}

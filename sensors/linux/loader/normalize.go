@@ -14,6 +14,7 @@ import (
 )
 
 type profile struct {
+	activityScopes                                            activityScopes
 	details, lifecycle                                        bool
 	fileCgroup, networkCgroup, credentialCgroup, memoryCgroup uint64
 	endpoint, session, boot, sensor                           string
@@ -159,6 +160,14 @@ func (p profile) decodeAndNormalize(b []byte, received time.Time, random io.Read
 			return events.Event{}, 0, false, errInvalidRecord
 		}
 		e, missing, err := p.normalizeMemory(o, received, random)
+		return e, missing, false, err
+	}
+	if len(b) == activityRecordSize {
+		o, err := decodeActivity(b, p.activityScopes)
+		if err != nil {
+			return events.Event{}, 0, false, errInvalidRecord
+		}
+		e, missing, err := p.normalizeActivity(o, received, random)
 		return e, missing, false, err
 	}
 	o, err := decode(b, p.details)

@@ -470,3 +470,50 @@ func TestMemoryRecordAndZeroProtection(t *testing.T) {
 		t.Fatal("accepted nonzero padding")
 	}
 }
+
+func TestActivityRecordVersionsAndScope(t *testing.T) {
+	for _, tc := range []struct {
+		kind  byte
+		value uint32
+		scope uint64
+		typ   string
+	}{
+		{ipcPair, 1, 9, "ipc.socketpair"}, {utsCreated, 201, 10, "namespace.uts_create"},
+		{moduleFormed, 0, 11, "kernel.module_lifecycle"}, {moduleTeardown, 0, 11, "kernel.module_lifecycle"},
+	} {
+		b := make([]byte, activityRecordSize)
+		binary.LittleEndian.PutUint64(b[8:16], tc.scope)
+		binary.LittleEndian.PutUint32(b[24:28], 123)
+		binary.LittleEndian.PutUint32(b[28:32], tc.value)
+		binary.LittleEndian.PutUint16(b[32:34], 1)
+		binary.LittleEndian.PutUint16(b[34:36], activityRecordSize)
+		b[36] = tc.kind
+		if tc.kind == moduleFormed {
+			copy(b[40:], "fixture_mod")
+		}
+		scopes := activityScopes{ipc: 9, namespace: 10, module: 11}
+		o, err := decodeActivity(b, scopes)
+		if err != nil {
+			t.Fatal(err)
+		}
+		e, _, err := testProfile(false).normalizeActivity(o, time.Unix(100, 0), bytes.NewReader(make([]byte, 16)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		line, err := e.Line()
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := events.ParseLine(line)
+		if err != nil || got.Type != tc.typ {
+			t.Fatalf("activity type %q: %v", got.Type, err)
+		}
+		if _, err := decodeActivity(b, activityScopes{}); err == nil {
+			t.Fatal("accepted disabled activity source")
+		}
+		b[37] = 1
+		if _, err := decodeActivity(b, scopes); err == nil {
+			t.Fatal("accepted nonzero padding")
+		}
+	}
+}

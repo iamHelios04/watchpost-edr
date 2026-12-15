@@ -27,15 +27,16 @@ const ObjectSHA256 = "69a04ada5bbdfe837ca8f268335d59dc33d546c388371cec283249bbab
 const DefaultRing = 256 * 1024
 
 type Config struct {
-	EndpointID       string
-	Details          bool
-	RingBytes        uint32
-	MeasureLatency   bool
-	Lifecycle        bool
-	FileCgroup       string
-	NetworkCgroup    string
-	CredentialCgroup string
-	MemoryCgroup     string
+	EndpointID                               string
+	Details                                  bool
+	RingBytes                                uint32
+	MeasureLatency                           bool
+	Lifecycle                                bool
+	FileCgroup                               string
+	NetworkCgroup                            string
+	CredentialCgroup                         string
+	MemoryCgroup                             string
+	IPCCgroup, NamespaceCgroup, ModuleCgroup string
 }
 
 type Health struct {
@@ -72,6 +73,7 @@ func Run(ctx context.Context, cfg Config, output func([]byte, time.Time) error, 
 		return &StageError{"configuration", errors.New("invalid endpoint UUID or ring capacity")}
 	}
 	var fileCgroup, networkCgroup, credentialCgroup, memoryCgroup uint64
+	var activity activityScopes
 	scopes := []struct {
 		path, stage string
 		id          *uint64
@@ -81,6 +83,9 @@ func Run(ctx context.Context, cfg Config, output func([]byte, time.Time) error, 
 		{path: cfg.NetworkCgroup, stage: "network_scope", id: &networkCgroup},
 		{path: cfg.CredentialCgroup, stage: "credential_scope", id: &credentialCgroup},
 		{path: cfg.MemoryCgroup, stage: "memory_scope", id: &memoryCgroup},
+		{path: cfg.IPCCgroup, stage: "ipc_scope", id: &activity.ipc},
+		{path: cfg.NamespaceCgroup, stage: "namespace_scope", id: &activity.namespace},
+		{path: cfg.ModuleCgroup, stage: "module_scope", id: &activity.module},
 	}
 	closeScopes := func() error {
 		var err error
@@ -112,8 +117,8 @@ func Run(ctx context.Context, cfg Config, output func([]byte, time.Time) error, 
 	if err != nil {
 		return &StageError{"sensor_version", err}
 	}
-	p := profile{details: cfg.Details, lifecycle: cfg.Lifecycle, fileCgroup: fileCgroup, networkCgroup: networkCgroup, credentialCgroup: credentialCgroup, memoryCgroup: memoryCgroup, endpoint: cfg.EndpointID, session: session, sensor: version}
-	if cfg.Details || cfg.Lifecycle || fileCgroup != 0 || networkCgroup != 0 || credentialCgroup != 0 || memoryCgroup != 0 {
+	p := profile{activityScopes: activity, details: cfg.Details, lifecycle: cfg.Lifecycle, fileCgroup: fileCgroup, networkCgroup: networkCgroup, credentialCgroup: credentialCgroup, memoryCgroup: memoryCgroup, endpoint: cfg.EndpointID, session: session, sensor: version}
+	if cfg.Details || cfg.Lifecycle || fileCgroup != 0 || networkCgroup != 0 || credentialCgroup != 0 || memoryCgroup != 0 || activity != (activityScopes{}) {
 		boot, err := readSmall("/proc/sys/kernel/random/boot_id", 128)
 		p.boot = strings.TrimSpace(boot)
 		if err != nil || !events.ValidUUID(p.boot) {
@@ -214,6 +219,10 @@ func Run(ctx context.Context, cfg Config, output func([]byte, time.Time) error, 
 			return cleanup(err, "detach", errors.Join(closeCredentials(), closeNetwork(), closeFiles(), closeLifecycle(), attached.Close()))
 		}
 	}
+	closeActivity, err := attachActivity(kernelBTF, &obj, cfg.RingBytes, activity)
+	if err != nil {
+		return cleanup(err, "detach", errors.Join(closeMemory(), closeCredentials(), closeNetwork(), closeFiles(), closeLifecycle(), attached.Close()))
+	}
 	readyErr := health(Health{State: "running", SessionID: session})
 	var counts Counts
 	var latency *latencyStats
@@ -226,7 +235,7 @@ func Run(ctx context.Context, cfg Config, output func([]byte, time.Time) error, 
 	} else {
 		runErr = &StageError{"diagnostics", readyErr}
 	}
-	detachErr := errors.Join(closeMemory(), closeCredentials(), closeNetwork(), closeFiles(), closeLifecycle(), attached.Close())
+	detachErr := errors.Join(closeActivity(), closeMemory(), closeCredentials(), closeNetwork(), closeFiles(), closeLifecycle(), attached.Close())
 	runErr = cleanup(runErr, "detach", detachErr)
 	drained := false
 	if runErr == nil {
