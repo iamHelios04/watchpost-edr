@@ -1,15 +1,19 @@
-# HELIOS
+# HELIOS EDR
 
-Private engineering workspace for a commercial endpoint security and runtime governance product. **Design review only.** No executable, sensor, supported platform or distribution license exists yet.
+HELIOS is a private endpoint security project. The initial Layer 1 artifact is a bounded, audit-only Linux amd64 lab sensor for successful process image replacement. See [progress](PROGRESS.md), [verification](TEST_PLAN.md) and [scope](ARCHITECTURE.md).
 
-The first experiment asks whether a small Linux agent can report successful image replacements accurately, account for loss and stop cleanly on the lab host. It will emit local JSON only. No prevention or external service is in scope.
+## Build as the development user
 
-## Start here
+Use the verified Go 1.27.5 toolchain and the pinned [Go modules](go.mod). Clang 18, llvm-strip 18 and the Ubuntu libbpf development headers are needed when regenerating the embedded BPF object.
 
-1. Read [session instructions](AGENTS.md) and [current status](PROGRESS.md).
-2. Start with the [production design review](docs/architecture/review.md), [host inspection and proposed dependencies](docs/development/environment.md), [compatibility matrix](COMPATIBILITY.md) and [milestones](ROADMAP.md).
-3. Review [architecture](ARCHITECTURE.md), [requirements](REQUIREMENTS.md), [sensor contract](docs/architecture/sensor.md), [event contract](docs/architecture/events.md) and [coverage registry](docs/architecture/coverage.md).
-4. Check [security practices](SECURITY.md), [threat model](THREAT_MODEL.md), [dependency review](THIRD_PARTY_NOTICES.md) and [limitations](KNOWN_LIMITATIONS.md).
-5. Compare the [first Linux sensor design](docs/architecture/linux-exec.md) with the [test plan](TEST_PLAN.md) and [measurement protocol](PERFORMANCE.md). See [change history](CHANGELOG.md).
+```sh
+PATH=/home/helios/.local/helios-toolchain/go1.27.5/bin:$PATH make verify
+```
 
-The owner must approve the plan before implementation. Installation and privileged operations require separate explicit authorization. Keep this repository private.
+`make verify` uses the local module cache. Use `make generate` to regenerate the object and compare its digest with the reviewed digest in [run.go](sensors/linux/loader/run.go). Host prerequisites and privilege observations are recorded in [compatibility](COMPATIBILITY.md).
+
+The foreground agent requires an operator-provisioned UUIDv4 via `-endpoint-id` and distinct dedicated local pipes for standard output and error. Standard output emits JSON Lines events. Standard error emits session state and loss summaries. `-duration` bounds lab sessions to at most 120 seconds. `-process-details` enables host-wide filename, comm, parent, real credentials and process correlation and is for the isolated, authorized lab. The default collection profile excludes those details.
+
+On this development host the Go toolchain lives under the regular user's home. An equivalent verified toolchain on PATH also works.
+
+The [native harness](tests/integration/linux_exec.py) supervises both pipes, verifies outcomes and cleanup, and emits sanitized test summaries. It has an optional three-pair `--benchmark` mode. Follow the [lab rules](SECURITY.md) and [measurement plan](PERFORMANCE.md).

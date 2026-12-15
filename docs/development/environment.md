@@ -86,3 +86,12 @@ An in-memory simulation used the existing Ubuntu package lists with recommends a
 ## Unknowns and next checks
 
 Confirm the exact approved build inputs and repeatability. Recheck the [native preflight](../../COMPATIBILITY.md) as the intended loader on the intended boot. A tracefs denial blocks this attachment path. Preserve sysctls and mount permissions. Recheck CPU, memory, disk and cooling under a bounded run. Use one build job and avoid continuous output to disk. No remote is configured. Hosting, backup arrangements and external visibility have not been assessed.
+
+
+## Verified development run · 2026-12-15
+
+The owner authorized development and bounded privileged lab operations. The preinstalled Ubuntu `clang-18`, `llvm-18`, `libbpf-dev` and bpftool were reused. Go 1.27.5 was installed from the official linux/amd64 archive into the regular development user's toolchain directory. The [Go release manifest](https://go.dev/dl/) supplied the matching SHA-256. No OS or kernel upgrade occurred.
+
+The module and generator are both cilium/ebpf v0.22.0. Their published go.mod declares Go 1.25.0. x/sys v0.43.0 is a direct dependency. Build inputs and notable licenses are recorded in [third-party notices](../../THIRD_PARTY_NOTICES.md).
+
+The running kernel again reported ID 323 and the same trace event format. Successful native load and delivery exercised the BTF, CO-RE, ring, counter map and BPF/perf capabilities. [Native evidence](linux-exec-m1.md) records the verified artifact and cases. Historical package and environment hypotheses above describe the earlier inspection only.

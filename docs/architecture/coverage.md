@@ -1,15 +1,15 @@
 # Event coverage registry
 
-**Implemented event types: 0.** Track observable actions separately from planned investigations. Add entries with tests and measurements before declaring coverage.
+The current sensor covers one event type on one verified lab configuration. Record a native source, field semantics, tests and cost for each additional profile.
 
-| Attribute | First candidate |
+| Attribute | Linux successful exec |
 | --- | --- |
-| Event and source | process.exec on Linux, sched:sched_process_exec tracepoint |
-| Meaning | Successful kernel image replacement. No guarantee that application code ran or exited successfully |
-| Fields | [Draft profile](events.md) with event and session IDs, capture and receipt times, source and build, OS, architecture, host TGID, scope and missing-field reasons |
-| Exclusions | Fork or clone alone, failed attempts, exit, names, paths, arguments, credentials, process lineage, file and network activity |
-| Status | [Tracepoint metadata verified](../development/environment.md#owner-verified-tracepoint) on one Ubuntu lab system. No event captured or runtime coverage proven. Windows and macOS unmapped |
-| Verification | [Tests T1–T9](../../TEST_PLAN.md) including repeated exec, scripts, failed exec, loss and cleanup |
-| Cost | One bounded record per successful hook hit when capacity allows, plus counters. [24-byte payload](linux-exec.md) proposed, plus ring metadata and JSON serialization. CPU, actual bytes and latency unmeasured |
+| Event and source | process.exec from sched:sched_process_exec |
+| Meaning | Successful kernel image replacement. Application execution and exit status are separate observations |
+| Default fields | Event and session IDs, capture and receipt times, source and executable build digest, OS, architecture, configured endpoint UUID, host TGID and optional-field statuses |
+| Opt-in laboratory fields | Event-time parent TGID, comm, tracepoint filename, real UID and GID and boot-scoped process key |
+| Excluded observations | Fork or clone alone, failed exec, process exit, canonical image path, arguments, environment, cross-event ancestry, file and network activity |
+| Verified configuration | [Ubuntu 24.04.5 x86_64 and 6.8.0-151-generic](../development/linux-exec-m1.md). Other native configurations remain unverified |
+| Cost | One 248-byte payload per accepted hook hit, ring metadata, per-CPU counters and JSON framing. [Measured CPU, RSS and latency](../../PERFORMANCE.md) |
 
-Process creation establishes a new task or process. An execution attempt requests a replacement and may fail. Successful execution replaces an image, commonly retaining the PID. Counting either forks or syscall entries as successful executions would corrupt process histories.
+Process creation establishes a new task or process. An execution attempt requests a replacement and may fail. Successful execution replaces the image and can retain the PID. Process exit requires evidence that the last thread is exiting before it can be described as termination of the process.

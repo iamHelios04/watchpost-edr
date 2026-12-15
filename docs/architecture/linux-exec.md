@@ -1,47 +1,35 @@
-# M1 · First Linux process execution sensor
+# Linux successful exec sensor
 
-**Design proposal only.** Target one authorized Ubuntu x86_64 lab boot. Audit successful image replacements through C eBPF, a shared ring and a foreground Go reader using cilium/ebpf. No implementation, installation or native run is authorized by this document.
+The Linux amd64 lab agent attaches a tracepoint program to `sched:sched_process_exec` through cilium/ebpf. Linux invokes this hook after successful image replacement. A single process may replace its image several times. See the [event definition](https://github.com/torvalds/linux/blob/v6.8/include/trace/events/sched.h#L375-L395) and [exec path](https://github.com/torvalds/linux/blob/v6.8/fs/exec.c).
 
-## Observation boundary
+The loader checks the running namespace scope, boot metadata, object digest and BTF before loading. It compares the event name and ID from the live tracefs files. The library resolves the ID by name when attaching. Detailed mode also validates the present tracepoint layout. A single generated object is embedded and a single reusable Go reader drains an unpinned ring. The optional reads remain inactive in the default profile. Both modes require kernel BTF because their shared object carries CO-RE relocations.
 
-Use the sched group and sched_process_exec tracepoint. In [upstream Linux 6.8](https://github.com/torvalds/linux/blob/v6.8/fs/exec.c#L1700-L1743) it follows successful image loading. The [trace definition](https://github.com/torvalds/linux/blob/v6.8/include/trace/events/sched.h#L370-L395) includes old_pid, the old task ID. It cannot identify a parent. The event proves neither process birth nor execution of user code. A later nonzero exit still counts. A fork alone and a failed load produce no success record. Interpreter handling inside one successful kernel exec yields a single replacement. A later separate exec by that interpreter is another observation.
+## Native record v1
 
-At approved preflight resolve the event by group and name on this boot, check the [live format and access](../../COMPATIBILITY.md) and confirm host PID and time namespace assumptions. No tracepoint payload offsets, filename, comm, arguments, environment, credentials or parent reads. No later process lookup. [Linux helpers](https://github.com/torvalds/linux/blob/v6.8/kernel/bpf/helpers.c#L163-L221) provide monotonic nanoseconds and the current TGID in the upper 32 bits of the PID/TGID result. Validate helper semantics against independent child observations.
+The ABI is little-endian, aligned to 8 bytes, and 248 bytes wide. The C program zero-initializes the record. The independent Go decoder checks length, version, flags, ranges and minimal-mode bytes before normalization. Numeric zero is meaningful when a presence flag expressly permits it.
 
-Generate object BTF with Clang debug metadata. Inspect the ELF, map definitions, `.BTF` and any [CO-RE relocation records in `.BTF.ext`](https://docs.kernel.org/bpf/llvm_reloc.html#co-re-relocations) before load. The helper-only program needs no kernel field access. Apply [CO-RE](https://docs.kernel.org/bpf/libbpf/libbpf_overview.html) when an approved field requires a compatible target type. Reject missing required types or failed relocations before attach. A relocation cannot establish field meaning or validate variable data.
+| Offset | Width | Field |
+| ---: | ---: | --- |
+| 0 | 8 | CLOCK_MONOTONIC capture time |
+| 8 | 8 | Process start boottime when available |
+| 16 | 4 | Host TGID |
+| 20 | 4 | Event-time real parent host TGID |
+| 24 | 4 | Real UID in the initial user namespace |
+| 28 | 4 | Real GID in the initial user namespace |
+| 32 | 2 | ABI version, 1 |
+| 34 | 2 | Total bytes, 248 |
+| 36 | 4 | Parent, credentials, comm, filename, start or over-limit filename flags |
+| 40 | 16 | NUL-terminated task comm |
+| 56 | 192 | NUL-terminated exec filename when available |
 
 ## Tracepoint fields and privacy
 
-The [owner's format and local BTF](../development/environment.md#owner-verified-tracepoint) describe the kernel trace record on the inspected system. The Go reader receives only the sensor's own record below. Never decode the ring sample as the tracepoint context or apply these observed kernel offsets to other builds.
+The detailed profile reads the `__data_loc` locator as a 32-bit value. Its low half is the byte offset relative to the sample and its high half is the extent including the NUL terminator. On the verified layout the locator begins at byte 8 and dynamic data at byte 20. The C program requires this dynamic offset and a length between 2 and the destination capacity before reading. Files above the limit are omitted and counted. Invalid UTF-8, controls, missing NUL and helper failures produce explicit omission. A relative filename or script name retains the tracepoint's spelling and does not establish canonical executable identity. Linux specifies the locator in its [trace stage macros](https://github.com/torvalds/linux/blob/v6.8/include/trace/stages/stage3_trace_output.h).
 
-- The event's `pid` comes from the executing task. The kernel saves `old_pid` before exec. A [non-leader thread can change ID](https://github.com/torvalds/linux/blob/v6.8/fs/exec.c#L1068-L1083) during exec. Neither `old_pid` nor `common_pid` supplies a parent. Keep `process.ppid` unsupported and use the helper TGID for `process.pid`.
-- Under [ADR 0004](../adr/0004-first-observation.md), leave `process.exec_filename` redacted at source. Never dereference the locator, copy the string or include it in diagnostics in M1.
-- For a **separately approved future profile**, validate the target format, locator type, offset, width and byte order first. In this [Linux encoding](https://github.com/torvalds/linux/blob/v6.8/include/trace/stages/stage5_get_offsets.h), `__data_loc char[]` is an unsigned 32-bit descriptor. Its [low 16 bits](https://github.com/torvalds/linux/blob/master/include/trace/stages/stage3_trace_output.h#L11-L20) give the byte offset from the start of the trace record. The upper 16 give the byte count including the terminating NUL for this string. The word contains neither a pointer nor inline characters. Reject `__rel_loc` in this decoder because it uses a different offset base.
-- Require a trusted bound for the actual source record. Check the entire locator before reading it. Require the offset to lie beyond the fixed fields and within the record, and a positive length no greater than the remaining bytes. Bound any copy by the approved cap and use verifier-safe access with checked results. Validate termination and encoding. On missing bounds, malformed data, truncation or failed reads, withhold the value and account for the reason. Never infer a canonical executable path. The 24-byte sensor sample cannot supply the source bound.
+The parent comes from CO-RE reads of `task_struct.real_parent.tgid`. The `old_pid` member is the pre-exec task ID and supplies no parent value. CO-RE also resolves real credentials and the task start timestamp. Task comm reflects the kernel's bounded 15-byte name. The default profile withholds process details at capture. Both modes exclude arguments and environment.
 
-## Native ABI proposal
+## Delivery and shutdown
 
-Little-endian, 24 bytes, 8-byte record alignment. Use fixed-width integers with natural alignment. Initialize all bytes, assert size and offsets in C, and compare with independent Go decoding and a known byte fixture. Native version and JSON version evolve separately.
+The native ring defaults to 256 KiB. Reserves cannot wait for the reader. An independent per-CPU array counts hook hits, failed reservations and submissions. The reader tracks validation, normalization, complete writes and output failures with one in-progress event and no Go queue. Counters start at attachment and exclude events the BPF program never receives. In particular, the upstream [perf trace buffer](https://github.com/torvalds/linux/blob/v6.8/kernel/trace/trace_event_perf.c#L369-L387) can reject preparation before BPF is invoked.
 
-| Byte offset | Width | Meaning and validation |
-| --- | --- | --- |
-| 0 | 2 | ABI version 1 only |
-| 2 | 2 | Record size 24, must also match actual sample length |
-| 4 | 4 | Flags, zero in version 1 |
-| 8 | 8 | Unsigned monotonic capture nanoseconds, sampled at the hook |
-| 16 | 4 | Host TGID, positive and representable as a positive Linux pid_t |
-| 20 | 4 | Reserved, zero |
-
-One ring per session. Start with 64 KiB of data and use a separate 4 KiB configuration only for the loss test on this 4096-byte-page host. Require a power of two and page alignment. [Linux 6.8](https://github.com/torvalds/linux/blob/v6.8/kernel/bpf/ringbuf.c#L380-L420) rounds each payload plus its [8-byte header](https://github.com/torvalds/linux/blob/v6.8/include/uapi/linux/bpf.h#L5988-L5995) to 8 bytes. Budget 32 bytes per proposed record before ring slack, metadata and mappings. Do not promise the nominal quotient as usable capacity.
-
-Use a separate [per-CPU array](https://docs.kernel.org/bpf/map_array.html) with one preallocated key, initialized 64-bit counts for hits, reservation failures, native discards and submissions. Check lookup results and use safe increments. On a missing counter slot skip the observation and never dereference the missing slot. Verify array configuration and all possible CPU slots at startup and on final read. The same missing slot cannot count its own failure. Independent harness counts test that blind spot.
-
-## Flow and failure handling
-
-1. Validate audit mode, scope, budgets, metadata and supported output descriptors before attach. Review the immutable object, object license, map shapes and exact access. Disable persistent pinning. Check every load stage, create the reader and start bounded consumption before attaching. Keep a strong reference to the [tracepoint link](https://github.com/cilium/ebpf/blob/v0.22.0/link/tracepoint.go). Signal ready only with a live reader, valid counters and successful attachment. Unwind partial startup.
-2. Count an accounted hook hit. Save time, attempt one constant-size [reservation](https://docs.kernel.org/bpf/ringbuf.html), count failure and return immediately on failure. On success initialize the record, validate the required identity and submit exactly once or discard and count the failure. Never block the workload or retry. Record order alone cannot establish causality.
-3. Use one reader and one synchronous output path with one record in progress and no additional user event queue. Validate actual length before accessing fields, reject invalid layout or identity, and release borrowed storage before reuse. Normalize into the [event profile](events.md). Count invalid data. Fail visibly on a schema or ABI mismatch. Never log payloads. Rate-limit health separately.
-4. For M1 use dedicated local output and diagnostic pipes, one writer per pipe, with a verified bounded write mechanism. Test the actual descriptors before attach. Reject unsupported sinks. Proposed per-line timeout is 250 ms including partial writes, capped by the remaining shutdown budget. [Go file deadlines](https://pkg.go.dev/os#File.SetWriteDeadline) are conditional and may return partial counts. Account for [SIGPIPE on stdout and stderr](https://pkg.go.dev/os/signal#hdr-SIGPIPE). Fatal write errors trigger cleanup and nonzero exit. Never replay a prefix or count an incomplete line as delivered. Use exit status if diagnostics fail.
-5. On cancellation stop new production by detaching first. Keep reader and maps alive for a bounded drain. The proposed [v0.22.0 reader](https://github.com/cilium/ebpf/blob/v0.22.0/ringbuf/reader.go#L125-L207) supports Flush and ErrFlushed. A flush alone cannot prove quiescence. Require successful detach, drained records and reconciled final counters for a clean stop. Reserve time to interrupt reads, snapshot counters, close resources and join workers within five seconds total from signal. If any step fails, continue cleanup, report incomplete or unknown totals and return failure. Never substitute zeros.
-
-The [verification plan](../../TEST_PLAN.md) defines complete accounting and controlled evidence. The weak points to test first are exact tracefs permissions, actual artifact loadability, namespace alignment, pipe cancellation and saturation recovery.
+Separate local pipes carry events and health. Nonblocking writes have deadlines. On a normal stop the agent detaches, attempts a two-second drain, aggregates all CPU counters and closes the reader, maps and program. Terminal health distinguishes reconciled counted loss from unresolved delivery. A complete write only establishes acceptance by the local pipe.

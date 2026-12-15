@@ -6,7 +6,7 @@ Protect host availability, event accuracy, privacy, sensor integrity and build p
 
 | Flow and threat | Required mitigation | Residual risk and verification |
 | --- | --- | --- |
-| Workload → hook. Crafted names, secrets and high exec rate | Minimize at collection, cap reads, zero padding, avoid arguments, nonblocking ring reservations and independent counters | PIDs and timing can identify activity. Host-wide observation requires isolation. T2, T6, T7 |
+| Workload → hook. Crafted names, secrets and high exec rate | Minimize at collection, cap reads, zero padding, avoid arguments, nonblocking ring reservations and independent counters | PIDs and timing can identify activity. Opt-in detailed observation also exposes bounded filenames, comm and real credentials. Require isolation and restricted consumers. T2, T6, T7 |
 | Native record → Go. Corrupt lengths, mismatched layouts or control characters | Check ABI and bounds, typed validation, JSON escaping and structured errors | A valid record does not prove an uncompromised source. T1–T3 |
 | Loader → kernel. Excess access, malicious object, failed attach or abandoned resources | Review provenance, authorize least privilege for fixed objects, no arbitrary input paths or pins, unwind failures and test detach | Privileged code increases impact. Review separation before service mode. T4, T8 |
 | Reader → output. Blocking, disclosure, log injection or disk exhaustion | Separate restricted pipes, privacy at source, finite writes, explicit broken-pipe handling and terminal status | Redirected stdout can persist beyond agent control. No durability or custody guarantee. T2, T7–T9 |
@@ -27,4 +27,4 @@ Protect host availability, event accuracy, privacy, sensor integrity and build p
 | Evidence retention beyond authorization or support abuse | Least privilege with time-limited approval, tenant-scoped audit, key lifecycle and deletion across derived data and restored backups. Test offboarding and holds |
 | Prompt injection, misleading retrieval, tool abuse and poisoning | Treat evidence as data, restrict retrieval by tenant, allowlist read-only tools, bound execution, require approvals and protect training baselines. Test hostile documents and denied access |
 
-All mitigations are requirements pending implementation and verification. Reassess after new platforms, privileges, persistence, remote access or AI integration.
+The first-flow controls have implementation and lab evidence in [progress](PROGRESS.md). Remaining mitigations are requirements pending implementation and verification. Reassess after new platforms, privileges, persistence, remote access or AI integration.

@@ -1,0 +1,311 @@
+//go:build linux && amd64
+
+package loader
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"errors"
+	"fmt"
+	"io"
+	"math/bits"
+	"os"
+	"strings"
+	"time"
+
+	"github.com/cilium/ebpf"
+	"github.com/cilium/ebpf/btf"
+	"github.com/cilium/ebpf/link"
+	"github.com/cilium/ebpf/ringbuf"
+	"golang.org/x/sys/unix"
+	"helios.local/edr/schema/events"
+)
+
+const ObjectSHA256 = "064d59163e8ac1b1e553aa2e2a11678f71612ba5770c7dfe1dd46318dd1d769f"
+const DefaultRing = 256 * 1024
+
+type Config struct {
+	EndpointID     string
+	Details        bool
+	RingBytes      uint32
+	MeasureLatency bool
+}
+
+type Health struct {
+	State      string          `json:"state"`
+	SessionID  string          `json:"session_id"`
+	Kernel     *KernelCounts   `json:"kernel,omitempty"`
+	Counts     *Counts         `json:"counts,omitempty"`
+	Reconciled bool            `json:"reconciled"`
+	Stage      string          `json:"stage,omitempty"`
+	ErrorClass string          `json:"error_class,omitempty"`
+	Latency    *latencySummary `json:"latency,omitempty"`
+}
+
+type KernelCounts struct {
+	Hits                uint64 `json:"hits"`
+	ReservationFailures uint64 `json:"reservation_failures"`
+	Submitted           uint64 `json:"submitted"`
+}
+
+type Counts struct {
+	Read               uint64 `json:"read"`
+	Invalid            uint64 `json:"invalid"`
+	ProcessingFailures uint64 `json:"processing_failures"`
+	WriteFailures      uint64 `json:"write_failures"`
+	Written            uint64 `json:"written"`
+	UnavailableFields  uint64 `json:"unavailable_fields"`
+	FilenameTooLong    uint64 `json:"filename_too_long"`
+}
+
+func Run(ctx context.Context, cfg Config, output func([]byte, time.Time) error, health func(Health) error) (err error) {
+	if !events.ValidUUID(cfg.EndpointID) || cfg.RingBytes < uint32(os.Getpagesize()) ||
+		cfg.RingBytes > DefaultRing || cfg.RingBytes&(cfg.RingBytes-1) != 0 {
+		return &StageError{"configuration", errors.New("invalid endpoint UUID or ring capacity")}
+	}
+	session, err := events.NewUUID(rand.Reader)
+	if err != nil {
+		return &StageError{"identity", err}
+	}
+	version, err := sensorVersion()
+	if err != nil {
+		return &StageError{"sensor_version", err}
+	}
+	p := profile{details: cfg.Details, endpoint: cfg.EndpointID, session: session, sensor: version}
+	if cfg.Details {
+		boot, err := readSmall("/proc/sys/kernel/random/boot_id", 128)
+		p.boot = strings.TrimSpace(boot)
+		if err != nil || !events.ValidUUID(p.boot) {
+			return &StageError{"boot_identity", errors.New("boot identifier unavailable")}
+		}
+	}
+
+	if err := preflight(cfg.Details); err != nil {
+		return &StageError{"preflight", err}
+	}
+	if fmt.Sprintf("%x", sha256.Sum256(_ExecBytes)) != ObjectSHA256 {
+		return &StageError{"object_integrity", errors.New("embedded object digest mismatch")}
+	}
+	spec, err := loadExec()
+	if err != nil {
+		return &StageError{"object", err}
+	}
+	if cfg.Details {
+		if err := spec.Variables[execVarDetails].Set(uint32(1)); err != nil {
+			return &StageError{"object_config", err}
+		}
+	}
+	spec.Maps[execMapEvents].MaxEntries = cfg.RingBytes
+	kernelBTF, err := btf.LoadSpec("/sys/kernel/btf/vmlinux")
+	if err != nil {
+		return &StageError{"btf", err}
+	}
+	if ctx.Err() != nil {
+		return nil
+	}
+	var obj execObjects
+	if err = spec.LoadAndAssign(&obj, &ebpf.CollectionOptions{Programs: ebpf.ProgramOptions{KernelTypes: kernelBTF}}); err != nil {
+		var verifier *ebpf.VerifierError
+		if errors.As(err, &verifier) {
+			return &StageError{"verifier", err}
+		}
+		return &StageError{"load", err}
+	}
+	closeObjects := func() error {
+		ret := errors.Join(obj.ObserveExec.Close(), obj.Events.Close(), obj.Counters.Close())
+		obj = execObjects{}
+		return ret
+	}
+	defer func() { err = cleanup(err, "objects_close", closeObjects()) }()
+
+	reader, err := ringbuf.NewReader(obj.Events)
+	if err != nil {
+		return &StageError{"ring_reader", err}
+	}
+	closeReader := func() error {
+		if reader == nil {
+			return nil
+		}
+		ret := reader.Close()
+		reader = nil
+		return ret
+	}
+	defer func() { err = cleanup(err, "reader_close", closeReader()) }()
+	if ctx.Err() != nil {
+		return nil
+	}
+	attached, err := link.Tracepoint("sched", tracepoint, obj.ObserveExec, nil)
+	if err != nil {
+		return &StageError{"attach", err}
+	}
+	readyErr := health(Health{State: "running", SessionID: session})
+	var counts Counts
+	var latency *latencyStats
+	if cfg.MeasureLatency {
+		latency = &latencyStats{}
+	}
+	var runErr error
+	if readyErr == nil {
+		runErr = consume(ctx, reader, p, output, &counts, time.Time{}, latency)
+	} else {
+		runErr = &StageError{"diagnostics", readyErr}
+	}
+	detachErr := attached.Close()
+	runErr = cleanup(runErr, "detach", detachErr)
+	drained := false
+	if runErr == nil {
+		deadline := time.Now().Add(2 * time.Second)
+		if err := reader.Flush(); err != nil {
+			runErr = &StageError{"flush", err}
+		} else {
+			drainErr := consume(context.Background(), reader, p, output, &counts, deadline, latency)
+			drained = drainErr == nil
+			runErr = drainErr
+		}
+	}
+	kernel, countErr := snapshot(obj.Counters)
+	runErr = cleanup(runErr, "counters", countErr)
+	reconciled := drained && kernel != nil && reconcile(*kernel, counts)
+	if !reconciled && runErr == nil {
+		runErr = &StageError{"accounting", errors.New("unresolved event totals")}
+	}
+	runErr = cleanup(runErr, "reader_close", closeReader())
+	runErr = cleanup(runErr, "objects_close", closeObjects())
+	h := Health{State: "stopped", SessionID: session, Kernel: kernel, Counts: &counts, Reconciled: reconciled}
+	if latency != nil {
+		h.Latency = &latencySummary{latency.captureToReader.summary(), latency.readerToWrite.summary(), latency.clockErrors}
+	}
+	if runErr != nil {
+		h.State = "failed"
+		h.Stage, h.ErrorClass = Failure(runErr)
+	} else if kernel.ReservationFailures != 0 || counts.Invalid != 0 {
+		h.State = "degraded"
+	}
+	if err := health(h); err != nil {
+		if runErr == nil {
+			return &StageError{"diagnostics", err}
+		}
+		return errors.Join(runErr, &StageError{"diagnostics", err})
+	}
+	return runErr
+}
+
+func sensorVersion() (string, error) {
+	file, err := os.Open("/proc/self/exe")
+	if err != nil {
+		return "", err
+	}
+	hash := sha256.New()
+	_, err = io.Copy(hash, file)
+	if err := errors.Join(err, file.Close()); err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("sha256:%x", hash.Sum(nil)), nil
+}
+
+func cleanup(prior error, stage string, next error) error {
+	if next == nil {
+		return prior
+	}
+	return errors.Join(prior, &StageError{stage, next})
+}
+
+type recordReader interface {
+	ReadInto(*ringbuf.Record) error
+	SetDeadline(time.Time)
+}
+
+func consume(ctx context.Context, reader recordReader, p profile, output func([]byte, time.Time) error, c *Counts, drainEnd time.Time, latency *latencyStats) error {
+	draining := !drainEnd.IsZero()
+	var record ringbuf.Record
+	readDeadline := time.Time{}
+	for ctx.Err() == nil {
+		now := time.Now()
+		if draining && !now.Before(drainEnd) {
+			return &StageError{"drain", os.ErrDeadlineExceeded}
+		}
+		// A deadline also bounds idle-signal latency without a reader goroutine.
+		if readDeadline.IsZero() || !now.Before(readDeadline) {
+			readDeadline = now.Add(200 * time.Millisecond)
+			if draining {
+				readDeadline = drainEnd
+			}
+			reader.SetDeadline(readDeadline)
+		}
+		err := reader.ReadInto(&record)
+		switch {
+		case errors.Is(err, ringbuf.ErrFlushed) && draining:
+			return nil
+		case errors.Is(err, os.ErrDeadlineExceeded) && !draining:
+			readDeadline = time.Time{}
+			continue
+		case err != nil:
+			return &StageError{"ring_read", err}
+		}
+		received := time.Now()
+		var receipt unix.Timespec
+		var clockErr error
+		if latency != nil {
+			clockErr = unix.ClockGettime(unix.CLOCK_MONOTONIC, &receipt)
+		}
+		c.Read++
+		o, err := decode(record.RawSample, p.details)
+		if err != nil {
+			c.Invalid++
+			continue
+		}
+		event, missing, err := p.normalize(o, received, rand.Reader)
+		if err != nil {
+			c.ProcessingFailures++
+			return &StageError{"normalize", err}
+		}
+		c.UnavailableFields += missing
+		if o.flags&filenameTooLong != 0 {
+			c.FilenameTooLong++
+		}
+		line, err := event.Line()
+		if err != nil {
+			c.ProcessingFailures++
+			return &StageError{"encode", err}
+		}
+		writeEnd := received.Add(500 * time.Millisecond)
+		if draining && drainEnd.Before(writeEnd) {
+			writeEnd = drainEnd
+		}
+		if err := output(line, writeEnd); err != nil {
+			c.WriteFailures++
+			return &StageError{"output", err}
+		}
+		c.Written++
+		if latency != nil {
+			latency.recordCapture(o.monotonic, receipt, clockErr)
+			latency.readerToWrite.record(uint64(time.Since(received)))
+		}
+	}
+	return nil
+}
+
+func snapshot(m *ebpf.Map) (*KernelCounts, error) {
+	var perCPU []execExecCounters
+	key := uint32(0)
+	if err := m.Lookup(&key, &perCPU); err != nil {
+		return nil, err
+	}
+	var c KernelCounts
+	for _, cpu := range perCPU {
+		var hitWrap, lostWrap, sentWrap uint64
+		c.Hits, hitWrap = bits.Add64(c.Hits, cpu.Hits, 0)
+		c.ReservationFailures, lostWrap = bits.Add64(c.ReservationFailures, cpu.ReservationFailures, 0)
+		c.Submitted, sentWrap = bits.Add64(c.Submitted, cpu.Submitted, 0)
+		if hitWrap|lostWrap|sentWrap != 0 {
+			return nil, errors.New("counter aggregate overflow")
+		}
+	}
+	return &c, nil
+}
+
+func reconcile(k KernelCounts, c Counts) bool {
+	return k.ReservationFailures <= k.Hits && k.Hits-k.ReservationFailures == k.Submitted &&
+		k.Submitted == c.Read && c.Read == c.Invalid+c.ProcessingFailures+c.WriteFailures+c.Written
+}

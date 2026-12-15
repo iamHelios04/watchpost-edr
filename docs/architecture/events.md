@@ -1,42 +1,39 @@
-# Common event contract • draft 0.1
+# Common event contract • draft 0.2
 
-One UTF-8 JSON object per LF-terminated line. A shared envelope carries identity, receipt, host and provenance. Each profile defines payload, time domain, optional fields and meaning. M1 covers a successful Linux image replacement. Process creation, inventory snapshots, findings and authorization decisions require separate profiles. No published schema or compatibility claim exists.
+One UTF-8 JSON object per LF-terminated line. A portable envelope carries identity, receipt time, host and provenance. The Linux exec profile represents successful image replacement. Process creation, exit, snapshots, findings and authorization decisions have independent meanings and need separate profiles.
 
-## Required in M1
-
-Dots denote nested objects except for literal paths inside field_status. M1 operates without enrollment or a host fingerprint.
-
-| Field | Representation and rule |
+| Field | Contract |
 | --- | --- |
-| schema_version | String "0.1". Compare numeric major and minor components independently of native ABI, sensor version and transport |
-| event_id, session_id | Canonical lowercase [UUIDv4](https://www.rfc-editor.org/rfc/rfc9562.html#section-5.4) strings using OS randomness. One event ID per accepted observation, one session ID per collector start. Fail visibly on generation failure. Preserve both on replay |
-| category, type, action, outcome | Closed values process, process.exec, exec, success. Outcome covers image replacement only |
-| source, sensor_version | linux.sched.sched_process_exec and actual immutable build identifier. A version does not authenticate the source |
-| observed_at | UTC RFC 3339 receipt time ending in Z with up to 9 fractional digits. Sample at read time. Clock jumps can reorder these values |
-| time.monotonic_ns | Unsigned decimal string in uint64 range without signs, whitespace or leading zeros except "0". Preserve precision across clients |
-| time.clock, time.quality | CLOCK_MONOTONIC and monotonic_only. Compare within a known session and verified clock domain only |
-| host.os, host.arch | linux and amd64 using Go platform names |
-| process.pid | JSON integer, Linux host TGID in 1 through 2147483647. Never a stable process identity |
-| extensions.linux.version, extensions.linux.pid_scope | String "1" and initial_pid_namespace after confirming scope. No free-form payloads |
-| field_status | Object mapping paths to reasons. For the minimal object process.ppid is unsupported. process.name, process.exec_filename, user.uid and user.gid are redacted by policy before collection |
+| schema_version | Producers emit "0.2". Readers validate the numeric major and minor independently of the native ABI |
+| event_id, session_id | Canonical lowercase UUIDv4. An event receives a new ID on normalization and retains it on replay. A fresh session receives a new session ID |
+| category, type, action, outcome | process, process.exec, exec, success. The application exit value is independent |
+| source, sensor_version | linux.sched.sched_process_exec and the SHA-256 of the running user-space binary |
+| observed_at | UTC RFC3339Nano receipt time, encoded with Z. Receipt time can jump |
+| time.monotonic_ns | Canonical uint64 decimal string. Preserve precision. The paired descriptors are CLOCK_MONOTONIC and monotonic_only |
+| host.os, host.arch | linux and amd64 for this profile |
+| host.endpoint_id | Operator-provisioned UUIDv4 for the local endpoint. Required from the 0.2 lab producer. Earlier minimal records may omit it |
+| process.pid | Host TGID as an integer from 1 through 2147483647 |
+| extensions.linux.version, extensions.linux.pid_scope | "1" and initial_pid_namespace |
+| field_status | Map from optional field path to reason when the field is absent |
 
-## Presence and future fields
+## Process details
 
-Within the profile each applicable optional leaf has either one validated value or one reason. The four reason strings are `unsupported`, `unavailable`, `unknown` and `redacted`. Omit unused parent groups. Unsupported means no capability, unavailable means a supported read failed, unknown means inconclusive evidence, and redacted means deliberately withheld. No empty strings, nulls or fabricated zeros. Reject contradictory statuses. Exclude arguments, environment, file contents and secrets.
+| Optional field | Source and bounds |
+| --- | --- |
+| process.ppid | Real parent host TGID sampled at exec, only when the BPF read succeeded. Zero is a valid kernel value for absence of a userspace parent |
+| process.entity_id | SHA-256 of the endpoint UUID, kernel boot UUID, host TGID and kernel start boottime. Scope is the same endpoint and boot. Neither parent identity nor lifecycle completeness follows from this key |
+| process.name | Kernel task comm, up to 15 UTF-8 bytes |
+| process.exec_filename | Tracepoint filename, up to 191 UTF-8 bytes. It may be a relative spelling, script or descriptor name. Unsafe or over-limit text is omitted |
+| user.uid, user.gid | Real numeric credentials in the initial user namespace. Both are present when known. Zero is valid. extensions.linux.user_scope is initial_user_namespace_real |
 
-Fields outside the profile are absent. Before enabling any of these fields specify source, privacy limits and native tests.
+Each optional leaf in the profile has either a value or a status. Reasons are unsupported, unavailable, unknown and redacted. The default profile supplies unsupported for PPID and redacted for deliberately withheld detail fields. With detailed collection, a failed read or omitted text is unavailable. Empty strings and explicit null are invalid. Arguments, environment and file contents are outside the profile.
 
-- A parent requires a verified event-time TGID with declared namespace. Never use old_pid. For user.uid and user.gid, zero is valid. Specify real versus effective credentials and user namespace. Names can truncate. A filename can describe a script, relative path or descriptor. Mark truncation and encoding loss explicitly or omit with status. No canonical path, principal or file identity inference.
-- Future process.entity_id and user.id are opaque. Require endpoint, boot, namespace and lifetime evidence before asserting process relationships. Never join by PID or hostname alone. Hostname, OS release and kernel version require an approved purpose. Define enrollment authority for endpoint_id and agent_id. The receiver supplies tenant context and ingested_at. A payload organization_id has no authority.
-- An optional event timestamp requires paired monotonic and realtime samples, bounded skew, uncertainty and quality estimated_utc. Recalibrate after suspend or clock steps. Omit unreliable estimates. Other platforms may have other clocks. Never interpret uptime as Unix time.
+A later UTC occurrence estimate would need clock calibration, bounded uncertainty and a quality label. Keep time comparisons within a known session and verified clock domain. A later enrollment contract must define endpoint identity; the local UUID is an operator value.
 
 ## Bounds and evolution
 
-Proposed 0.x limits are 4096 encoded bytes including LF, 8 nested containers, 64 keys per object, 128 UTF-8 bytes per key and 256 per decoded string. Apply byte caps before expansion. No arrays in 0.1. Require valid UTF-8, exact case, unique decoded keys at every depth, a single object, valid integer syntax and escaped controls. Reject ambiguous aliases and invalid Unicode escapes. Default [Go JSON decoding](https://go.dev/src/encoding/json/encode.go) needs additional checks for these [interoperability risks](https://www.rfc-editor.org/rfc/rfc8259.html#section-4).
+Encoded limit is 4096 bytes including LF. Accept at most eight nested objects, 64 keys per object, 128 bytes per key and 256 UTF-8 bytes per string. Keys use lowercase ASCII letters, digits, underscore and period. Require unique decoded keys, valid UTF-8, paired Unicode surrogate escapes and bounded unsigned integer syntax. Reject arrays, explicit null, ambiguous aliases, embedded controls and trailing objects. Ignore validated additive fields from compatible minor versions. Validate known fields and extension versions before use.
 
-- Same major versions preserve required fields, units, enum meanings, shapes, limits and defaults. Minor changes add only optional fields safe to ignore. A newer reader accepts an older record without inventing missing values. An older reader skips bounded optional additions from a newer minor, including their status paths. Never forward unvalidated additions into logs or decisions. Producers emit only allowlisted fields.
-- Reject missing required data, conflicts, unknown closed enum values, unsupported event types, extension versions or major versions with distinct reason counts. Changes requiring new interpretation need a new profile or major version. Apply these rules even to draft 0.x fixtures. No silent down-conversion.
-- Preserve original IDs through migrations and retries. Maintain golden fixtures and reader tests in both directions for every supported pair. Define migration, support window and retirement before breaking external readers. Document lossy exports.
-- Add typed file, network, container, policy or platform data only after defining semantics. If protobuf is adopted, assign stable field numbers and [reserve removed numbers and names](https://protobuf.dev/programming-guides/proto3/#reserved). Test wire compatibility separately.
+Same-major versions preserve required fields, units, enums and prior semantics. Readers preserve source IDs and omit data absent in earlier minor versions. Future consumers need versioned fixtures and an agreed migration and retirement policy. Format compatibility does not imply native Windows or macOS support.
 
-[OCSF Process Activity](https://github.com/ocsf/ocsf-schema/blob/main/events/system/process_activity.json) provides a class and activity model for interoperability. [ECS event fields](https://www.elastic.co/docs/reference/ecs/ecs-event) distinguish category, action, outcome and ingestion. Borrow these distinctions. A Linux image change can happen repeatedly within one process. Require mapping fixtures that preserve this nuance, clock quality and missing values before claiming compatibility with either standard or OpenHomeSIEM.
+Use [OCSF Process Activity](https://github.com/ocsf/ocsf-schema/blob/main/events/system/process_activity.json) and [ECS event fields](https://www.elastic.co/guide/en/ecs/current/ecs-event.html) as mapping references. Test mappings before claiming interoperability.

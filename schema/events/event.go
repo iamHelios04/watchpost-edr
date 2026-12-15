@@ -1,0 +1,217 @@
+// Package events defines the portable JSON envelope and the Linux exec profile.
+package events
+
+import (
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"math"
+	"strconv"
+	"strings"
+	"time"
+	"unicode"
+	"unicode/utf8"
+)
+
+const (
+	Version    = "0.2"
+	MaxLine    = 4096
+	ExecSource = "linux.sched.sched_process_exec"
+)
+
+type Event struct {
+	SchemaVersion string            `json:"schema_version"`
+	EventID       string            `json:"event_id"`
+	SessionID     string            `json:"session_id"`
+	Category      string            `json:"category"`
+	Type          string            `json:"type"`
+	Action        string            `json:"action"`
+	Outcome       string            `json:"outcome"`
+	Source        string            `json:"source"`
+	SensorVersion string            `json:"sensor_version"`
+	ObservedAt    string            `json:"observed_at"`
+	Time          CaptureTime       `json:"time"`
+	Host          Host              `json:"host"`
+	Process       Process           `json:"process"`
+	User          *User             `json:"user,omitempty"`
+	Extensions    Extensions        `json:"extensions"`
+	FieldStatus   map[string]string `json:"field_status"`
+}
+
+type CaptureTime struct {
+	MonotonicNS string `json:"monotonic_ns"`
+	Clock       string `json:"clock"`
+	Quality     string `json:"quality"`
+}
+
+type Host struct {
+	OS         string `json:"os"`
+	Arch       string `json:"arch"`
+	EndpointID string `json:"endpoint_id,omitempty"`
+}
+
+type Process struct {
+	PID          uint32  `json:"pid"`
+	PPID         *uint32 `json:"ppid,omitempty"`
+	EntityID     string  `json:"entity_id,omitempty"`
+	Name         string  `json:"name,omitempty"`
+	ExecFilename string  `json:"exec_filename,omitempty"`
+}
+
+type User struct {
+	UID *uint32 `json:"uid"`
+	GID *uint32 `json:"gid"`
+}
+
+type Extensions struct {
+	Linux Linux `json:"linux"`
+}
+
+type Linux struct {
+	Version   string `json:"version"`
+	PIDScope  string `json:"pid_scope"`
+	UserScope string `json:"user_scope,omitempty"`
+}
+
+func NewUUID(random io.Reader) (string, error) {
+	var b [16]byte
+	if _, err := io.ReadFull(random, b[:]); err != nil {
+		return "", err
+	}
+	b[6] = (b[6] & 0x0f) | 0x40
+	b[8] = (b[8] & 0x3f) | 0x80
+	return fmt.Sprintf("%x-%x-%x-%x-%x", b[:4], b[4:6], b[6:8], b[8:10], b[10:]), nil
+}
+
+func ValidUUID(s string) bool {
+	if len(s) != 36 || s[8] != '-' || s[13] != '-' || s[18] != '-' || s[23] != '-' ||
+		s[14] != '4' || !strings.ContainsRune("89ab", rune(s[19])) {
+		return false
+	}
+	return lowerHex(strings.ReplaceAll(s, "-", ""), 32)
+}
+
+func lowerHex(s string, n int) bool {
+	if len(s) != n || s != strings.ToLower(s) {
+		return false
+	}
+	_, err := hex.DecodeString(s)
+	return err == nil
+}
+
+func Text(s string, maxBytes int) bool {
+	return s != "" && len(s) <= maxBytes && utf8.ValidString(s) &&
+		strings.IndexFunc(s, unicode.IsControl) == -1
+}
+
+func (e Event) Validate() error {
+	minor, ok := strings.CutPrefix(e.SchemaVersion, "0.")
+	v, err := strconv.ParseUint(minor, 10, 16)
+	if !ok || err != nil || v < 1 || strconv.FormatUint(v, 10) != minor {
+		return errors.New("unsupported schema version")
+	}
+	if !ValidUUID(e.EventID) || !ValidUUID(e.SessionID) ||
+		(e.Host.EndpointID != "" && !ValidUUID(e.Host.EndpointID)) {
+		return errors.New("invalid identifiers")
+	}
+	if e.Category != "process" || e.Type != "process.exec" || e.Action != "exec" ||
+		e.Outcome != "success" || e.Source != ExecSource || !Text(e.SensorVersion, 128) {
+		return errors.New("invalid event classification or source")
+	}
+	t, err := time.Parse(time.RFC3339Nano, e.ObservedAt)
+	if err != nil || t.Format(time.RFC3339Nano) != e.ObservedAt {
+		return errors.New("invalid UTC receipt time")
+	}
+	ns, err := strconv.ParseUint(e.Time.MonotonicNS, 10, 64)
+	if err != nil || strconv.FormatUint(ns, 10) != e.Time.MonotonicNS ||
+		e.Time.Clock != "CLOCK_MONOTONIC" || e.Time.Quality != "monotonic_only" {
+		return errors.New("invalid capture time")
+	}
+	if e.Host.OS != "linux" || e.Host.Arch != "amd64" ||
+		e.Extensions.Linux.Version != "1" || e.Extensions.Linux.PIDScope != "initial_pid_namespace" {
+		return errors.New("unsupported platform profile")
+	}
+	p := e.Process
+	if p.PID == 0 || p.PID > math.MaxInt32 ||
+		(p.PPID != nil && *p.PPID > math.MaxInt32) ||
+		(p.Name != "" && !Text(p.Name, 15)) ||
+		(p.ExecFilename != "" && !Text(p.ExecFilename, 191)) ||
+		(p.EntityID != "" && (!lowerHex(p.EntityID, 64) || e.Host.EndpointID == "")) {
+		return errors.New("invalid process fields")
+	}
+	hasUser := e.User != nil
+	if hasUser && (e.User.UID == nil || e.User.GID == nil || e.Extensions.Linux.UserScope != "initial_user_namespace_real") ||
+		!hasUser && e.Extensions.Linux.UserScope != "" {
+		return errors.New("invalid credential scope or values")
+	}
+	for path, present := range map[string]bool{
+		"process.ppid": p.PPID != nil, "process.name": p.Name != "", "process.exec_filename": p.ExecFilename != "",
+		"user.uid": hasUser, "user.gid": hasUser,
+	} {
+		if err := e.availability(path, present); err != nil {
+			return err
+		}
+	}
+	if v >= 2 {
+		if err := e.availability("process.entity_id", p.EntityID != ""); err != nil {
+			return err
+		}
+	}
+	if len(e.FieldStatus) > 64 {
+		return errors.New("field status limit exceeded")
+	}
+	for path, status := range e.FieldStatus {
+		if !validKey(path) || statusConflicts(path, e) {
+			return errors.New("invalid field status path")
+		}
+		switch status {
+		case "unsupported", "unavailable", "unknown", "redacted":
+		default:
+			return errors.New("invalid field status")
+		}
+	}
+	return nil
+}
+
+func statusConflicts(path string, e Event) bool {
+	switch path {
+	case "schema_version", "event_id", "session_id", "category", "type", "action", "outcome",
+		"source", "sensor_version", "observed_at", "time", "time.monotonic_ns", "time.clock",
+		"time.quality", "host", "host.os", "host.arch", "process", "process.pid",
+		"extensions", "extensions.linux", "extensions.linux.version", "extensions.linux.pid_scope", "field_status":
+		return true
+	case "host.endpoint_id":
+		return e.Host.EndpointID != ""
+	case "extensions.linux.user_scope", "user":
+		return e.User != nil
+	default:
+		return false
+	}
+}
+
+func (e Event) availability(path string, present bool) error {
+	_, hasStatus := e.FieldStatus[path]
+	if present == hasStatus {
+		return fmt.Errorf("expected a value or a status for %s", path)
+	}
+	return nil
+}
+
+func (e Event) Line() ([]byte, error) {
+	if e.SchemaVersion != Version {
+		return nil, errors.New("cannot emit another schema version")
+	}
+	if err := e.Validate(); err != nil {
+		return nil, err
+	}
+	line, err := json.Marshal(e)
+	if err != nil {
+		return nil, err
+	}
+	if len(line) >= MaxLine {
+		return nil, errors.New("event exceeds line limit")
+	}
+	return append(line, '\n'), nil
+}

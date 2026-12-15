@@ -1,14 +1,14 @@
 # Product and engineering requirements
 
-Status is tracked in [progress](PROGRESS.md). Requirements describe intended behaviour. The owner approves scope changes. Numeric M1 budgets below are proposals for the first controlled experiment. Later requirements apply only at their stated stage.
+Status is tracked in [progress](PROGRESS.md). Requirements describe intended behaviour. The owner approves scope changes. Numeric M1 budgets apply to the first controlled experiment. Later requirements apply only at their stated stage.
 
 ## First milestone M1
 
 | ID | Requirement | Acceptance evidence |
 | --- | --- | --- |
 | L1 | Audit successful Linux image replacement only, using C eBPF, ring buffer and cilium/ebpf | T4–T6. Exactly one matching record for each controlled success, none for failed attempts or fork alone |
-| L2 | Emit validated, versioned, bounded structured events with explicit missing fields and time semantics | T1–T3, T5–T6. Every complete event line validates against [draft 0.1](docs/architecture/events.md), including its limits and required statuses. No fabricated parent, path, identity or time |
-| L3 | Respect local approval, least privilege and privacy. No network, enforcement, contents, arguments or environment | T2, T4, T6. No test secrets in either stream. No name, path or credentials in the M1 record or output |
+| L2 | Emit validated, versioned, bounded structured events with explicit missing fields and time semantics | T1–T3, T5–T6. Every complete event line validates against [draft 0.2](docs/architecture/events.md), including its limits and required statuses. No fabricated parent, path, identity or time |
+| L3 | Respect local approval, least privilege and privacy. No network, enforcement, contents, arguments or environment | T2, T4, T6. No test secrets in either stream. Default collection excludes names, paths and credentials from the native record and output. Detailed collection requires explicit opt-in within the authorized isolated lab |
 | L4 | Bound buffering, count loss and surface essential failures | T4, T7–T8. One bounded ring, no unbounded output queue. Reconcile every clean drain. Report unknown totals explicitly. Nonzero exit on fatal failures |
 | L5 | Handle cancellation, partial startup and repeated shutdown | T4, T8. Exit within 5 seconds on lab signals, including blocked output. No residual attachment or owned resource leak |
 | L6 | Demonstrate repeatability and record costs on one actual host | T9. Record a private baseline, active measurements, configuration and variance. No fleet extrapolation |

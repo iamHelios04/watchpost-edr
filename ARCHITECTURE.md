@@ -1,6 +1,6 @@
 # HELIOS architecture
 
-**Proposed for review.** One private repository and one endpoint contract across native builds. Only the Linux audit sensor is in initial scope. Every component below is a design target.
+**Layer 1 Linux laboratory implementation.** One private repository and one endpoint contract across future native builds. The other product layers remain design targets.
 
 ## Product boundaries
 
@@ -21,7 +21,7 @@ Forensics spans these layers. Retain authorized original observations with integ
 
 ## Endpoint path
 
-M1 starts with a foreground process. The [first sensor](docs/architecture/linux-exec.md) proposes a C eBPF program at sched_process_exec that submits a fixed record with capture time and TGID. Separate counters cover failed reservations. A Linux Go adapter owns the reader, link, programs and maps. It decodes the native layout, validates semantics and hands a typed observation to the shared core. The core adds identity, time context and privacy decisions, then emits one JSON object per line to local stdout. Diagnostics and health use stderr. Neither stream goes to the network.
+M1 uses a foreground C eBPF sensor at sched_process_exec. It submits a fixed record with capture time and host TGID. An opt-in lab profile adds bounded process details. Separate per-CPU counters cover delivery into the ring. A Linux Go adapter owns the reader, link, programs and maps and decodes the native record. The portable schema validates normalized identity, time, provenance and process fields. One event object per line goes to a dedicated local stdout pipe. A second local pipe on stderr carries structured health. See the [sensor implementation](docs/architecture/linux-exec.md).
 
 - Linux target uses BTF and CO-RE where type access is required. Verify the installed tracepoint separately. No kernel module.
 - Windows starts with an ETW consumer for a validated provider. Event Log is a separate optional source. Process creation, enumeration and successful Linux exec have separate meanings.
@@ -36,9 +36,9 @@ Future endpoints continue explicitly authorized local monitoring during outages.
 
 Size initial ingestion from measured rates and recovery needs. A single service is a candidate for lab work. Keep control data separate from evidence. Design quotas, backpressure, failure isolation and recoverability before accepting traffic. Choose physical partitioning, replication and queues against availability, residency and load tests. See [deployment and recovery decisions](docs/adr/0005-deployment.md). Keep deployment, licensing and support functions outside the sensor ABI.
 
-## Repository growth after approval
+## Repository boundaries
 
-Create each path only with its first use. Keep dependencies directed from wiring and adapters toward shared contracts. M1 targets Linux amd64 only.
+Keep dependencies directed from wiring and adapters toward shared contracts. M1 targets Linux amd64. The first milestone shares schema validation. A general sensor interface can evolve when a second observation source supplies evidence.
 
 | When needed | Location and boundary |
 | --- | --- |
@@ -48,4 +48,4 @@ Create each path only with its first use. Keep dependencies directed from wiring
 | First output | internal/agent for policy-independent processing and output. Go tests beside their packages, tests/integration for authorized native scenarios |
 | Later | Add platform adapters, persistence and transport only with working increments. Avoid empty packages |
 
-Decisions are recorded in [platform boundary](docs/adr/0001-platform.md), [Linux execution](docs/adr/0002-exec.md), [event representation](docs/adr/0003-events.md), [minimal M1 profile](docs/adr/0004-first-observation.md) and [deployment boundaries](docs/adr/0005-deployment.md).
+Decisions are recorded in [platform boundary](docs/adr/0001-platform.md), [Linux execution](docs/adr/0002-exec.md), [event representation](docs/adr/0003-events.md), [minimal M1 profile](docs/adr/0004-first-observation.md) and [deployment boundaries](docs/adr/0005-deployment.md) and [implemented exec profile](docs/adr/0006-implemented-exec-profile.md).

@@ -7,10 +7,10 @@ Build one commercially viable endpoint security product with a shared Go core, n
 - Read this file, ARCHITECTURE.md, REQUIREMENTS.md, ROADMAP.md, PROGRESS.md and relevant records under docs/adr/. Check Git status and local changes before editing. Identify the earliest unmet gate. Preserve user work.
 - Use documentation as project memory. Explain the proposed change, trade-offs, risks and observable results. Teach the mechanism briefly. Check official sources for platform details and record uncertainties.
 
-## Current boundary
+## Authorized Layer 1 workflow
 
-- Layer 1 only. Initial plan awaits owner review. No dependency installation or eBPF implementation before approval. After approval, verify successful Linux exec through a ring buffer and cilium/ebpf first. Stay audit-only. Defer file and network collection until that milestone passes. No AI, backend, installers, billing, enforcement or other OS implementations now.
-- Obtain explicit approval for installs or upgrades, privileged operations including BPF tests, destructive actions, security or system changes, major architecture changes, enforcement testing and external publication or deployment. Never run Codex as root, weaken protections, push automatically or expose secrets, telemetry or private source.
+- Work autonomously within the owner-authorized Layer 1 lab scope. Verify successful Linux exec through a ring buffer and cilium/ebpf before expanding through the roadmap. Keep collection audit-only. Continue through documented increments after each exit gate. Future product layers, enrollment infrastructure, AI, billing, deployment and enforcement remain outside this lab scope.
+- Use the standing authorization for verified dependency installation, toolchain setup, ordinary edits and builds, narrowly privileged lab commands, loading and attaching project BPF, tests, measurements, defect fixes, security reviews, documentation and local commits. Run normal development as the regular development user. Use the minimum effective privileges for specific lab operations even in an elevated session. Honor the environment's explicit sandbox approvals. Preserve SSH, disk, boot and operating system protections. Obtain explicit authorization for destructive actions, major architecture changes, security policy changes, enforcement, external publication, pushes and deployment. Keep project source, raw telemetry and secrets private.
 - Two slow CPU cores, about 8 GiB RAM, limited cooling. Prefer CLI, one build job, small synthetic cases and bounded runs. Monitor CPU, memory and disk. Inform the owner before large workloads. Avoid background services and bulky tooling.
 
 ## Quality rules

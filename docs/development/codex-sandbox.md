@@ -20,3 +20,12 @@ bwrap: loopback: Failed RTM_NEWADDR: Operation not permitted
 3. Only after approval of any proposed changes, repeat ordinary in-sandbox `id -u` and `git --no-optional-locks status --short` with workspace and network restrictions intact. Require the expected non-root identity and successful repository read. Record version and outcome here. Success outside the sandbox cannot close this issue.
 
 No install, profile edit, capability grant, sysctl change, network reconfiguration or sandbox relaxation was performed.
+
+
+## Elevated workspace retest · 2026-12-15
+
+Managed commands again stopped before the shell ran. This session reported `bwrap: Can't find source path /home/helios/Helios-EDR: Permission denied`. Ubuntu bubblewrap 0.9.0-1ubuntu0.3 was already installed, and installing it had not made this managed command path functional. The project and development user retained their original ownership and permissions.
+
+Managed escalation allowed development commands to run as UID 1000 with `runuser -u helios`. Narrow, authorized native commands used the separately recorded lab capability set. The approved fallback is independent of the unresolved sandbox failure. No AppArmor, Secure Boot, sysctl or workspace permissions were changed during this work.
+
+A separate direct test of the installed `/usr/bin/bwrap` as UID 1000, retaining user and network namespace isolation, reproduced `Failed RTM_NEWADDR: Operation not permitted`. The managed command runner and the direct reproduction stop at different initialization stages.

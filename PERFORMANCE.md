@@ -1,8 +1,8 @@
 # Measurement protocol
 
-**No benchmarks yet.** [Host capacity](docs/development/environment.md) records only a read-only inspection. The two 1.10 GHz cores share the workload with the collector and measurement tools.
+**Synthetic benchmark results appear below.** [Host capacity](docs/development/environment.md) records only a read-only inspection. The two 1.10 GHz cores share the workload with the collector and measurement tools.
 
-## Proposed M1 run
+## M1 measurement procedure
 
 1. Record host, kernel, CPU frequency conditions, available memory, swap, free disk, revision or source digest, build options, record size, ring bytes, counters, worker count and sink. Agree a duration, temperature stop condition and output budget before any run. Use one build job. Check thermal data if available. Stop on memory pressure, overheating or host disruption.
 2. On an authorized quiet lab host, compare sensor off and on with the same bounded harness and output sink. Alternate order across three pairs. Per trial measure 30 seconds idle and 60 seconds at one direct /usr/bin/true launch per second. Warm up separately. Expect 60 independently observed successes per sensor-on workload arm and no unexplained miss, duplicate or drop. Confirm no attachment in the baseline arm. A missed harness launch invalidates the trial. This is a synthetic reference workload only.
@@ -12,3 +12,47 @@
 6. Keep sanitized summaries only. Bound captured output and stop if the budget is exhausted. No long or high-rate workload without prior notice.
 
 Provisional objectives are under 2 percentage points added mean host CPU and peak collector RSS under 100 MB (100,000,000 bytes) during a defined representative workload. For M1 compare the synthetic workload mean CPU delta and the maximum observed collector peak across active trials against these goals. Keep idle results separate. Report all three pairs. Missing measurements or invalid controls leave T9 open. A measured budget miss requires review before expansion. Revisit the workload and budgets after M1. Report noisy or negative deltas honestly. No fleet or customer claims from the lab.
+
+
+## Measured M1 trials · 2026-12-15
+
+Ubuntu 24.04.5, kernel 6.8.0-151-generic, two cores. The measured binary and harness are recorded in [native evidence](docs/development/linux-exec-m1.md). The benchmark used the default minimized profile, 256 KiB ring, 248-byte payload, separate local pipes, one reader and GOMAXPROCS=1. Each arm used 30 seconds idle then 60 sequential launches at one launch per second. Native smoke trials ran before the timed pairs. The supervisor checked memory and temperature every second without starting a sampler process. It used 85 °C and 256 MiB available memory as stop thresholds.
+
+| Pair | Run order | Idle CPU off/on | Workload CPU off/on | Idle delta, pp | Workload delta, pp | Peak agent RSS, bytes |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| 1 | Off then on | 9.933% / 9.682% | 10.040% / 12.130% | -0.251 | 2.090 | 27,058,176 |
+| 2 | On then off | 10.364% / 9.330% | 10.205% / 10.811% | -1.034 | 0.606 | 26,206,208 |
+| 3 | Off then on | 10.323% / 10.984% | 12.327% / 10.280% | 0.661 | -2.047 | 26,259,456 |
+
+Mean host CPU difference was -0.208 percentage points idle and 0.216 points under the reference workload. Peak agent RSS was 27,058,176 bytes. Both provisional budgets passed for this synthetic workload. Host noise includes paired deltas of either sign. All 180 controlled active-arm launches matched exactly, with zero observed reservation failures, invalid records and write failures. Ambient process events are retained in full-session accounting.
+
+| Pair | Session events | Collector CPU idle/workload, one core | Mean launch off/on, ms | Event / health bytes | Capture-to-reader upper median / upper p95 / max, ms | Reader-to-write upper median / upper p95 / max, ms |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 60 | 0.100% / 0.167% | 7.223 / 7.201 | 51114 / 603 | 0.262 / 1.672 / 1.672 | 0.262 / 1.049 / 1.265 |
+| 2 | 62 | 0.133% / 0.167% | 7.371 / 7.336 | 52814 / 601 | 0.262 / 1.049 / 1.566 | 0.262 / 0.962 / 0.962 |
+| 3 | 60 | 0.167% / 0.150% | 7.441 / 7.360 | 51113 / 601 | 0.262 / 1.801 / 1.801 | 0.262 / 0.733 / 0.733 |
+
+Latency used the native CLOCK_MONOTONIC capture and receipt clock. Quantiles are upper bounds of fixed histogram buckets, capped at the measured maximum. Reader-to-write timing covers receipt, normalization and complete acceptance by the local pipe. All latency samples were valid. Peak observed temperature was 52 °C. Minimum available memory across all arms was 6,786,428 KiB. On/off launch times are synthetic. No fleet inference follows from these trials.
+
+A separate inspection of the same default configuration reported 275,864 bytes of memlock accounting for the ring map, 440 bytes for the per-CPU counter map and 4,096 bytes for the tracepoint program. bpftool reported 584 translated and 376 JIT-compiled program bytes. The embedded object and its runtime relocation dependencies also contribute to process memory. These kernel accounting values and user RSS should not be added as if they were independent physical allocations.
+
+
+## Final revised build trials · 2026-12-15
+
+Ubuntu 24.04.5, kernel 6.8.0-151-generic, two cores. The final revised binary and harness are recorded in [native evidence](docs/development/linux-exec-m1.md). The benchmark used the default minimized profile, 256 KiB ring, 248-byte payload, separate local pipes, one reader and GOMAXPROCS=1. Each arm used 30 seconds idle then 60 sequential launches at one launch per second. Native smoke and fault trials ran before the timed pairs. The supervisor checked memory and temperature every second without starting a sampler process. It used 85 °C and 256 MiB available memory as stop thresholds.
+
+| Pair | Run order | Idle CPU off/on | Workload CPU off/on | Idle delta, pp | Workload delta, pp | Peak agent RSS, bytes |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| 1 | Off then on | 10.254% / 10.637% | 10.046% / 9.683% | 0.383 | -0.363 | 26,808,320 |
+| 2 | On then off | 9.842% / 12.405% | 9.466% / 10.447% | 2.563 | 0.981 | 27,160,576 |
+| 3 | Off then on | 9.719% / 9.701% | 9.939% / 9.669% | -0.018 | -0.270 | 27,013,120 |
+
+Mean host CPU difference was 0.976 percentage points idle and 0.116 points under the reference workload. Peak agent RSS was 27,160,576 bytes. Both provisional budgets passed for this synthetic workload. Host noise includes paired deltas of either sign. All 180 controlled active-arm launches matched exactly, with zero observed reservation failures, invalid records and write failures. Ambient process events are retained in full-session accounting.
+
+| Pair | Session events | Collector CPU idle/workload, one core | Mean launch off/on, ms | Event / health bytes | Capture-to-reader upper median / upper p95 / max, ms | Reader-to-write upper median / upper p95 / max, ms |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 60 | 0.133% / 0.167% | 7.177 / 7.500 | 51112 / 601 | 0.262 / 2.097 / 2.120 | 0.262 / 0.666 / 0.666 |
+| 2 | 60 | 0.100% / 0.167% | 7.412 / 7.431 | 51115 / 603 | 0.262 / 2.097 / 2.230 | 0.262 / 1.026 / 1.026 |
+| 3 | 60 | 0.100% / 0.167% | 7.497 / 7.461 | 51117 / 603 | 0.262 / 1.393 / 1.393 | 0.262 / 1.049 / 1.193 |
+
+Latency used the native CLOCK_MONOTONIC capture and receipt clock. Quantiles are upper bounds of fixed histogram buckets, capped at the measured maximum. Reader-to-write timing covers receipt, normalization and complete acceptance by the local pipe. All latency samples were valid. Peak observed temperature was 56 °C. Minimum available memory across all arms was 6,756,596 KiB. On/off launch times are synthetic. No fleet inference follows from these trials.

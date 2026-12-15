@@ -1,52 +1,41 @@
 # Verification plan
 
-**T1–T9 pending.** This is a test specification. No sensor checks have run. For each case record date, revision or source digest, artifact digest, build flags, host and kernel, access scope, expected and observed counts, durations, errors and cleanup evidence. Report passed, failed, blocked and pending separately. Retain sanitized evidence only. A skipped gate remains open.
-
-## Before native work
-
-Use one build job, small fixed corpora, focused Go tests, vet and a bounded race check where supported. Inspect generated inputs and repeat the build without fetching. Compare embedded object digests. Require shared package tests without a native SDK. Use fakes for clocks, reader, counters, lifecycle and sink errors. No unprivileged test may attempt a BPF load. Native work requires explicit approval of the [lab scope](SECURITY.md) and exact operations.
+[The current evidence record](docs/development/linux-exec-m1.md) identifies the artifact, host, scope, actual counts and open checks. Each case records expected and observed outcomes, error classes, duration and cleanup evidence. Retain sanitized summaries.
 
 ## M1 acceptance matrix
 
 | ID | Exercise | Required evidence |
 | --- | --- | --- |
-| T1 | Native ABI and decoder | Assert [24-byte layout](docs/architecture/linux-exec.md), C alignment, offsets, endianness and independent Go fixture. Reject short, trailing, byte-swapped, wrong version, length, flag, reserved and out-of-range PID cases. Bounded malformed input never panics or drives oversized allocation |
-| T2 | Schema and privacy | Round-trip required fields and statuses. Test exact limits and one beyond, conflicting statuses, duplicate decoded keys, case aliases, invalid UTF-8, controls, integer overflow, unknown enums and malformed extensions. Test 0.1 with synthetic additive 0.2 readers and records in both directions, reject incompatible 1.0. No unapproved values in either stream. Future optional-field fixtures cover UID 0 and truncation without enabling collection |
-| T3 | Time and identity | Inject clock jumps, suspend-like changes, incomparable clocks, PID reuse, reordering, ID failure and replay of an already normalized record. Distinct IDs for distinct observations, stable IDs for replay, new session on restart. No fabricated UTC estimate or PID-only joins |
-| T4 | Preflight and partial failure | Simulate denied metadata, unsupported ring, missing required relocation data, mismatched digest, invalid configuration, namespace mismatch, unusable sinks, verifier, counter, reader and attach errors. Require a reason, nonzero exit, no ready signal and full cleanup. Missing unused BTF alone must not fail the synthetic helper-only profile. Separately prove authorized actual load, readiness and detach |
-| T5 | Controlled success and negative cases | Launch 10 direct /usr/bin/true and 10 /usr/bin/false sequentially after ready. Exactly 20 matches with correct TGIDs, one per confirmed exec, distinct event IDs, no loss. Independently confirm exit outcomes. Ten failed execs of a missing path and ten fork-only children produce zero attributable exec observations |
-| T6 | Semantics and minimization | Have a single-threaded fork child replace its image twice. Require exactly two ordered observations with same TGID and distinct IDs. Confirm one replacement per simple shebang script, relative invocation and long synthetic name. Use synthetic markers for name, arguments and environment. No marker in either stream or forbidden native field. Check required statuses and no parent inference. Any later filename mode needs a separate live test |
-| T7 | Bounded loss and recovery | In an authorized test-only session on this host, pause reading a 4096-byte ring for at most 20 seconds. Cap at 136 sequential successes with at most 10 per second, then resume and prove a fresh success. Require positive reservation failures, responsiveness and final reconciliation. If saturation is unproven, record the gap and review before repeating. Inject invalid records, processing errors and sink drops separately |
-| T8 | Cancellation and output failure | Test SIGINT and SIGTERM idle, active and with full pipes. Exercise short writes, broken stdout and stderr, counter and detach errors, drain expiry, concurrent close and three start/stop cycles. Test fatal cases with fakes before any live run. Apply the exit rules below |
-| T9 | Measured cost | Complete the [three paired trials](PERFORMANCE.md). Compare output with independent launches. Record CPU, memory, kernel costs where observable, throughput, latency, loss, dispersion, thermal limits and target misses |
+| T1 | Native ABI and decoder | Assert the 248-byte layout, C alignment, offsets, endianness, counter layout and independently built Go record. Exercise malformed length, version, flags, reserved bytes and PID. Bound decoder fuzzing. Inspect ELF and repeat generation offline |
+| T2 | Schema and privacy | Round-trip envelope, UTC receipt, optional status and zero credentials. Reject malformed UTF-8 or escapes, duplicate decoded keys, case aliases, invalid enums, conflicting statuses, oversized inputs and invalid extension versions. Read 0.1, 0.2 and bounded additive 0.x fixtures. Keep synthetic argument and environment markers out of both streams |
+| T3 | Time and identity | Test backward receipt clock, UUID entropy failure, unique events, replay, restart and process reuse. Match CLOCK_MONOTONIC to independent launch windows. Verify string precision. Check repeated exec process identity including a thread takeover |
+| T4 | Preflight and partial failure | Test denied permissions and missing prerequisites, incompatible required metadata, mismatched ID or artifact, invalid config or sinks and verifier or reader failure. Verify startup cannot report running on failure. Confirm actual verified load, tracepoint link, two-CPU observations, detach and absence of the kernel object IDs after cleanup |
+| T5 | Controlled success and negative cases | Launch 10 direct true and 10 false, and independently witness successful exec and exit. Generate ten missing-path errors and ten fork-only children. Require exact matching TGIDs with no losses or duplicates and no matching events for the negative controls |
+| T6 | Semantics and minimization | Assert repeated single-threaded and non-leader exec, shebang and relative filenames, bounded long-path omission and synthetic-marker privacy. Compare real UID/GID, event-time parent, task comm and tracepoint filename. Confirm default mode emits field statuses without details. Verify fresh metadata and scope |
+| T7 | Bounded loss and recovery | Stop collector reading for no more than 20 seconds with a 4 KiB ring. Produce at most 136 launches at no more than ten per second. Resume, prove a new success and reconcile positive reservation loss. Exercise invalid record, processing and output categories using fixtures or fault injection |
+| T8 | Cancellation and output failure | Test SIGINT and SIGTERM, idle, active and with full pipes. Exercise broken stdout and stderr, short writes, drain expiry, counter and detach errors, close and multiple restart cycles. Check terminal state and kernel release in each native case |
+| T9 | Measured cost | Complete three alternating paired trials using the [measurement procedure](PERFORMANCE.md). Record overhead, memory, output, latency, loss, thermal observations and target misses |
 
-## Metadata checks for T4 and T6
+## Reliable evidence and bounds
 
-- **T4 offline.** Supply synthetic tracefs views with changing IDs across boots and shifted unused offsets. Expect fresh name resolution and no dependency on unused fields. Reject conflicting name or ID, malformed metadata and stale cached results. Distinguish access denial from an absent hook. Prove that required CO-RE type failures block attachment. Keep these fixtures independent of the host and any BPF calls.
-- **T4 authorized.** Under the intended loader identity, compare live `id` and `format` against each other and record the [preflight outcome](COMPATIBILITY.md). The owner's successful metadata read and offline BTF inspection cannot pass T4.
-- **T6.** Inspect the generated program and ABI for absence of tracepoint payload reads. Require `process.ppid` status `unsupported` and `process.exec_filename` status `redacted` even when the source advertises both `pid` and `old_pid`. Check both output streams.
-- **Deferred filename work only.** Before enabling a new profile, test the [dynamic locator](docs/architecture/linux-exec.md#tracepoint-fields-and-privacy) with varying offsets, wrong kinds, zero and excessive lengths, missing bounds, overruns, failed reads, missing NUL, invalid encoding and truncation. Require safe omission and explicit accounting. Do not add a filename reader to M1.
+Use one build job and a small fixed corpus. No unprivileged unit test loads BPF. Run the native harness in the authorized lab after reviewing the exact artifact. The harness uses the verified host clock and PID domain, a close-on-exec witness and an independent child exit status. Keep ambient observations in full-session accounting. Exclude them only from workload matching. Ambiguous attribution, duplicates, a missed launch or an unknown total invalidates a controlled trial.
 
-## Reliable evidence
-
-Use an independent, already running harness in the verified host PID and time domains. Record child PID, operation window, known exec result and exit outcome separately. Distinguish successful exec from fork and application exit using a controlled child-to-parent success or failure protocol. Exclude background and harness launches from workload assertions only. Use sequential barriers or explicit stage signals for repeated execs. Any ambiguous match, PID reuse within an attribution window or missed harness action invalidates that trial. Require complete parseable lines and no unexplained event, duplicate, invalid record or loss in positive controls.
-
-Agree resource limits and stop conditions before each run. Proposed ceilings are 1 MiB per output pipe and 120 seconds per individual trial including cleanup. The harness consumes both pipes and counts bytes without retaining raw records. Exceeding a ceiling ends that trial and requires review. The deliberate blockage test still has an independent timer and supervisor. Do not use a shell command per sample.
+The native harness keeps a 1 MiB limit per pipe, bounded wait times and sanitized output. Recheck policy, privileges and thermal conditions for new hosts. Use the [field-handling rules](docs/architecture/linux-exec.md) for live and malformed filename checks. Declared readiness proves that the reader exists and the link has been attached. It does not attest kernel-wide completeness before the BPF program runs.
 
 ## Terminal accounting and exit status
 
-After successful detach, complete drain and a valid final snapshot across all possible CPUs, require all three equalities over the entire session, including unrelated events.
+After detach, bounded drain and a final snapshot across all possible CPUs, the following equalities must hold.
 
-- Accounted hook hits = reservation failures + native discards + submissions.
-- Submissions = records read.
-- Records read = invalid records + processing failures + sink drops + write failures + complete writes.
+- Hook hits equal reservation failures plus submissions. The current program reserves and submits or returns before reserve. It has no discard path.
+- Submissions equal records read.
+- Records read equal invalid records plus normalization or encoding failures plus write failures plus complete writes. There is no drop-on-full user-space queue.
 
-Use exactly one terminal category per record. Identity, normalization and encoding failures after native validation are processing failures. One partial line ending in error counts as one write failure. Separate optional field failures and diagnostic failures. A complete local write provides no evidence of durable receipt. Compare complete writes with independently parsed lines during clean runs. During collection allow in-flight differences. Missing snapshots, wrap, residual differences, crash or an interrupted drain leave unresolved totals. Never infer zero loss from unavailable evidence.
+Exactly one terminal category applies to each read record. Optional read failures and over-limit names have separate counts. Partial or unsuccessful writes count as output failures. Missing snapshots, incomplete drain, an interrupted process or discrepancies leave unresolved totals. Compare complete writes with independently parsed lines.
 
-An orderly stop returns success within five seconds from signal with complete reconciliation, no residual link, owned descriptor or worker. Counted loss degrades health even if accounting reconciles. Only T7 permits intentional reservation loss in a clean trial. Injected T8 failures must produce the specified error result and identify any unresolved loss. A fatal stage, output timeout, failed cleanup or incomplete accounting requires a nonzero exit within the same shutdown budget, a bounded diagnostic if possible and independent verification of cleanup. A forced kill fails the lifecycle gate. Record any inability to verify cleanup as an open issue.
+A clean stop must reconcile and finish within five seconds of a lab signal. Counted loss produces degraded health. A fatal input, output, accounting or cleanup error produces a nonzero exit and bounded diagnostics when the health pipe is available. A forced kill fails the lifecycle gate.
 
 ## Later gates
 
-- Test kernel changes, native OS providers, process trees, files, network, credentials and containers only as implemented. Validate event meaning and unsupported paths independently per OS.
-- Inject disk pressure, spool corruption, restarts, offline periods, certificate failures, slow acknowledgments, replay, duplicate and cross-tenant events. Test retention, recovery and bounded resource use.
-- Before release require long-duration, update interruption, rollback, backup, restore, installation and removal tests, signed artifact verification, dependency and secret scans, independent security review, support documentation, privacy review and a recovery exercise. No unreviewed critical issues.
+- Verify additional kernel versions, native provider compatibility and new process, file, network, credential, memory, kernel, IPC and container telemetry only as implemented. Test source semantics and failure modes independently.
+- Exercise bounded queue and spool pressure, corruption, restarts, interrupted updates, offline trust, secure configuration, replay, tenant boundaries and recovery at their respective stages.
+- Before release require long-duration and packaging tests, signed artifacts, dependency and secret scans, independent security review, privacy and license review and a recovery exercise.

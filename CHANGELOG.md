@@ -1,6 +1,12 @@
 # Change history
 
-## Unreleased • 2026-12-14
+## Unreleased • 2026-12-15
+
+- Added the Linux amd64 successful exec laboratory sensor, the portable 0.2 JSON schema, a default minimized profile and explicit opt-in process details.
+- Added bounded output, audit lifecycle, per-CPU reservation loss and clean-drain accounting. Verified controlled execs on both CPUs, repeated execs, loss and cleanup on one Ubuntu boot.
+- Pinned the Go and cilium/ebpf toolchain inputs and recorded [native verification](docs/development/linux-exec-m1.md).
+
+## Design baseline • 2026-12-14
 
 - Recorded initial Ubuntu lab inspection, commercial objectives, security boundaries and Layer 1 roadmap.
 - Proposed sensor lifecycle, successful exec semantics, common event profile, compatibility gates and verification protocol.

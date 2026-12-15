@@ -1,0 +1,5 @@
+//go:build linux && amd64
+
+package loader
+
+//go:generate go tool bpf2go -cc clang-18 -strip llvm-strip-18 -target bpfel -tags linux,amd64 -type exec_counters exec ../ebpf/exec.bpf.c -- -O2 -g -Wall -Wextra -Werror -fdebug-prefix-map=..=. -I/usr/include/x86_64-linux-gnu

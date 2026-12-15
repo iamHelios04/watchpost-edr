@@ -1,0 +1,126 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"flag"
+	"io"
+	"os"
+	"os/signal"
+	"time"
+
+	"golang.org/x/sys/unix"
+	"helios.local/edr/sensors/linux/loader"
+)
+
+func main() { os.Exit(run(os.Args[1:])) }
+
+func run(args []string) int {
+	// Handle EPIPE as an output error, including on standard descriptors.
+	signal.Ignore(unix.SIGPIPE)
+	if err := preparePipes(); err != nil {
+		return 2
+	}
+	health := func(h loader.Health) error {
+		b, err := json.Marshal(h)
+		if err != nil {
+			return err
+		}
+		return pipeWrite(2, append(b, '\n'), time.Now().Add(500*time.Millisecond))
+	}
+	flags := flag.NewFlagSet("helios-agent", flag.ContinueOnError)
+	flags.SetOutput(io.Discard)
+	endpoint := flags.String("endpoint-id", "", "local endpoint UUIDv4")
+	details := flags.Bool("process-details", false, "collect host-wide process details in the isolated lab")
+	duration := flags.Duration("duration", 60*time.Second, "bounded lab run duration")
+	measure := flags.Bool("measure-latency", false, "report bounded lab latency summaries")
+	ring := flags.Uint("ring-bytes", loader.DefaultRing, "power-of-two ring capacity")
+	if err := flags.Parse(args); err != nil || flags.NArg() != 0 ||
+		*duration <= 0 || *duration > 120*time.Second || *ring > loader.DefaultRing {
+		_ = health(loader.Health{State: "failed", Stage: "configuration", ErrorClass: "invalid"})
+		return 2
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), unix.SIGINT, unix.SIGTERM)
+	defer stop()
+	ctx, cancel := context.WithTimeout(ctx, *duration)
+	defer cancel()
+	terminalSent := false
+	report := func(h loader.Health) error {
+		terminalSent = h.State != "running"
+		return health(h)
+	}
+	output := func(b []byte, deadline time.Time) error { return pipeWrite(1, b, deadline) }
+	if err := loader.Run(ctx, loader.Config{
+		EndpointID: *endpoint, Details: *details, RingBytes: uint32(*ring), MeasureLatency: *measure,
+	}, output, report); err != nil {
+		if !terminalSent {
+			stage, class := loader.Failure(err)
+			_ = health(loader.Health{State: "failed", Stage: stage, ErrorClass: class})
+		}
+		return 1
+	}
+	return 0
+}
+
+func preparePipes() error {
+	fds := [2]int{1, 2}
+	var stats [2]unix.Stat_t
+	for i, fd := range fds {
+		if err := unix.Fstat(fd, &stats[i]); err != nil {
+			return err
+		}
+		mode, err := unix.FcntlInt(uintptr(fd), unix.F_GETFL, 0)
+		if err != nil {
+			return err
+		}
+		if stats[i].Mode&unix.S_IFMT != unix.S_IFIFO || mode&unix.O_ACCMODE != unix.O_WRONLY {
+			return errors.New("expected dedicated write-only pipes")
+		}
+	}
+	if stats[0].Ino == stats[1].Ino && stats[0].Dev == stats[1].Dev {
+		return errors.New("event and health pipes must be distinct")
+	}
+	for _, fd := range fds {
+		if err := unix.SetNonblock(fd, true); err != nil {
+			return err
+		}
+		// An empty write would succeed even if a reader has already closed.
+		poll := []unix.PollFd{{Fd: int32(fd), Events: unix.POLLOUT}}
+		if _, err := unix.Poll(poll, 0); err != nil {
+			return err
+		}
+		if poll[0].Revents&(unix.POLLHUP|unix.POLLERR|unix.POLLNVAL) != 0 {
+			return errors.New("pipe reader unavailable")
+		}
+	}
+	return nil
+}
+
+func pipeWrite(fd int, b []byte, deadline time.Time) error {
+	poll := []unix.PollFd{{Fd: int32(fd), Events: unix.POLLOUT}}
+	for len(b) != 0 {
+		remaining := time.Until(deadline)
+		if remaining <= 0 {
+			return os.ErrDeadlineExceeded
+		}
+		n, err := unix.Write(fd, b)
+		if n > 0 {
+			b = b[n:]
+		}
+		switch {
+		case errors.Is(err, unix.EINTR):
+			continue
+		case errors.Is(err, unix.EAGAIN):
+			_, err = unix.Poll(poll, int((remaining+time.Millisecond-1)/time.Millisecond))
+			if err != nil && !errors.Is(err, unix.EINTR) {
+				return err
+			}
+		case err != nil:
+			return err
+		case n == 0:
+			return io.ErrShortWrite
+		}
+	}
+	return nil
+}
