@@ -37,6 +37,7 @@ func run(args []string) int {
 	lifecycle := flags.Bool("process-lifecycle", false, "observe process creation and group termination in the lab")
 	fileCgroup := flags.String("file-cgroup", "", "observe regular-file opens in this relative lab cgroup")
 	networkCgroup := flags.String("network-cgroup", "", "observe successful IP stream connects in this lab cgroup")
+	credentialCgroup := flags.String("credential-cgroup", "", "observe numeric credential transitions in this lab cgroup")
 	measure := flags.Bool("measure-latency", false, "report bounded lab latency summaries")
 	ring := flags.Uint("ring-bytes", loader.DefaultRing, "power-of-two ring capacity")
 	if err := flags.Parse(args); err != nil || flags.NArg() != 0 ||
@@ -55,7 +56,7 @@ func run(args []string) int {
 	}
 	output := func(b []byte, deadline time.Time) error { return pipeWrite(1, b, deadline) }
 	if err := loader.Run(ctx, loader.Config{
-		EndpointID: *endpoint, Details: *details, RingBytes: uint32(*ring), MeasureLatency: *measure, Lifecycle: *lifecycle, FileCgroup: *fileCgroup, NetworkCgroup: *networkCgroup,
+		EndpointID: *endpoint, Details: *details, RingBytes: uint32(*ring), MeasureLatency: *measure, Lifecycle: *lifecycle, FileCgroup: *fileCgroup, NetworkCgroup: *networkCgroup, CredentialCgroup: *credentialCgroup,
 	}, output, report); err != nil {
 		if !terminalSent {
 			stage, class := loader.Failure(err)

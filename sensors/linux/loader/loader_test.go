@@ -403,3 +403,38 @@ func TestNetworkABIAndScope(t *testing.T) {
 		t.Fatal("IPv6 bytes in an IPv4 record accepted")
 	}
 }
+
+func TestCredentialRecord(t *testing.T) {
+	b := make([]byte, credentialRecordSize)
+	binary.LittleEndian.PutUint64(b[8:16], 42)
+	binary.LittleEndian.PutUint32(b[24:28], 51)
+	binary.LittleEndian.PutUint16(b[28:30], 1)
+	binary.LittleEndian.PutUint16(b[30:32], credentialRecordSize)
+	binary.LittleEndian.PutUint64(b[48:56], 3)
+	binary.LittleEndian.PutUint64(b[56:64], 3)
+	binary.LittleEndian.PutUint32(b[64:68], 1000)
+	o, err := decodeCredentials(b, 42)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e, _, err := testProfile(false).normalizeCredentials(o, time.Unix(100, 0), bytes.NewReader(make([]byte, 16)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	line, err := e.Line()
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := events.ParseLine(line)
+	if err != nil || *got.Credentials.Before.UID != 0 || *got.Credentials.Next.UID != 1000 ||
+		got.Credentials.Before.EffectiveCaps != "3" || got.Credentials.Next.EffectiveCaps != "0" {
+		t.Fatalf("unexpected credential roundtrip: %+v, %v", got.Credentials, err)
+	}
+	if _, err := decodeCredentials(b, 43); err == nil {
+		t.Fatal("accepted wrong cgroup")
+	}
+	copy(b[64:], b[32:64])
+	if _, err := decodeCredentials(b, 42); err == nil {
+		t.Fatal("accepted unchanged values")
+	}
+}

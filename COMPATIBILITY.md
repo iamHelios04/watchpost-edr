@@ -18,6 +18,8 @@ The optional [file-open profile](docs/development/linux-files.md) additionally r
 
 The optional [stream connect profile](docs/development/linux-network.md) requires cgroup v2 and the verified `inet_stream_connect` fexit BTF contract. Native evidence includes IPv4 and IPv6 loopback only.
 
+The [credential profile](docs/development/linux-credentials.md) requires cgroup v2 and compatible commit_creds and capability BTF layouts.
+
 ## Linux preflight contract
 
 1. Confirm running build and architecture, BPF syscall, tracing, tracepoints, perf events and BPF events. Record BTF availability. Inspect the compiled object for actual type and relocation requirements before declaring target BTF essential. CO-RE adapts compatible type layouts. It cannot add missing hooks or permissions.

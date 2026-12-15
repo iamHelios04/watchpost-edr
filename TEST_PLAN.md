@@ -50,6 +50,10 @@ Independently verify read, write and read/write regular-file opens, inode and fi
 
 Verify successful IPv4 and IPv6 stream connects, numeric address, port, source, process and cgroup using loopback inside a temporary namespace. Use refused, datagram and out-of-scope connections as negative controls. Verify decoding, reserved bytes, shared totals, cleanup and startup failures.
 
+## Scoped credentials
+
+Compare both commit snapshots with a synthetic child's independently read UID, GID and capability state. Verify unchanged and out-of-scope controls, malformed records, loss and teardown.
+
 ## Later gates
 
 - Verify additional kernel versions, native provider compatibility and new process, file, network, credential, memory, kernel, IPC and container telemetry only as implemented. Test source semantics and failure modes independently.

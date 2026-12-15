@@ -22,33 +22,36 @@ const (
 	AncestryVersion   = "0.4"
 	FileVersion       = "0.5"
 	NetworkVersion    = "0.6"
+	CredentialVersion = "0.7"
 	MaxLine           = 4096
 	ExecSource        = "linux.sched.sched_process_exec"
 	CreationSource    = "linux.sched.sched_process_fork"
 	TerminationSource = "linux.taskstats_exit"
 	FileSource        = "linux.vfs.do_filp_open"
 	NetworkSource     = "linux.inet_stream_connect"
+	CredentialSource  = "linux.credentials.commit_creds"
 )
 
 type Event struct {
-	SchemaVersion string            `json:"schema_version"`
-	EventID       string            `json:"event_id"`
-	SessionID     string            `json:"session_id"`
-	Category      string            `json:"category"`
-	Type          string            `json:"type"`
-	Action        string            `json:"action"`
-	Outcome       string            `json:"outcome"`
-	Source        string            `json:"source"`
-	SensorVersion string            `json:"sensor_version"`
-	ObservedAt    string            `json:"observed_at"`
-	Time          CaptureTime       `json:"time"`
-	Host          Host              `json:"host"`
-	Process       Process           `json:"process"`
-	Network       *Network          `json:"network,omitempty"`
-	File          *File             `json:"file,omitempty"`
-	User          *User             `json:"user,omitempty"`
-	Extensions    Extensions        `json:"extensions"`
-	FieldStatus   map[string]string `json:"field_status"`
+	SchemaVersion string                `json:"schema_version"`
+	EventID       string                `json:"event_id"`
+	SessionID     string                `json:"session_id"`
+	Category      string                `json:"category"`
+	Type          string                `json:"type"`
+	Action        string                `json:"action"`
+	Outcome       string                `json:"outcome"`
+	Source        string                `json:"source"`
+	SensorVersion string                `json:"sensor_version"`
+	ObservedAt    string                `json:"observed_at"`
+	Time          CaptureTime           `json:"time"`
+	Host          Host                  `json:"host"`
+	Process       Process               `json:"process"`
+	Credentials   *CredentialTransition `json:"credentials,omitempty"`
+	Network       *Network              `json:"network,omitempty"`
+	File          *File                 `json:"file,omitempty"`
+	User          *User                 `json:"user,omitempty"`
+	Extensions    Extensions            `json:"extensions"`
+	FieldStatus   map[string]string     `json:"field_status"`
 }
 
 type CaptureTime struct {
@@ -70,6 +73,32 @@ type Process struct {
 	ParentEntityID string  `json:"parent_entity_id,omitempty"`
 	Name           string  `json:"name,omitempty"`
 	ExecFilename   string  `json:"exec_filename,omitempty"`
+}
+
+type CredentialTransition struct {
+	Before CredentialValues `json:"before"`
+	Next   CredentialValues `json:"next"`
+}
+
+type CredentialValues struct {
+	UID           *uint32 `json:"uid"`
+	GID           *uint32 `json:"gid"`
+	EffectiveUID  *uint32 `json:"effective_uid"`
+	EffectiveGID  *uint32 `json:"effective_gid"`
+	EffectiveCaps string  `json:"effective_caps"`
+	PermittedCaps string  `json:"permitted_caps"`
+}
+
+func (v CredentialValues) valid() bool {
+	if v.UID == nil || v.GID == nil || v.EffectiveUID == nil || v.EffectiveGID == nil {
+		return false
+	}
+	effective, err := strconv.ParseUint(v.EffectiveCaps, 10, 64)
+	if err != nil || strconv.FormatUint(effective, 10) != v.EffectiveCaps {
+		return false
+	}
+	permitted, err := strconv.ParseUint(v.PermittedCaps, 10, 64)
+	return err == nil && strconv.FormatUint(permitted, 10) == v.PermittedCaps && effective & ^permitted == 0
 }
 
 type Network struct {
@@ -159,7 +188,8 @@ func (e Event) Validate() error {
 		e.Extensions.Linux.Version != "1" || e.Extensions.Linux.PIDScope != "initial_pid_namespace" {
 		return errors.New("unsupported platform profile")
 	}
-	scoped := e.Type == "file.open" || e.Type == "network.connect"
+	credentialCommit := e.Type == "process.credential_commit"
+	scoped := e.Type == "file.open" || e.Type == "network.connect" || credentialCommit
 	if scoped {
 		cgroup, err := strconv.ParseUint(e.Extensions.Linux.CgroupID, 10, 64)
 		if err != nil || cgroup == 0 || strconv.FormatUint(cgroup, 10) != e.Extensions.Linux.CgroupID {
@@ -170,6 +200,18 @@ func (e Event) Validate() error {
 	}
 	if (e.File != nil) != (e.Type == "file.open") || (e.Network != nil) != (e.Type == "network.connect") {
 		return errors.New("incorrect source-specific fields")
+	}
+	if (e.Credentials != nil) != credentialCommit {
+		return errors.New("incorrect credential fields")
+	}
+	if credentials := e.Credentials; credentials != nil {
+		before, next := credentials.Before, credentials.Next
+		if !before.valid() || !next.valid() ||
+			(*before.UID == *next.UID && *before.GID == *next.GID &&
+				*before.EffectiveUID == *next.EffectiveUID && *before.EffectiveGID == *next.EffectiveGID &&
+				before.EffectiveCaps == next.EffectiveCaps && before.PermittedCaps == next.PermittedCaps) {
+			return errors.New("invalid credential transition")
+		}
 	}
 	if file := e.File; file != nil {
 		ino, err := strconv.ParseUint(file.Inode, 10, 64)
@@ -253,6 +295,8 @@ func (e Event) validClassification(minor uint64) bool {
 	switch e.Type {
 	case "process.exec":
 		return e.Action == "exec" && e.Outcome == "success" && e.Source == ExecSource
+	case "process.credential_commit":
+		return minor >= 7 && e.Action == "commit_credentials" && e.Outcome == "observed" && e.Source == CredentialSource
 	case "process.create":
 		return minor >= 3 && e.Action == "create" && e.Outcome == "success" && e.Source == CreationSource
 	case "process.exit":
@@ -287,7 +331,7 @@ func (e Event) availability(path string, present bool) error {
 }
 
 func (e Event) Line() ([]byte, error) {
-	if e.SchemaVersion != Version && e.SchemaVersion != LifecycleVersion && e.SchemaVersion != AncestryVersion && e.SchemaVersion != FileVersion && e.SchemaVersion != NetworkVersion {
+	if e.SchemaVersion != Version && e.SchemaVersion != LifecycleVersion && e.SchemaVersion != AncestryVersion && e.SchemaVersion != FileVersion && e.SchemaVersion != NetworkVersion && e.SchemaVersion != CredentialVersion {
 		return nil, errors.New("cannot emit another schema version")
 	}
 	if err := e.Validate(); err != nil {

@@ -28,6 +28,10 @@ Format 0.5 adds category file, type file.open, action open, outcome success and 
 
 Format 0.6 adds category network, type network.connect, action connect, outcome success and source linux.inet_stream_connect. The record carries the canonical numeric IPv4 or IPv6 spelling of the kernel sockaddr captured at helper return, peer port and optional IPv6 scope ID. It identifies the current process and the configured cgroup at capture. No connection payload is captured. See [stream connect evidence](../development/linux-network.md).
 
+## Scoped credential profile
+
+Format 0.7 adds process.credential_commit with action commit_credentials and outcome observed. The credentials object carries before and next numeric values at the commit boundary. The profile reports the task's cgroup and process lifetime key when available. [Native evidence](../development/linux-credentials.md)
+
 ## Process details
 
 | Optional field | Source and bounds |
