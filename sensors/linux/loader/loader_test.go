@@ -59,7 +59,7 @@ func FuzzNativeABI(f *testing.F) {
 	f.Add([]byte{}, true)
 	f.Fuzz(func(t *testing.T, b []byte, details bool) {
 		o, err := decode(b, details)
-		if err == nil && (len(b) != recordSize || o.pid == 0) {
+		if err == nil && (len(b) != legacyRecordSize && len(b) != recordSize || o.pid == 0) {
 			t.Fatal("decoded an invalid observation")
 		}
 	})
@@ -287,5 +287,41 @@ func TestLifecycleRecordAndIdentity(t *testing.T) {
 	}
 	if !reconcile(KernelCounts{Hits: 4, ReservationFailures: 1, Discarded: 2, Submitted: 1}, Counts{Read: 1, Written: 1}) {
 		t.Fatal("native discards did not reconcile")
+	}
+}
+
+func TestStableParentAndPIDReuse(t *testing.T) {
+	b := append(minimalRecord(), make([]byte, recordSize-legacyRecordSize)...)
+	binary.LittleEndian.PutUint16(b[32:34], 2)
+	binary.LittleEndian.PutUint16(b[34:36], recordSize)
+	binary.LittleEndian.PutUint32(b[20:24], 25)
+	binary.LittleEndian.PutUint32(b[36:40], hasParent|hasParentStart)
+	binary.LittleEndian.PutUint64(b[248:256], 123)
+	p := testProfile(true)
+	entropy := bytes.NewReader(make([]byte, 32))
+	first, err := decode(b, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	event, _, err := p.normalize(first, time.Unix(1000, 0), entropy)
+	if err != nil || event.SchemaVersion != events.AncestryVersion || event.Process.ParentEntityID == "" ||
+		*event.Process.PPID != 25 {
+		t.Fatalf("stable parent was lost: %+v, %v", event, err)
+	}
+	if _, err := event.Line(); err != nil {
+		t.Fatal(err)
+	}
+	binary.LittleEndian.PutUint64(b[248:256], 124)
+	reused, err := decode(b, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	next, _, err := p.normalize(reused, time.Unix(1001, 0), entropy)
+	if err != nil || next.Process.ParentEntityID == event.Process.ParentEntityID {
+		t.Fatalf("parent PID reuse produced the same key: %+v, %v", next, err)
+	}
+	binary.LittleEndian.PutUint32(b[36:40], hasParentStart)
+	if _, err := decode(b, true); err == nil {
+		t.Fatal("parent identity without parent PID was accepted")
 	}
 }

@@ -18,7 +18,7 @@ One UTF-8 JSON object per LF-terminated line. A portable envelope carries identi
 
 ## Opt-in process lifecycle profiles
 
-Format 0.3 adds `process.create` and `process.exit`. A creation uses action create, outcome success and source `linux.sched.sched_process_fork`. An exit uses action exit, outcome observed and source `linux.taskstats_exit`. Observed refers to the last-thread exit path and supplies no application status. Lifecycle events supply the group-scoped process key when available and exclude executable details. Existing exec events still use 0.2. Readers must understand the new profile to interpret it. See [lifecycle sources](linux-lifecycle.md).
+Format 0.3 adds `process.create` and `process.exit`. A creation uses action create, outcome success and source `linux.sched.sched_process_fork`. An exit uses action exit, outcome observed and source `linux.taskstats_exit`. Observed refers to the last-thread exit path and supplies no application status. Lifecycle events supply the group-scoped process key when available and exclude executable details. Minimized exec still uses 0.2. Creation and detailed exec may use 0.4 to carry the optional stable parent key. Readers must understand the new profile to interpret it. See [lifecycle sources](linux-lifecycle.md).
 
 ## Process details
 
@@ -26,6 +26,7 @@ Format 0.3 adds `process.create` and `process.exit`. A creation uses action crea
 | --- | --- |
 | process.ppid | Real parent host TGID sampled at exec, only when the BPF read succeeded. Zero is a valid kernel value for absence of a userspace parent |
 | process.entity_id | SHA-256 of the endpoint UUID, kernel boot UUID, host TGID and kernel start boottime. Scope is the same endpoint and boot. Neither parent identity nor lifecycle completeness follows from this key |
+| process.parent_entity_id | In 0.4, the event-time real parent's process key using its host TGID and group leader start boottime. Missing or inconclusive correlation has status unavailable. |
 | process.name | Kernel task comm, up to 15 UTF-8 bytes |
 | process.exec_filename | Tracepoint filename, up to 191 UTF-8 bytes. It may be a relative spelling, script or descriptor name. Unsafe or over-limit text is omitted |
 | user.uid, user.gid | Real numeric credentials in the initial user namespace. Both are present when known. Zero is valid. extensions.linux.user_scope is initial_user_namespace_real |

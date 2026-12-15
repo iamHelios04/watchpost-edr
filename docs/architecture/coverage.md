@@ -8,10 +8,12 @@ The current sensor covers three event types on one verified lab configuration. R
 | Meaning | Successful kernel image replacement. Application execution and exit status are separate observations |
 | Default fields | Event and session IDs, capture and receipt times, source and executable build digest, OS, architecture, configured endpoint UUID, host TGID and optional-field statuses |
 | Opt-in laboratory fields | Event-time parent TGID, comm, tracepoint filename, real UID and GID and boot-scoped process key |
-| Excluded observations | Fork or clone alone, failed exec, process exit, canonical image path, arguments, environment, cross-event ancestry, file and network activity |
+| Excluded observations | Fork or clone alone, failed exec, process exit, canonical image path, arguments, environment, full ancestor history through collection gaps, file and network activity |
 | Verified configuration | [Ubuntu 24.04.5 x86_64 and 6.8.0-151-generic](../development/linux-exec-m1.md). Other native configurations remain unverified |
-| Cost | One 248-byte payload per accepted hook hit, ring metadata, per-CPU counters and JSON framing. [Measured CPU, RSS and latency](../../PERFORMANCE.md) |
+| Cost | One 256-byte payload per accepted hook hit, ring metadata, per-CPU counters and JSON framing. [Measured CPU, RSS and latency](../../PERFORMANCE.md) |
 
 The optional [lifecycle profile](linux-lifecycle.md) adds process.create from sched_process_fork and process.exit from taskstats_exit for the last thread. The [test evidence](../development/linux-lifecycle.md) documents coverage, bounded loss and resource costs.
+
+The [stable parent edge](../development/linux-ancestry.md) is available on opted-in creation and detailed exec when the required fields are readable.
 
 Process creation establishes a new task or process. An execution attempt requests a replacement and may fail. Successful execution replaces the image and can retain the PID. Process exit requires evidence that the last thread is exiting before it can be described as termination of the process.

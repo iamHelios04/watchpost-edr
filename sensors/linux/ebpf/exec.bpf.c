@@ -18,13 +18,6 @@ struct cred {
 	struct kuid_t uid;
 	struct kgid_t gid;
 } __attribute__((preserve_access_index));
-struct task_struct {
-	int tgid;
-	const struct task_struct *real_parent;
-	const struct cred *real_cred;
-	__u64 start_boottime;
-} __attribute__((preserve_access_index));
-
 #include "process_record.h"
 
 const volatile __u32 details = 0;
@@ -32,17 +25,11 @@ const volatile __u32 details = 0;
 static __always_inline void read_task(struct exec_record *record)
 {
 	const struct task_struct *task = (const void *)bpf_get_current_task();
-	const struct task_struct *parent = 0;
 	const struct cred *creds = 0;
 	__u64 start = 0;
-	int parent_tgid = -1;
 	__u32 uid = 0, gid = 0;
 
-	if (!BPF_CORE_READ_INTO(&parent, task, real_parent) && parent &&
-	    !BPF_CORE_READ_INTO(&parent_tgid, parent, tgid) && parent_tgid >= 0) {
-		record->ppid = parent_tgid;
-		record->flags |= HAS_PARENT;
-	}
+	read_parent(record, task);
 	if (!BPF_CORE_READ_INTO(&creds, task, real_cred) && creds &&
 	    !BPF_CORE_READ_INTO(&uid, creds, uid.val) &&
 	    !BPF_CORE_READ_INTO(&gid, creds, gid.val)) {
@@ -91,7 +78,7 @@ int observe_exec(const struct trace_event_raw_sched_process_exec *ctx)
 		return 0;
 	}
 	__builtin_memset(record, 0, sizeof(*record));
-	record->version = 1;
+	record->version = 2;
 	record->size = sizeof(*record);
 	record->monotonic_ns = now;
 	record->pid = bpf_get_current_pid_tgid() >> 32;

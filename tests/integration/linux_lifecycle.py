@@ -27,7 +27,7 @@ def expect(session, sample, expected):
     check(records[-1]["source"] == "linux.taskstats_exit" and records[-1]["outcome"] == "observed",
           "incorrect termination meaning")
     check(all(uuid.UUID(e["event_id"]).version == 4 for e in records), "invalid event identity")
-    check(records[0]["schema_version"] == "0.3" and records[-1]["schema_version"] == "0.3",
+    check(records[0]["schema_version"] == "0.4" and records[-1]["schema_version"] == "0.3",
           "incorrect lifecycle schema version")
     return {e["event_id"] for e in records}
 

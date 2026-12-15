@@ -4,14 +4,6 @@
 #include <bpf/bpf_core_read.h>
 #include "process_record.h"
 
-struct task_struct {
-	int pid;
-	int tgid;
-	const struct task_struct *real_parent;
-	const struct task_struct *group_leader;
-	__u64 start_boottime;
-} __attribute__((preserve_access_index));
-
 static __always_inline struct exec_counters *get_counters(void)
 {
 	__u32 key = 0;
@@ -29,7 +21,7 @@ static __always_inline void write_lifecycle(struct exec_counters *stats, __u32 p
 		return;
 	}
 	__builtin_memset(record, 0, sizeof(*record));
-	record->version = 1;
+	record->version = 2;
 	record->size = sizeof(*record);
 	record->monotonic_ns = now;
 	record->pid = pid;
@@ -45,15 +37,8 @@ static __always_inline void write_lifecycle(struct exec_counters *stats, __u32 p
 		record->flags |= HAS_START;
 	}
 
-	if (kind == PROCESS_CREATION) {
-		const struct task_struct *parent = 0;
-		int ppid = -1;
-		if (!BPF_CORE_READ_INTO(&parent, task, real_parent) && parent &&
-		    !BPF_CORE_READ_INTO(&ppid, parent, tgid) && ppid >= 0) {
-			record->ppid = ppid;
-			record->flags |= HAS_PARENT;
-		}
-	}
+	if (kind == PROCESS_CREATION)
+		read_parent(record, task);
 
 	bpf_ringbuf_submit(record, 0);
 	__sync_fetch_and_add(&stats->submitted, 1);

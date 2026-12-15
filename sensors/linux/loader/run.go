@@ -22,7 +22,7 @@ import (
 	"helios.local/edr/schema/events"
 )
 
-const ObjectSHA256 = "9b59b9bf4d24da4d83d278fe0f75e736881f3e1c6812171a1bdf7b13e9c74728"
+const ObjectSHA256 = "69a04ada5bbdfe837ca8f268335d59dc33d546c388371cec283249bbab603e86"
 const DefaultRing = 256 * 1024
 
 type Config struct {

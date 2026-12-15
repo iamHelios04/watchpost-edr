@@ -12,7 +12,7 @@ import (
 	"github.com/cilium/ebpf/link"
 )
 
-const lifecycleSHA256 = "64c6daa2ceee24e11f0321790d5d142495252175e82113d32f9fb51c79c237db"
+const lifecycleSHA256 = "902f89ba975318770a476ba1d10f111899a0a8857c98bdd5532a8f3dafbc22de"
 
 // attachLifecycle shares the existing ring and counters, so both profiles use
 // one delivery order and the same loss and shutdown accounting.

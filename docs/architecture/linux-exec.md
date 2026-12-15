@@ -4,9 +4,9 @@ The Linux amd64 lab agent attaches a tracepoint program to `sched:sched_process_
 
 The loader checks the running namespace scope, boot metadata, object digest and BTF before loading. It compares the event name and ID from the live tracefs files. The library resolves the ID by name when attaching. Detailed mode also validates the present tracepoint layout. A single generated object is embedded and a single reusable Go reader drains an unpinned ring. The optional reads remain inactive in the default profile. Both modes require kernel BTF because their shared object carries CO-RE relocations.
 
-## Native record v1
+## Native record v2
 
-The ABI is little-endian, aligned to 8 bytes, and 248 bytes wide. The C program zero-initializes the record. The independent Go decoder checks length, version, flags, ranges and minimal-mode bytes before normalization. Numeric zero is meaningful when a presence flag expressly permits it.
+The ABI is little-endian, aligned to 8 bytes, and 256 bytes wide. The C program zero-initializes the record. The independent Go decoder checks length, version, flags, ranges and minimal-mode bytes before normalization. Numeric zero is meaningful when a presence flag expressly permits it.
 
 | Offset | Width | Field |
 | ---: | ---: | --- |
@@ -16,11 +16,14 @@ The ABI is little-endian, aligned to 8 bytes, and 248 bytes wide. The C program 
 | 20 | 4 | Event-time real parent host TGID |
 | 24 | 4 | Real UID in the initial user namespace |
 | 28 | 4 | Real GID in the initial user namespace |
-| 32 | 2 | ABI version, 1 |
-| 34 | 2 | Total bytes, 248 |
+| 32 | 2 | ABI version, 2 |
+| 34 | 2 | Total bytes, 256 |
 | 36 | 4 | Parent, credentials, comm, filename, start or over-limit filename flags |
 | 40 | 16 | NUL-terminated task comm |
 | 56 | 192 | NUL-terminated exec filename when available |
+| 248 | 8 | Event-time parent group leader's start boottime when available |
+
+The decoder also accepts the previous 248-byte ABI v1. The default profile leaves optional ABI fields empty.
 
 ## Tracepoint fields and privacy
 

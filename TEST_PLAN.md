@@ -6,7 +6,7 @@
 
 | ID | Exercise | Required evidence |
 | --- | --- | --- |
-| T1 | Native ABI and decoder | Assert the 248-byte layout, C alignment, offsets, endianness, counter layout and independently built Go record. Exercise malformed length, version, flags, reserved bytes and PID. Bound decoder fuzzing. Inspect ELF and repeat generation offline |
+| T1 | Native ABI and decoder | Assert the 248-byte v1 and 256-byte v2 layouts, C alignment, offsets, endianness, counter layout and independently built Go record. Exercise malformed length, version, flags, reserved bytes and PID. Bound decoder fuzzing. Inspect ELF and repeat generation offline |
 | T2 | Schema and privacy | Round-trip envelope, UTC receipt, optional status and zero credentials. Reject malformed UTF-8 or escapes, duplicate decoded keys, case aliases, invalid enums, conflicting statuses, oversized inputs and invalid extension versions. Read 0.1, 0.2 and bounded additive 0.x fixtures. Keep synthetic argument and environment markers out of both streams |
 | T3 | Time and identity | Test backward receipt clock, UUID entropy failure, unique events, replay, restart and process reuse. Match CLOCK_MONOTONIC to independent launch windows. Verify string precision. Check repeated exec process identity including a thread takeover |
 | T4 | Preflight and partial failure | Test denied permissions and missing prerequisites, incompatible required metadata, mismatched ID or artifact, invalid config or sinks and verifier or reader failure. Verify startup cannot report running on failure. Confirm actual verified load, tracepoint link, two-CPU observations, detach and absence of the kernel object IDs after cleanup |
@@ -37,6 +37,10 @@ A clean stop must reconcile and finish within five seconds of a lab signal. Coun
 ## Process lifecycle increment
 
 Exercise fork without exec, failed exec, successful exec, ordinary threaded exit and leader-first exit. Independently confirm parent, PID, worker TID and process key. Require no thread-only observations and exactly one terminal observation per controlled group. Verify shared-ring pressure, recovery, bounded resources and previously accepted exec tests. Record exact BTF sources and limitations.
+
+## Ancestry increment
+
+Verify process and parent keys across controlled reparenting and synthetic PID reuse. Check distinct IDs for reused parent PIDs with different start times and reject parent keys without a verified parent PID. Rerun exec and lifecycle regressions.
 
 ## Later gates
 

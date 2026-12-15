@@ -43,11 +43,7 @@ func (p profile) normalize(o observation, received time.Time, random io.Reader) 
 		}
 		return e, 0, nil
 	}
-	if o.flags&hasParent != 0 {
-		e.Process.PPID = &o.ppid
-	} else {
-		e.FieldStatus["process.ppid"] = "unavailable"
-	}
+	p.setParent(&e, o)
 	if o.flags&hasCreds != 0 {
 		e.User = &events.User{UID: &o.uid, GID: &o.gid}
 		e.Extensions.Linux.UserScope = "initial_user_namespace_real"
@@ -56,7 +52,7 @@ func (p profile) normalize(o observation, received time.Time, random io.Reader) 
 		e.FieldStatus["user.gid"] = "unavailable"
 	}
 	if o.flags&hasStart != 0 {
-		e.Process.EntityID = p.processKey(o)
+		e.Process.EntityID = p.processKey(o.pid, o.start)
 	} else {
 		e.FieldStatus["process.entity_id"] = "unavailable"
 	}
@@ -73,8 +69,8 @@ func (p profile) normalize(o observation, received time.Time, random io.Reader) 
 	return e, uint64(len(e.FieldStatus)), nil
 }
 
-func (p profile) processKey(o observation) string {
-	key := fmt.Sprintf("%s/%s/%d/%d", p.endpoint, p.boot, o.pid, o.start)
+func (p profile) processKey(pid uint32, start uint64) string {
+	key := fmt.Sprintf("%s/%s/%d/%d", p.endpoint, p.boot, pid, start)
 	return fmt.Sprintf("%x", sha256.Sum256([]byte(key)))
 }
 
@@ -86,22 +82,37 @@ func (p profile) normalizeLifecycle(e events.Event, o observation) (events.Event
 	e.FieldStatus["process.exec_filename"] = "unsupported"
 	var missing uint64
 	if o.flags&hasStart != 0 {
-		e.Process.EntityID = p.processKey(o)
+		e.Process.EntityID = p.processKey(o.pid, o.start)
 	} else {
 		e.FieldStatus["process.entity_id"] = "unavailable"
 		missing++
 	}
 	if o.flags&kindBits == processCreation {
 		e.Type, e.Action, e.Source = "process.create", "create", events.CreationSource
-		if o.flags&hasParent != 0 {
-			e.Process.PPID = &o.ppid
-		} else {
-			e.FieldStatus["process.ppid"] = "unavailable"
-			missing++
-		}
+		missing += p.setParent(&e, o)
 	} else {
 		e.Type, e.Action, e.Source, e.Outcome = "process.exit", "exit", events.TerminationSource, "observed"
 		e.FieldStatus["process.ppid"] = "unsupported"
 	}
 	return e, missing, nil
+}
+
+func (p profile) setParent(e *events.Event, o observation) uint64 {
+	var missing uint64
+	if o.flags&hasParent != 0 {
+		e.Process.PPID = &o.ppid
+	} else {
+		e.FieldStatus["process.ppid"] = "unavailable"
+		missing++
+	}
+	if o.version == 2 {
+		e.SchemaVersion = events.AncestryVersion
+		if o.flags&hasParentStart != 0 {
+			e.Process.ParentEntityID = p.processKey(o.ppid, o.parentStart)
+		} else {
+			e.FieldStatus["process.parent_entity_id"] = "unavailable"
+			missing++
+		}
+	}
+	return missing
 }

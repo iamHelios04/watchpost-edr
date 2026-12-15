@@ -18,6 +18,7 @@ import (
 const (
 	Version           = "0.2"
 	LifecycleVersion  = "0.3"
+	AncestryVersion   = "0.4"
 	MaxLine           = 4096
 	ExecSource        = "linux.sched.sched_process_exec"
 	CreationSource    = "linux.sched.sched_process_fork"
@@ -56,11 +57,12 @@ type Host struct {
 }
 
 type Process struct {
-	PID          uint32  `json:"pid"`
-	PPID         *uint32 `json:"ppid,omitempty"`
-	EntityID     string  `json:"entity_id,omitempty"`
-	Name         string  `json:"name,omitempty"`
-	ExecFilename string  `json:"exec_filename,omitempty"`
+	PID            uint32  `json:"pid"`
+	PPID           *uint32 `json:"ppid,omitempty"`
+	EntityID       string  `json:"entity_id,omitempty"`
+	ParentEntityID string  `json:"parent_entity_id,omitempty"`
+	Name           string  `json:"name,omitempty"`
+	ExecFilename   string  `json:"exec_filename,omitempty"`
 }
 
 type User struct {
@@ -161,6 +163,15 @@ func (e Event) Validate() error {
 			return err
 		}
 	}
+	if p.ParentEntityID != "" && (v < 4 || e.Type == "process.exit" || e.Host.EndpointID == "" ||
+		p.PPID == nil || *p.PPID == 0 || !lowerHex(p.ParentEntityID, 64)) {
+		return errors.New("invalid stable parent identity")
+	}
+	if v >= 4 && e.Type != "process.exit" {
+		if err := e.availability("process.parent_entity_id", p.ParentEntityID != ""); err != nil {
+			return err
+		}
+	}
 	if len(e.FieldStatus) > 64 {
 		return errors.New("field status limit exceeded")
 	}
@@ -215,7 +226,7 @@ func (e Event) availability(path string, present bool) error {
 }
 
 func (e Event) Line() ([]byte, error) {
-	if e.SchemaVersion != Version && e.SchemaVersion != LifecycleVersion {
+	if e.SchemaVersion != Version && e.SchemaVersion != LifecycleVersion && e.SchemaVersion != AncestryVersion {
 		return nil, errors.New("cannot emit another schema version")
 	}
 	if err := e.Validate(); err != nil {

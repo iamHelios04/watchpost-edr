@@ -1,0 +1,9 @@
+# Linux stable ancestry laboratory evidence • 2026-12-15
+
+Exec details and process creation now report the event-time real parent's host TGID and, where verified, a separate parent process key. BPF reads the parent and its group leader while the hook is active. It checks that the leader TGID matches the sampled parent TGID before using its start boottime. The collector applies the same endpoint, boot, TGID and start-time derivation used for the observed child. Unknown parent identity remains explicitly unavailable. Process termination uses the existing 0.3 profile without a parent edge.
+
+A controlled subreaper test created a relay and grandchild. It held the grandchild until the relay exited, then let the reparented grandchild exec. Five observations matched exactly. The creation parent key matched the relay's process key. The exec parent key matched the subreaper's key, and the grandchild's process key remained stable. Shutdown took 0.245s with all owned BPF IDs released and zero recorded loss. An independent fixture varied the parent start time under the same PID and verified that the parent key changed.
+
+Verified Ubuntu 24.04.5 amd64 and kernel 6.8.0-151-generic using the [M1 capability set](linux-exec-m1.md). Binary SHA-256 `9bc3227165a47f9c461f6040e31e5d11d9b70d356a1e7f0848732e8039ef8c21`. Exec object `69a04ada5bbdfe837ca8f268335d59dc33d546c388371cec283249bbab603e86`, lifecycle object `902f89ba975318770a476ba1d10f111899a0a8857c98bdd5532a8f3dafbc22de`.
+
+Native exec and lifecycle regressions passed including fork-only, repeated exec, thread-group semantics, saturation, failure injection and cleanup. The short resource sample is recorded in [performance](../../PERFORMANCE.md). A separate observation may have a different parent when Linux reparents between hooks. There is no standalone reparent event, persistent lineage store or inference through collection gaps.

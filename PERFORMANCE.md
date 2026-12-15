@@ -60,3 +60,5 @@ Latency used the native CLOCK_MONOTONIC capture and receipt clock. Quantiles are
 ## Lifecycle smoke cost
 
 One illustrative off/on pair used 15 sequential true launches per arm, with detailed exec and process lifecycle enabled in the active arm. Host CPU was 11.624% off and 11.594% on. Collector CPU was 0.200% of one core and peak collector RSS was 39,067,648 bytes. The agent wrote 45 controlled events with zero recorded loss. Output used 40,179 event bytes and 615 health bytes. The capture-to-reader p95 upper bound was 1.049 ms and the reader-to-write p95 upper bound was 0.524 ms. This shorter trial provides smoke evidence only. See [the lifecycle results](docs/development/linux-lifecycle.md).
+
+The later ancestry build repeated the 15-launch off/on pair. Host CPU was 11.579% off and 12.256% on. Peak collector RSS was 40,210,432 bytes and collector CPU was 0.333% of one core. It emitted 45 controlled events without recorded loss. The 256-byte native record and stable parent key produced 42,758 event bytes. Capture-to-reader p95 upper bound was 0.524 ms and reader-to-write p95 upper bound was 1.049 ms. This is a separate short trial for the new artifact.
