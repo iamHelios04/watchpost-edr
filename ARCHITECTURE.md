@@ -28,6 +28,8 @@ M1 uses a foreground C eBPF sensor at sched_process_exec. It submits a fixed rec
 - macOS starts with Endpoint Security notifications. Network Extension requires an independent provider and approval. Keep future authorization decisions within platform deadlines.
 - Build separate native artifacts with Go build constraints. Follow the [platform-specific boundaries](docs/architecture/platforms.md). Keep native types behind the [sensor contract](docs/architecture/sensor.md). See the [event model](docs/architecture/events.md) and [coverage registry](docs/architecture/coverage.md).
 
+The [optional process lifecycle profile](docs/architecture/linux-lifecycle.md) adds distinct process creation and last-thread termination sources that share the existing bounded ring, Go reader and terminal accounting.
+
 ## Deployment and trust
 
 Treat host-derived strings and incoming records as untrusted. Privileged collection is a narrow trust boundary. Start with a short-lived approved lab run. Evaluate a separate loader and restricted worker before unattended deployment. Do not expose control sockets in M1.

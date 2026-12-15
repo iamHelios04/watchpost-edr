@@ -56,3 +56,7 @@ Mean host CPU difference was 0.976 percentage points idle and 0.116 points under
 | 3 | 60 | 0.100% / 0.167% | 7.497 / 7.461 | 51117 / 603 | 0.262 / 1.393 / 1.393 | 0.262 / 1.049 / 1.193 |
 
 Latency used the native CLOCK_MONOTONIC capture and receipt clock. Quantiles are upper bounds of fixed histogram buckets, capped at the measured maximum. Reader-to-write timing covers receipt, normalization and complete acceptance by the local pipe. All latency samples were valid. Peak observed temperature was 56 °C. Minimum available memory across all arms was 6,756,596 KiB. On/off launch times are synthetic. No fleet inference follows from these trials.
+
+## Lifecycle smoke cost
+
+One illustrative off/on pair used 15 sequential true launches per arm, with detailed exec and process lifecycle enabled in the active arm. Host CPU was 11.624% off and 11.594% on. Collector CPU was 0.200% of one core and peak collector RSS was 39,067,648 bytes. The agent wrote 45 controlled events with zero recorded loss. Output used 40,179 event bytes and 615 health bytes. The capture-to-reader p95 upper bound was 1.049 ms and the reader-to-write p95 upper bound was 0.524 ms. This shorter trial provides smoke evidence only. See [the lifecycle results](docs/development/linux-lifecycle.md).

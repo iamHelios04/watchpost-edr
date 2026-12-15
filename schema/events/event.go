@@ -16,9 +16,12 @@ import (
 )
 
 const (
-	Version    = "0.2"
-	MaxLine    = 4096
-	ExecSource = "linux.sched.sched_process_exec"
+	Version           = "0.2"
+	LifecycleVersion  = "0.3"
+	MaxLine           = 4096
+	ExecSource        = "linux.sched.sched_process_exec"
+	CreationSource    = "linux.sched.sched_process_fork"
+	TerminationSource = "linux.taskstats_exit"
 )
 
 type Event struct {
@@ -116,8 +119,7 @@ func (e Event) Validate() error {
 		(e.Host.EndpointID != "" && !ValidUUID(e.Host.EndpointID)) {
 		return errors.New("invalid identifiers")
 	}
-	if e.Category != "process" || e.Type != "process.exec" || e.Action != "exec" ||
-		e.Outcome != "success" || e.Source != ExecSource || !Text(e.SensorVersion, 128) {
+	if e.Category != "process" || !e.validClassification(v) || !Text(e.SensorVersion, 128) {
 		return errors.New("invalid event classification or source")
 	}
 	t, err := time.Parse(time.RFC3339Nano, e.ObservedAt)
@@ -175,6 +177,19 @@ func (e Event) Validate() error {
 	return nil
 }
 
+func (e Event) validClassification(minor uint64) bool {
+	switch e.Type {
+	case "process.exec":
+		return e.Action == "exec" && e.Outcome == "success" && e.Source == ExecSource
+	case "process.create":
+		return minor >= 3 && e.Action == "create" && e.Outcome == "success" && e.Source == CreationSource
+	case "process.exit":
+		return minor >= 3 && e.Action == "exit" && e.Outcome == "observed" && e.Source == TerminationSource
+	default:
+		return false
+	}
+}
+
 func statusConflicts(path string, e Event) bool {
 	switch path {
 	case "schema_version", "event_id", "session_id", "category", "type", "action", "outcome",
@@ -200,7 +215,7 @@ func (e Event) availability(path string, present bool) error {
 }
 
 func (e Event) Line() ([]byte, error) {
-	if e.SchemaVersion != Version {
+	if e.SchemaVersion != Version && e.SchemaVersion != LifecycleVersion {
 		return nil, errors.New("cannot emit another schema version")
 	}
 	if err := e.Validate(); err != nil {

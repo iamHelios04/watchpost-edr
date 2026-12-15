@@ -12,6 +12,8 @@ No platform is certified or supported. [Host observations](docs/development/envi
 | macOS Endpoint Security | Unsupported | Confirm entitlement, signing, deployment, privacy approval, message versions, sequence gaps and restart |
 | macOS Network Extension | Unsupported, separate from Endpoint Security | Select provider and supported deployment model. Test permission denial, privacy boundaries and recovery independently |
 
+The optional [process lifecycle profile](docs/development/linux-lifecycle.md) requires both the verified raw fork tracepoint BTF contract and the internal `taskstats_exit` fentry prototype with its group-death argument. This capability was verified only on the listed Ubuntu boot.
+
 ## Linux preflight contract
 
 1. Confirm running build and architecture, BPF syscall, tracing, tracepoints, perf events and BPF events. Record BTF availability. Inspect the compiled object for actual type and relocation requirements before declaring target BTF essential. CO-RE adapts compatible type layouts. It cannot add missing hooks or permissions.

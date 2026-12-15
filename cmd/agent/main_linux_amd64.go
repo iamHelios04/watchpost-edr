@@ -34,6 +34,7 @@ func run(args []string) int {
 	endpoint := flags.String("endpoint-id", "", "local endpoint UUIDv4")
 	details := flags.Bool("process-details", false, "collect host-wide process details in the isolated lab")
 	duration := flags.Duration("duration", 60*time.Second, "bounded lab run duration")
+	lifecycle := flags.Bool("process-lifecycle", false, "observe process creation and group termination in the lab")
 	measure := flags.Bool("measure-latency", false, "report bounded lab latency summaries")
 	ring := flags.Uint("ring-bytes", loader.DefaultRing, "power-of-two ring capacity")
 	if err := flags.Parse(args); err != nil || flags.NArg() != 0 ||
@@ -52,7 +53,7 @@ func run(args []string) int {
 	}
 	output := func(b []byte, deadline time.Time) error { return pipeWrite(1, b, deadline) }
 	if err := loader.Run(ctx, loader.Config{
-		EndpointID: *endpoint, Details: *details, RingBytes: uint32(*ring), MeasureLatency: *measure,
+		EndpointID: *endpoint, Details: *details, RingBytes: uint32(*ring), MeasureLatency: *measure, Lifecycle: *lifecycle,
 	}, output, report); err != nil {
 		if !terminalSent {
 			stage, class := loader.Failure(err)

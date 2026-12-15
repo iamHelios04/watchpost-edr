@@ -22,7 +22,7 @@ import (
 	"helios.local/edr/schema/events"
 )
 
-const ObjectSHA256 = "064d59163e8ac1b1e553aa2e2a11678f71612ba5770c7dfe1dd46318dd1d769f"
+const ObjectSHA256 = "9b59b9bf4d24da4d83d278fe0f75e736881f3e1c6812171a1bdf7b13e9c74728"
 const DefaultRing = 256 * 1024
 
 type Config struct {
@@ -30,6 +30,7 @@ type Config struct {
 	Details        bool
 	RingBytes      uint32
 	MeasureLatency bool
+	Lifecycle      bool
 }
 
 type Health struct {
@@ -47,6 +48,7 @@ type KernelCounts struct {
 	Hits                uint64 `json:"hits"`
 	ReservationFailures uint64 `json:"reservation_failures"`
 	Submitted           uint64 `json:"submitted"`
+	Discarded           uint64 `json:"discarded"`
 }
 
 type Counts struct {
@@ -72,8 +74,8 @@ func Run(ctx context.Context, cfg Config, output func([]byte, time.Time) error, 
 	if err != nil {
 		return &StageError{"sensor_version", err}
 	}
-	p := profile{details: cfg.Details, endpoint: cfg.EndpointID, session: session, sensor: version}
-	if cfg.Details {
+	p := profile{details: cfg.Details, lifecycle: cfg.Lifecycle, endpoint: cfg.EndpointID, session: session, sensor: version}
+	if cfg.Details || cfg.Lifecycle {
 		boot, err := readSmall("/proc/sys/kernel/random/boot_id", 128)
 		p.boot = strings.TrimSpace(boot)
 		if err != nil || !events.ValidUUID(p.boot) {
@@ -139,6 +141,13 @@ func Run(ctx context.Context, cfg Config, output func([]byte, time.Time) error, 
 	if err != nil {
 		return &StageError{"attach", err}
 	}
+	closeLifecycle := func() error { return nil }
+	if cfg.Lifecycle {
+		closeLifecycle, err = attachLifecycle(kernelBTF, &obj, cfg.RingBytes)
+		if err != nil {
+			return cleanup(err, "detach", attached.Close())
+		}
+	}
 	readyErr := health(Health{State: "running", SessionID: session})
 	var counts Counts
 	var latency *latencyStats
@@ -151,7 +160,7 @@ func Run(ctx context.Context, cfg Config, output func([]byte, time.Time) error, 
 	} else {
 		runErr = &StageError{"diagnostics", readyErr}
 	}
-	detachErr := attached.Close()
+	detachErr := errors.Join(closeLifecycle(), attached.Close())
 	runErr = cleanup(runErr, "detach", detachErr)
 	drained := false
 	if runErr == nil {
@@ -179,7 +188,7 @@ func Run(ctx context.Context, cfg Config, output func([]byte, time.Time) error, 
 	if runErr != nil {
 		h.State = "failed"
 		h.Stage, h.ErrorClass = Failure(runErr)
-	} else if kernel.ReservationFailures != 0 || counts.Invalid != 0 {
+	} else if kernel.ReservationFailures != 0 || kernel.Discarded != 0 || counts.Invalid != 0 {
 		h.State = "degraded"
 	}
 	if err := health(h); err != nil {
@@ -251,7 +260,7 @@ func consume(ctx context.Context, reader recordReader, p profile, output func([]
 		}
 		c.Read++
 		o, err := decode(record.RawSample, p.details)
-		if err != nil {
+		if err != nil || !p.lifecycle && o.flags&kindBits != 0 {
 			c.Invalid++
 			continue
 		}
@@ -294,11 +303,12 @@ func snapshot(m *ebpf.Map) (*KernelCounts, error) {
 	}
 	var c KernelCounts
 	for _, cpu := range perCPU {
-		var hitWrap, lostWrap, sentWrap uint64
+		var hitWrap, lostWrap, sentWrap, discardWrap uint64
 		c.Hits, hitWrap = bits.Add64(c.Hits, cpu.Hits, 0)
 		c.ReservationFailures, lostWrap = bits.Add64(c.ReservationFailures, cpu.ReservationFailures, 0)
 		c.Submitted, sentWrap = bits.Add64(c.Submitted, cpu.Submitted, 0)
-		if hitWrap|lostWrap|sentWrap != 0 {
+		c.Discarded, discardWrap = bits.Add64(c.Discarded, cpu.Discarded, 0)
+		if hitWrap|lostWrap|sentWrap|discardWrap != 0 {
 			return nil, errors.New("counter aggregate overflow")
 		}
 	}
@@ -306,6 +316,7 @@ func snapshot(m *ebpf.Map) (*KernelCounts, error) {
 }
 
 func reconcile(k KernelCounts, c Counts) bool {
-	return k.ReservationFailures <= k.Hits && k.Hits-k.ReservationFailures == k.Submitted &&
+	return k.ReservationFailures <= k.Hits && k.Discarded <= k.Hits-k.ReservationFailures &&
+		k.Hits-k.ReservationFailures-k.Discarded == k.Submitted &&
 		k.Submitted == c.Read && c.Read == c.Invalid+c.ProcessingFailures+c.WriteFailures+c.Written
 }

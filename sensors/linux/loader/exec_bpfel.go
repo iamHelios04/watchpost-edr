@@ -18,6 +18,7 @@ type execExecCounters struct {
 	Hits                uint64
 	ReservationFailures uint64
 	Submitted           uint64
+	Discarded           uint64
 }
 
 // Names of all BPF objects in the ELF.

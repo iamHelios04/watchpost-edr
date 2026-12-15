@@ -11,4 +11,4 @@ The owner authorized autonomous Layer 1 laboratory development, including the ve
 
 ## Current gate
 
-See the [test disposition](docs/development/linux-exec-m1.md) and [measurements](PERFORMANCE.md). A feature test on a single boot grants laboratory evidence for that combination. M1 passed on this boot. The next Layer 1 increment is process creation and termination. Cross-platform adapters, enforcement and deployment retain their separate gates.
+See the [test disposition](docs/development/linux-exec-m1.md) and [measurements](PERFORMANCE.md). A feature test on a single boot grants laboratory evidence for that combination. M1 passed on this boot. The [process creation and last-thread termination increment](docs/development/linux-lifecycle.md) also passed on this boot. Next is stable parent identity and ancestry. Cross-platform adapters, enforcement and deployment retain their separate gates.

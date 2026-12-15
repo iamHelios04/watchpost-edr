@@ -20,9 +20,12 @@ const (
 	hasFilename
 	hasStart
 	filenameTooLong
+	processCreation
+	processTermination
 )
 
-const knownFlags = hasParent | hasCreds | hasComm | hasFilename | hasStart | filenameTooLong
+const kindBits = processCreation | processTermination
+const knownFlags = hasParent | hasCreds | hasComm | hasFilename | hasStart | filenameTooLong | kindBits
 
 type observation struct {
 	pid, ppid, uid, gid uint32
@@ -45,8 +48,9 @@ func decode(b []byte, details bool) (observation, error) {
 		gid:       binary.LittleEndian.Uint32(b[28:32]),
 		flags:     binary.LittleEndian.Uint32(b[36:40]),
 	}
+	kind := o.flags & kindBits
 	if o.pid == 0 || o.pid > math.MaxInt32 || o.ppid > math.MaxInt32 ||
-		o.flags & ^knownFlags != 0 || !details && o.flags != 0 ||
+		o.flags & ^knownFlags != 0 || !details && kind == 0 && o.flags != 0 ||
 		o.flags&(hasFilename|filenameTooLong) == hasFilename|filenameTooLong ||
 		o.flags&hasParent == 0 && o.ppid != 0 ||
 		o.flags&hasCreds == 0 && (o.uid != 0 || o.gid != 0) ||
@@ -54,8 +58,12 @@ func decode(b []byte, details bool) (observation, error) {
 		return observation{}, errors.New("invalid exec ABI values")
 	}
 	var empty [recordSize - 40]byte
-	if !details && !bytes.Equal(b[40:], empty[:]) {
-		return observation{}, errors.New("unexpected bytes in minimal exec profile")
+	if (!details || kind != 0) && !bytes.Equal(b[40:], empty[:]) {
+		return observation{}, errors.New("unexpected bytes in minimized process record")
+	}
+	if kind == kindBits || kind != 0 && o.flags & ^(kindBits|hasParent|hasStart) != 0 ||
+		kind == processTermination && o.flags&hasParent != 0 {
+		return observation{}, errors.New("invalid lifecycle flags")
 	}
 	if o.flags&hasComm != 0 {
 		o.comm = boundedText(b[40:56])

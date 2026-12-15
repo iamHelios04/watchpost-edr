@@ -26,13 +26,17 @@ The native harness keeps a 1 MiB limit per pipe, bounded wait times and sanitize
 
 After detach, bounded drain and a final snapshot across all possible CPUs, the following equalities must hold.
 
-- Hook hits equal reservation failures plus submissions. The current program reserves and submits or returns before reserve. It has no discard path.
+- Hook hits equal reservation failures plus native discards plus submissions. The exec profile has no discard path. Lifecycle counts a failed required process identity read as a native discard.
 - Submissions equal records read.
 - Records read equal invalid records plus normalization or encoding failures plus write failures plus complete writes. There is no drop-on-full user-space queue.
 
 Exactly one terminal category applies to each read record. Optional read failures and over-limit names have separate counts. Partial or unsuccessful writes count as output failures. Missing snapshots, incomplete drain, an interrupted process or discrepancies leave unresolved totals. Compare complete writes with independently parsed lines.
 
 A clean stop must reconcile and finish within five seconds of a lab signal. Counted loss produces degraded health. A fatal input, output, accounting or cleanup error produces a nonzero exit and bounded diagnostics when the health pipe is available. A forced kill fails the lifecycle gate.
+
+## Process lifecycle increment
+
+Exercise fork without exec, failed exec, successful exec, ordinary threaded exit and leader-first exit. Independently confirm parent, PID, worker TID and process key. Require no thread-only observations and exactly one terminal observation per controlled group. Verify shared-ring pressure, recovery, bounded resources and previously accepted exec tests. Record exact BTF sources and limitations.
 
 ## Later gates
 

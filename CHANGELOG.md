@@ -2,6 +2,8 @@
 
 ## Unreleased • 2026-12-15
 
+- Added optional process creation and last-thread termination profiles, versioned independently from existing exec output. Verified thread exclusion, cross-event process identity, shared ring loss and cleanup.
+
 - Added the Linux amd64 successful exec laboratory sensor, the portable 0.2 JSON schema, a default minimized profile and explicit opt-in process details.
 - Added bounded output, audit lifecycle, per-CPU reservation loss and clean-drain accounting. Verified controlled execs on both CPUs, repeated execs, loss and cleanup on one Ubuntu boot.
 - Pinned the Go and cilium/ebpf toolchain inputs and recorded [native verification](docs/development/linux-exec-m1.md).

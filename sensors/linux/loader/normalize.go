@@ -13,7 +13,7 @@ import (
 )
 
 type profile struct {
-	details                         bool
+	details, lifecycle              bool
 	endpoint, session, boot, sensor string
 }
 
@@ -32,6 +32,9 @@ func (p profile) normalize(o observation, received time.Time, random io.Reader) 
 		Process:     events.Process{PID: o.pid},
 		Extensions:  events.Extensions{Linux: events.Linux{Version: "1", PIDScope: "initial_pid_namespace"}},
 		FieldStatus: make(map[string]string, 6),
+	}
+	if o.flags&kindBits != 0 {
+		return p.normalizeLifecycle(e, o)
 	}
 	if !p.details {
 		e.FieldStatus["process.ppid"] = "unsupported"
@@ -53,8 +56,7 @@ func (p profile) normalize(o observation, received time.Time, random io.Reader) 
 		e.FieldStatus["user.gid"] = "unavailable"
 	}
 	if o.flags&hasStart != 0 {
-		key := fmt.Sprintf("%s/%s/%d/%d", p.endpoint, p.boot, o.pid, o.start)
-		e.Process.EntityID = fmt.Sprintf("%x", sha256.Sum256([]byte(key)))
+		e.Process.EntityID = p.processKey(o)
 	} else {
 		e.FieldStatus["process.entity_id"] = "unavailable"
 	}
@@ -69,4 +71,37 @@ func (p profile) normalize(o observation, received time.Time, random io.Reader) 
 		e.FieldStatus["process.exec_filename"] = "unavailable"
 	}
 	return e, uint64(len(e.FieldStatus)), nil
+}
+
+func (p profile) processKey(o observation) string {
+	key := fmt.Sprintf("%s/%s/%d/%d", p.endpoint, p.boot, o.pid, o.start)
+	return fmt.Sprintf("%x", sha256.Sum256([]byte(key)))
+}
+
+func (p profile) normalizeLifecycle(e events.Event, o observation) (events.Event, uint64, error) {
+	e.SchemaVersion = events.LifecycleVersion
+	e.FieldStatus["process.name"] = "redacted"
+	e.FieldStatus["user.uid"] = "redacted"
+	e.FieldStatus["user.gid"] = "redacted"
+	e.FieldStatus["process.exec_filename"] = "unsupported"
+	var missing uint64
+	if o.flags&hasStart != 0 {
+		e.Process.EntityID = p.processKey(o)
+	} else {
+		e.FieldStatus["process.entity_id"] = "unavailable"
+		missing++
+	}
+	if o.flags&kindBits == processCreation {
+		e.Type, e.Action, e.Source = "process.create", "create", events.CreationSource
+		if o.flags&hasParent != 0 {
+			e.Process.PPID = &o.ppid
+		} else {
+			e.FieldStatus["process.ppid"] = "unavailable"
+			missing++
+		}
+	} else {
+		e.Type, e.Action, e.Source, e.Outcome = "process.exit", "exit", events.TerminationSource, "observed"
+		e.FieldStatus["process.ppid"] = "unsupported"
+	}
+	return e, missing, nil
 }

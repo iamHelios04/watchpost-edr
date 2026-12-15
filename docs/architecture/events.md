@@ -16,6 +16,10 @@ One UTF-8 JSON object per LF-terminated line. A portable envelope carries identi
 | extensions.linux.version, extensions.linux.pid_scope | "1" and initial_pid_namespace |
 | field_status | Map from optional field path to reason when the field is absent |
 
+## Opt-in process lifecycle profiles
+
+Format 0.3 adds `process.create` and `process.exit`. A creation uses action create, outcome success and source `linux.sched.sched_process_fork`. An exit uses action exit, outcome observed and source `linux.taskstats_exit`. Observed refers to the last-thread exit path and supplies no application status. Lifecycle events supply the group-scoped process key when available and exclude executable details. Existing exec events still use 0.2. Readers must understand the new profile to interpret it. See [lifecycle sources](linux-lifecycle.md).
+
 ## Process details
 
 | Optional field | Source and bounds |

@@ -1,6 +1,6 @@
 # Event coverage registry
 
-The current sensor covers one event type on one verified lab configuration. Record a native source, field semantics, tests and cost for each additional profile.
+The current sensor covers three event types on one verified lab configuration. Record a native source, field semantics, tests and cost for each additional profile.
 
 | Attribute | Linux successful exec |
 | --- | --- |
@@ -11,5 +11,7 @@ The current sensor covers one event type on one verified lab configuration. Reco
 | Excluded observations | Fork or clone alone, failed exec, process exit, canonical image path, arguments, environment, cross-event ancestry, file and network activity |
 | Verified configuration | [Ubuntu 24.04.5 x86_64 and 6.8.0-151-generic](../development/linux-exec-m1.md). Other native configurations remain unverified |
 | Cost | One 248-byte payload per accepted hook hit, ring metadata, per-CPU counters and JSON framing. [Measured CPU, RSS and latency](../../PERFORMANCE.md) |
+
+The optional [lifecycle profile](linux-lifecycle.md) adds process.create from sched_process_fork and process.exit from taskstats_exit for the last thread. The [test evidence](../development/linux-lifecycle.md) documents coverage, bounded loss and resource costs.
 
 Process creation establishes a new task or process. An execution attempt requests a replacement and may fail. Successful execution replaces the image and can retain the PID. Process exit requires evidence that the last thread is exiting before it can be described as termination of the process.

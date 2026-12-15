@@ -28,13 +28,15 @@ def check(condition, reason):
 
 
 class Session:
-    def __init__(self, binary, *, details=False, ring=262144, duration=30, small_pipe=False, measure=False):
+    def __init__(self, binary, *, details=False, ring=262144, duration=30, small_pipe=False, measure=False, lifecycle=False):
         args = ["/usr/bin/setpriv", "--no-new-privs", "--bounding-set=" + CAPS, binary,
                 "-endpoint-id", ENDPOINT, "-duration", f"{duration}s", "-ring-bytes", str(ring)]
         if details:
             args.append("-process-details")
         if measure:
             args.append("-measure-latency")
+        if lifecycle:
+            args.append("-process-lifecycle")
         self.proc = subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         self.selector = selectors.DefaultSelector()
         self.buffers = {"out": b"", "err": b""}

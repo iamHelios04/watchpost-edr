@@ -35,7 +35,7 @@ func TestNativeABI(t *testing.T) {
 		t.Fatalf("decoded %+v, %v", o, err)
 	}
 	var counters execExecCounters
-	if unsafe.Sizeof(counters) != 24 || unsafe.Offsetof(counters.Submitted) != 16 {
+	if unsafe.Sizeof(counters) != 32 || unsafe.Offsetof(counters.Submitted) != 16 {
 		t.Fatal("counter ABI changed")
 	}
 	for name, offset := range map[string]int{"version": 32, "size": 34, "flags": 39, "tgid": 19, "body": 56} {
@@ -179,7 +179,7 @@ func TestObjectDigestAndSpec(t *testing.T) {
 		t.Fatalf("embedded object is not minimized by default: details %d, error %v", details, err)
 	}
 	if spec.Maps[execMapEvents].MaxEntries != DefaultRing ||
-		spec.Maps[execMapCounters].ValueSize != 24 ||
+		spec.Maps[execMapCounters].ValueSize != 32 ||
 		spec.Programs[execProgObserveExec].SectionName != "tracepoint/sched/sched_process_exec" {
 		t.Fatal("object layout, ring size or entrypoint changed")
 	}
@@ -240,5 +240,52 @@ func TestObjectIntegrityNativePreflight(t *testing.T) {
 	stage, _ := Failure(err)
 	if err == nil || stage != "object_integrity" {
 		t.Fatalf("expected object integrity refusal, got %v", err)
+	}
+}
+
+func TestLifecycleRecordAndIdentity(t *testing.T) {
+	p := testProfile(false)
+	p.lifecycle = true
+	b := minimalRecord()
+	binary.LittleEndian.PutUint64(b[8:16], 789)
+	binary.LittleEndian.PutUint32(b[20:24], 25)
+	binary.LittleEndian.PutUint32(b[36:40], hasParent|hasStart|processCreation)
+	created, err := decode(b, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var entropy [32]byte
+	entropy[16] = 1
+	random := bytes.NewReader(entropy[:])
+	fork, missing, err := p.normalize(created, time.Unix(1000, 0), random)
+	if err != nil || missing != 0 || fork.Type != "process.create" || *fork.Process.PPID != 25 {
+		t.Fatalf("creation returned %+v, %v", fork, err)
+	}
+	binary.LittleEndian.PutUint32(b[20:24], 0)
+	binary.LittleEndian.PutUint32(b[36:40], hasStart|processTermination)
+	terminated, err := decode(b, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	exit, missing, err := p.normalize(terminated, time.Unix(1001, 0), random)
+	if err != nil || missing != 0 || exit.Type != "process.exit" || exit.Outcome != "observed" ||
+		exit.Process.EntityID != fork.Process.EntityID || exit.EventID == fork.EventID || exit.Process.PPID != nil {
+		t.Fatalf("termination returned %+v, %v", exit, err)
+	}
+	for _, event := range []events.Event{fork, exit} {
+		line, err := event.Line()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if parsed, err := events.ParseLine(line); err != nil || parsed.Source != event.Source {
+			t.Fatalf("lifecycle JSON returned %+v, %v", parsed, err)
+		}
+	}
+	binary.LittleEndian.PutUint32(b[36:40], processCreation|processTermination|hasStart)
+	if _, err := decode(b, false); err == nil {
+		t.Fatal("conflicting process kinds accepted")
+	}
+	if !reconcile(KernelCounts{Hits: 4, ReservationFailures: 1, Discarded: 2, Submitted: 1}, Counts{Read: 1, Written: 1}) {
+		t.Fatal("native discards did not reconcile")
 	}
 }
