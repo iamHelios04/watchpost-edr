@@ -46,6 +46,10 @@ Verify process and parent keys across controlled reparenting and synthetic PID r
 
 Independently verify read, write and read/write regular-file opens, inode and filesystem device, PID and scope. Require no matching events from outside the cgroup, failed opens, directories or O_PATH handles. Verify versioned decoding, missing and out-of-scope inputs, shared delivery, resource sampling and teardown.
 
+## Scoped network increment
+
+Verify successful IPv4 and IPv6 stream connects, numeric address, port, source, process and cgroup using loopback inside a temporary namespace. Use refused, datagram and out-of-scope connections as negative controls. Verify decoding, reserved bytes, shared totals, cleanup and startup failures.
+
 ## Later gates
 
 - Verify additional kernel versions, native provider compatibility and new process, file, network, credential, memory, kernel, IPC and container telemetry only as implemented. Test source semantics and failure modes independently.

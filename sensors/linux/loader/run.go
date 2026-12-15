@@ -33,6 +33,7 @@ type Config struct {
 	MeasureLatency bool
 	Lifecycle      bool
 	FileCgroup     string
+	NetworkCgroup  string
 }
 
 type Health struct {
@@ -69,22 +70,32 @@ func Run(ctx context.Context, cfg Config, output func([]byte, time.Time) error, 
 		return &StageError{"configuration", errors.New("invalid endpoint UUID or ring capacity")}
 	}
 	var fileCgroup uint64
-	var scope *os.File
+	var fileScope, networkScope *os.File
 	closeScope := func() error {
-		if scope == nil {
-			return nil
+		var err error
+		for _, scope := range []*os.File{fileScope, networkScope} {
+			if scope != nil {
+				err = errors.Join(err, scope.Close())
+			}
 		}
-		err := scope.Close()
-		scope = nil
+		fileScope, networkScope = nil, nil
 		return err
 	}
-	defer func() { err = cleanup(err, "file_scope_close", closeScope()) }()
+	defer func() { err = cleanup(err, "cgroup_scope_close", closeScope()) }()
 	if cfg.FileCgroup != "" {
-		cgroup, id, err := openFileCgroup(cfg.FileCgroup)
+		cgroup, id, err := openLabCgroup(cfg.FileCgroup)
 		if err != nil {
 			return &StageError{"file_scope", err}
 		}
-		fileCgroup, scope = id, cgroup
+		fileCgroup, fileScope = id, cgroup
+	}
+	var networkCgroup uint64
+	if cfg.NetworkCgroup != "" {
+		cgroup, id, err := openLabCgroup(cfg.NetworkCgroup)
+		if err != nil {
+			return &StageError{"network_scope", err}
+		}
+		networkCgroup, networkScope = id, cgroup
 	}
 	session, err := events.NewUUID(rand.Reader)
 	if err != nil {
@@ -94,8 +105,8 @@ func Run(ctx context.Context, cfg Config, output func([]byte, time.Time) error, 
 	if err != nil {
 		return &StageError{"sensor_version", err}
 	}
-	p := profile{details: cfg.Details, lifecycle: cfg.Lifecycle, fileCgroup: fileCgroup, endpoint: cfg.EndpointID, session: session, sensor: version}
-	if cfg.Details || cfg.Lifecycle || fileCgroup != 0 {
+	p := profile{details: cfg.Details, lifecycle: cfg.Lifecycle, fileCgroup: fileCgroup, networkCgroup: networkCgroup, endpoint: cfg.EndpointID, session: session, sensor: version}
+	if cfg.Details || cfg.Lifecycle || fileCgroup != 0 || networkCgroup != 0 {
 		boot, err := readSmall("/proc/sys/kernel/random/boot_id", 128)
 		p.boot = strings.TrimSpace(boot)
 		if err != nil || !events.ValidUUID(p.boot) {
@@ -175,6 +186,13 @@ func Run(ctx context.Context, cfg Config, output func([]byte, time.Time) error, 
 			return cleanup(err, "detach", errors.Join(closeLifecycle(), attached.Close()))
 		}
 	}
+	closeNetwork := func() error { return nil }
+	if networkCgroup != 0 {
+		closeNetwork, err = attachNetwork(kernelBTF, &obj, cfg.RingBytes, networkCgroup)
+		if err != nil {
+			return cleanup(err, "detach", errors.Join(closeFiles(), closeLifecycle(), attached.Close()))
+		}
+	}
 	readyErr := health(Health{State: "running", SessionID: session})
 	var counts Counts
 	var latency *latencyStats
@@ -187,7 +205,7 @@ func Run(ctx context.Context, cfg Config, output func([]byte, time.Time) error, 
 	} else {
 		runErr = &StageError{"diagnostics", readyErr}
 	}
-	detachErr := errors.Join(closeFiles(), closeLifecycle(), attached.Close())
+	detachErr := errors.Join(closeNetwork(), closeFiles(), closeLifecycle(), attached.Close())
 	runErr = cleanup(runErr, "detach", detachErr)
 	drained := false
 	if runErr == nil {
@@ -208,7 +226,7 @@ func Run(ctx context.Context, cfg Config, output func([]byte, time.Time) error, 
 	}
 	runErr = cleanup(runErr, "reader_close", closeReader())
 	runErr = cleanup(runErr, "objects_close", closeObjects())
-	runErr = cleanup(runErr, "file_scope_close", closeScope())
+	runErr = cleanup(runErr, "cgroup_scope_close", closeScope())
 	h := Health{State: "stopped", SessionID: session, Kernel: kernel, Counts: &counts, Reconciled: reconciled}
 	if latency != nil {
 		h.Latency = &latencySummary{latency.captureToReader.summary(), latency.readerToWrite.summary(), latency.clockErrors}

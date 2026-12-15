@@ -32,6 +32,8 @@ The [observed parent edge](docs/development/linux-ancestry.md) links detailed ex
 
 The [scoped file-open profile](docs/development/linux-files.md) collects file device, inode and access mode without file paths or contents. It shares the bounded reader and health accounting.
 
+The [scoped stream connect profile](docs/development/linux-network.md) adds bounded address and port metadata from successful returns within its configured cgroup.
+
 ## Deployment and trust
 
 Treat host-derived strings and incoming records as untrusted. Privileged collection is a narrow trust boundary. Start with a short-lived approved lab run. Evaluate a separate loader and restricted worker before unattended deployment. Do not expose control sockets in M1.

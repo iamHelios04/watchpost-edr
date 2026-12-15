@@ -24,6 +24,10 @@ Format 0.3 adds `process.create` and `process.exit`. A creation uses action crea
 
 Format 0.5 adds category file, type file.open, action open, outcome success and source linux.vfs.do_filp_open. The event identifies the observed successful regular-file object open in the named kernel helper. File data includes the inode as a canonical decimal string, device major and minor numbers, and access as read, write or read_write. The cgroup ID is a canonical decimal string under extensions.linux. Neither the cgroup name nor file path is captured. See [native file scope](../development/linux-files.md).
 
+## Scoped network profile
+
+Format 0.6 adds category network, type network.connect, action connect, outcome success and source linux.inet_stream_connect. The record carries the canonical numeric IPv4 or IPv6 spelling of the kernel sockaddr captured at helper return, peer port and optional IPv6 scope ID. It identifies the current process and the configured cgroup at capture. No connection payload is captured. See [stream connect evidence](../development/linux-network.md).
+
 ## Process details
 
 | Optional field | Source and bounds |

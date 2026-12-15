@@ -16,6 +16,8 @@ The optional [process lifecycle profile](docs/development/linux-lifecycle.md) re
 
 The optional [file-open profile](docs/development/linux-files.md) additionally requires cgroup v2 and a verified `do_filp_open` fexit BTF signature. Its exact-cgroup scope and inode/device semantics have native evidence on one boot.
 
+The optional [stream connect profile](docs/development/linux-network.md) requires cgroup v2 and the verified `inet_stream_connect` fexit BTF contract. Native evidence includes IPv4 and IPv6 loopback only.
+
 ## Linux preflight contract
 
 1. Confirm running build and architecture, BPF syscall, tracing, tracepoints, perf events and BPF events. Record BTF availability. Inspect the compiled object for actual type and relocation requirements before declaring target BTF essential. CO-RE adapts compatible type layouts. It cannot add missing hooks or permissions.

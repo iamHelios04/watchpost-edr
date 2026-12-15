@@ -25,7 +25,7 @@ import (
 const fileObjectSHA256 = "45e0e9652b70c1bc089b6ce68f6086b4f491252c1b03d24a2ad5910455da00c5"
 const fileRecordSize = 48
 
-func openFileCgroup(name string) (*os.File, uint64, error) {
+func openLabCgroup(name string) (*os.File, uint64, error) {
 	if name == "." || len(name) > 256 || !fs.ValidPath(name) {
 		return nil, 0, errors.New("expected a non-root cgroup v2 path")
 	}
@@ -148,14 +148,19 @@ func (p profile) normalizeFile(o fileObservation, received time.Time, random io.
 		Access:      [3]string{"read", "write", "read_write"}[o.access],
 	}
 	e.Extensions.Linux.CgroupID = strconv.FormatUint(o.cgroup, 10)
+	missing := p.setScopedProcess(&e, o.pid, o.start)
+	return e, missing, nil
+}
+
+func (p profile) setScopedProcess(e *events.Event, pid uint32, start uint64) uint64 {
 	for _, path := range []string{"process.name", "process.exec_filename", "user.uid", "user.gid"} {
 		e.FieldStatus[path] = "redacted"
 	}
 	e.FieldStatus["process.ppid"] = "unsupported"
-	if o.start != 0 {
-		e.Process.EntityID = p.processKey(o.pid, o.start)
-		return e, 0, nil
+	if start != 0 {
+		e.Process.EntityID = p.processKey(pid, start)
+		return 0
 	}
 	e.FieldStatus["process.entity_id"] = "unavailable"
-	return e, 1, nil
+	return 1
 }

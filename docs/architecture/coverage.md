@@ -1,6 +1,6 @@
 # Event coverage registry
 
-The current sensor covers four event types on one verified lab configuration. Record a native source, field semantics, tests and cost for each additional profile.
+The current sensor covers five event types on one verified lab configuration. Record a native source, field semantics, tests and cost for each additional profile.
 
 | Attribute | Linux successful exec |
 | --- | --- |
@@ -16,6 +16,6 @@ The optional [lifecycle profile](linux-lifecycle.md) adds process.create from sc
 
 The [stable parent edge](../development/linux-ancestry.md) is available on opted-in creation and detailed exec when the required fields are readable.
 
-The opt-in [file profile](../development/linux-files.md) observes successful regular-file object opens from do_filp_open in one cgroup. Subsequent file operations and network activity have separate gates.
+The opt-in [file profile](../development/linux-files.md) observes successful regular-file object opens from do_filp_open in one cgroup. Other file operations have separate gates. The [stream connect profile](../development/linux-network.md) observes scoped successful IPv4 and IPv6 addresses and ports at the helper boundary.
 
 Process creation establishes a new task or process. An execution attempt requests a replacement and may fail. Successful execution replaces the image and can retain the PID. Process exit requires evidence that the last thread is exiting before it can be described as termination of the process.

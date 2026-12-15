@@ -362,9 +362,44 @@ func TestFileABIAndScope(t *testing.T) {
 		t.Fatal("nonzero file padding accepted")
 	}
 	for _, name := range []string{".", "..", "/sys/fs/cgroup"} {
-		if f, _, err := openFileCgroup(name); err == nil {
+		if f, _, err := openLabCgroup(name); err == nil {
 			f.Close()
 			t.Fatalf("out-of-scope cgroup path accepted: %q", name)
 		}
+	}
+}
+
+func TestNetworkABIAndScope(t *testing.T) {
+	b := make([]byte, networkRecordSize)
+	binary.LittleEndian.PutUint64(b[:8], 10)
+	binary.LittleEndian.PutUint64(b[8:16], 59)
+	binary.LittleEndian.PutUint64(b[16:24], 91)
+	binary.LittleEndian.PutUint32(b[24:28], 55)
+	binary.LittleEndian.PutUint16(b[32:34], 1)
+	binary.LittleEndian.PutUint16(b[34:36], networkRecordSize)
+	binary.LittleEndian.PutUint16(b[36:38], unix.AF_INET6)
+	binary.LittleEndian.PutUint16(b[38:40], 8443)
+	b[55], b[56] = 1, 1
+	o, err := decodeNetwork(b, 59)
+	if err != nil || o.addr.String() != "::1" {
+		t.Fatalf("decode %+v: %v", o, err)
+	}
+	e, missing, err := testProfile(false).normalizeNetwork(o, time.Unix(1000, 0), bytes.NewReader(make([]byte, 16)))
+	if err != nil || missing != 0 || e.Process.EntityID == "" || e.Network.PeerPort != 8443 {
+		t.Fatalf("normalize %+v, %d: %v", e, missing, err)
+	}
+	line, err := e.Line()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := events.ParseLine(line); err != nil || got.Network.PeerAddress != "::1" {
+		t.Fatalf("roundtrip %+v: %v", got, err)
+	}
+	if _, err := decodeNetwork(b, 60); err == nil {
+		t.Fatal("out-of-scope connect accepted")
+	}
+	binary.LittleEndian.PutUint16(b[36:38], unix.AF_INET)
+	if _, err := decodeNetwork(b, 59); err == nil {
+		t.Fatal("IPv6 bytes in an IPv4 record accepted")
 	}
 }

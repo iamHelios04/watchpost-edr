@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"net/netip"
 	"strconv"
 	"strings"
 	"time"
@@ -20,11 +21,13 @@ const (
 	LifecycleVersion  = "0.3"
 	AncestryVersion   = "0.4"
 	FileVersion       = "0.5"
+	NetworkVersion    = "0.6"
 	MaxLine           = 4096
 	ExecSource        = "linux.sched.sched_process_exec"
 	CreationSource    = "linux.sched.sched_process_fork"
 	TerminationSource = "linux.taskstats_exit"
 	FileSource        = "linux.vfs.do_filp_open"
+	NetworkSource     = "linux.inet_stream_connect"
 )
 
 type Event struct {
@@ -41,6 +44,7 @@ type Event struct {
 	Time          CaptureTime       `json:"time"`
 	Host          Host              `json:"host"`
 	Process       Process           `json:"process"`
+	Network       *Network          `json:"network,omitempty"`
 	File          *File             `json:"file,omitempty"`
 	User          *User             `json:"user,omitempty"`
 	Extensions    Extensions        `json:"extensions"`
@@ -66,6 +70,13 @@ type Process struct {
 	ParentEntityID string  `json:"parent_entity_id,omitempty"`
 	Name           string  `json:"name,omitempty"`
 	ExecFilename   string  `json:"exec_filename,omitempty"`
+}
+
+type Network struct {
+	Family      string `json:"family"`
+	PeerAddress string `json:"peer_address"`
+	PeerPort    uint16 `json:"peer_port"`
+	PeerScopeID uint32 `json:"peer_scope_id,omitempty"`
 }
 
 type File struct {
@@ -148,20 +159,33 @@ func (e Event) Validate() error {
 		e.Extensions.Linux.Version != "1" || e.Extensions.Linux.PIDScope != "initial_pid_namespace" {
 		return errors.New("unsupported platform profile")
 	}
-	if e.Type == "file.open" {
-		cgroup, cgroupErr := strconv.ParseUint(e.Extensions.Linux.CgroupID, 10, 64)
-		if e.File == nil || cgroupErr != nil || cgroup == 0 || strconv.FormatUint(cgroup, 10) != e.Extensions.Linux.CgroupID {
-			return errors.New("invalid file scope")
+	scoped := e.Type == "file.open" || e.Type == "network.connect"
+	if scoped {
+		cgroup, err := strconv.ParseUint(e.Extensions.Linux.CgroupID, 10, 64)
+		if err != nil || cgroup == 0 || strconv.FormatUint(cgroup, 10) != e.Extensions.Linux.CgroupID {
+			return errors.New("invalid cgroup scope")
 		}
-		file := e.File
+	} else if e.Extensions.Linux.CgroupID != "" {
+		return errors.New("unexpected cgroup scope")
+	}
+	if (e.File != nil) != (e.Type == "file.open") || (e.Network != nil) != (e.Type == "network.connect") {
+		return errors.New("incorrect source-specific fields")
+	}
+	if file := e.File; file != nil {
 		ino, err := strconv.ParseUint(file.Inode, 10, 64)
 		if err != nil || ino == 0 || strconv.FormatUint(ino, 10) != file.Inode ||
 			file.DeviceMajor == nil || file.DeviceMinor == nil || *file.DeviceMajor > 4095 || *file.DeviceMinor > 1048575 ||
 			(file.Access != "read" && file.Access != "write" && file.Access != "read_write") {
 			return errors.New("invalid file identity or access")
 		}
-	} else if e.File != nil || e.Extensions.Linux.CgroupID != "" {
-		return errors.New("unexpected file fields")
+	}
+	if network := e.Network; network != nil {
+		addr, err := netip.ParseAddr(network.PeerAddress)
+		if err != nil || addr.Zone() != "" || addr.String() != network.PeerAddress || network.PeerPort == 0 ||
+			(network.Family != "ipv4" && network.Family != "ipv6") ||
+			addr.Is4() != (network.Family == "ipv4") || addr.Is4() && network.PeerScopeID != 0 {
+			return errors.New("invalid network peer")
+		}
 	}
 	p := e.Process
 	if p.PID == 0 || p.PID > math.MaxInt32 ||
@@ -219,6 +243,10 @@ func (e Event) validClassification(minor uint64) bool {
 		return minor >= 5 && e.Category == "file" && e.Action == "open" &&
 			e.Outcome == "success" && e.Source == FileSource
 	}
+	if e.Type == "network.connect" {
+		return minor >= 6 && e.Category == "network" && e.Action == "connect" &&
+			e.Outcome == "success" && e.Source == NetworkSource
+	}
 	if e.Category != "process" {
 		return false
 	}
@@ -259,7 +287,7 @@ func (e Event) availability(path string, present bool) error {
 }
 
 func (e Event) Line() ([]byte, error) {
-	if e.SchemaVersion != Version && e.SchemaVersion != LifecycleVersion && e.SchemaVersion != AncestryVersion && e.SchemaVersion != FileVersion {
+	if e.SchemaVersion != Version && e.SchemaVersion != LifecycleVersion && e.SchemaVersion != AncestryVersion && e.SchemaVersion != FileVersion && e.SchemaVersion != NetworkVersion {
 		return nil, errors.New("cannot emit another schema version")
 	}
 	if err := e.Validate(); err != nil {

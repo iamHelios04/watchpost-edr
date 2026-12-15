@@ -2,6 +2,8 @@
 
 ## Unreleased • 2026-12-15
 
+- Added optional cgroup-scoped IPv4 and IPv6 stream connect telemetry and verified it in a temporary network namespace.
+
 - Added a separately enabled, cgroup-v2-scoped regular-file open profile. Verified cgroup isolation, filesystem identity, access modes and shared-ring delivery.
 
 - Added stable parent process keys for opted-in exec and creation. Verified an event-time parent change without changing the child's process identity.
