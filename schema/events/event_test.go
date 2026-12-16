@@ -3,6 +3,8 @@ package events
 import (
 	"bytes"
 	"errors"
+	"fmt"
+	"math/rand/v2"
 	"strings"
 	"testing"
 )
@@ -140,21 +142,59 @@ func FuzzEventDecoder(f *testing.F) {
 	f.Add(bytes.Replace(line, []byte(`"pid":123`), []byte(`"pid":123,"p\u0069d":456`), 1))
 	f.Add([]byte("{}\n"))
 	f.Fuzz(func(t *testing.T, input []byte) {
-		event, err := ParseLine(input)
-		if err != nil {
-			return
-		}
-		if err := event.Validate(); err != nil {
-			t.Fatal("decoder accepted invalid normalized fields")
-		}
-		wire, err := event.Line()
-		if err != nil {
-			return // Escaping during encoding can exceed the wire budget.
-		}
-		decoded, err := ParseLine(wire)
-		if err != nil || decoded.EventID != event.EventID || decoded.SessionID != event.SessionID ||
-			decoded.Host.EndpointID != event.Host.EndpointID || decoded.Type != event.Type {
-			t.Fatalf("normalized event changed or could not be decoded: %v", err)
-		}
+		_, _ = checkedEventRoundTrip(t, input)
 	})
+}
+
+func checkedEventRoundTrip(t *testing.T, input []byte) (Event, error) {
+	t.Helper()
+	event, err := ParseLine(input)
+	if err != nil {
+		return Event{}, err
+	}
+	if err := event.Validate(); err != nil {
+		t.Fatal("decoder accepted invalid normalized fields")
+	}
+	wire, err := event.Line()
+	if err != nil {
+		return event, nil // Escaping during encoding can exceed the wire budget.
+	}
+	decoded, err := ParseLine(wire)
+	if err != nil || decoded.EventID != event.EventID || decoded.SessionID != event.SessionID ||
+		decoded.Host.EndpointID != event.Host.EndpointID || decoded.Type != event.Type {
+		t.Fatalf("normalized event changed or could not be decoded: %v", err)
+	}
+	return event, nil
+}
+
+func TestEventDecoderMutations(t *testing.T) {
+	seed, err := fixture().Line()
+	if err != nil {
+		t.Fatal(err)
+	}
+	random := rand.New(rand.NewPCG(4, 209))
+	var accepted, rejected int
+	for i := 0; i < 4096; i++ {
+		line := bytes.Clone(seed)
+		offset := random.IntN(len(line) - 1)
+		switch i % 4 {
+		case 0:
+			line[offset] = byte(random.Uint32())
+		case 1:
+			line = append(line[:offset], line[offset+1:]...)
+		case 2:
+			line = append(line[:offset], '\n')
+		case 3:
+			line = bytes.Replace(line, []byte(`"pid":123`), fmt.Appendf(nil, `"pid":%d`, random.Uint32()), 1)
+		}
+		if _, err := checkedEventRoundTrip(t, line); err != nil {
+			rejected++
+		} else {
+			accepted++
+		}
+	}
+	if accepted == 0 || rejected == 0 {
+		t.Fatalf("mutation corpus missed accepted or rejected inputs: %d accepted, %d rejected", accepted, rejected)
+	}
+	t.Logf("mutation corpus: %d accepted, %d rejected", accepted, rejected)
 }

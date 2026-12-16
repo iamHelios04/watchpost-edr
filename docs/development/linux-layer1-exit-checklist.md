@@ -5,7 +5,7 @@ This checklist makes the remaining evidence in the [completion audit](linux-laye
 | Milestone | Evidence still needed for closure |
 | --- | --- |
 | 1 Process exec | Original M1 lab scope passed. Repeat its native acceptance on every additional kernel claimed as supported. |
-| 2 Process lifecycle | Witness clone, restricted PID namespaces, container attribution, last-thread termination and additional signal results against independent process and wait evidence. Detect collection gaps across restart. |
+| 2 Process lifecycle | Ordinary clone, PID 1 in a child namespace, last-thread exit, SIGTERM and SIGUSR1 passed against independent process and wait evidence. Witness remaining clone and exit variants, container attribution and collection gaps across restart. |
 | 3 Process ancestry | Independently witness PID reuse, restricted views and parent changes. Verify correlation across losses and restarts only where identity evidence survives. |
 | 4 File activity | Witness rename, unlink, vectored and asynchronous I/O, mutation and object lifetime semantics. Define path privacy, device/inode reuse and failed operation behavior before claiming coverage. |
 | 5 Network activity | Witness nonblocking and failed outcomes, bind/listen/accept, UDP and flow lifecycle. Distinguish original and rewritten addresses where the hook permits it. |
@@ -16,7 +16,7 @@ This checklist makes the remaining evidence in the [completion audit](linux-laye
 | 10 Namespaces | Witness remaining namespace types, setns, clone-based transitions, identity and container attribution independently from the workload. |
 | 11 Common interfaces | Exercise dynamic capabilities and negative/degraded behavior. Cross-platform native adapters and conformance need their own targets. |
 | 12 Normalization | Verify backward/forward fixtures, migration, hostile-input limits and native cross-platform conformance. |
-| 13 Queues | With the durable sink attached, exercise fairness, sustained mixed profiles, disconnect, bounded backpressure and explicit abandonment. |
+| 13 Queues | The native full-spool test verified bounded backpressure, retained IDs, explicit unknown tails and finite manager retries. Verify fairness, sustained mixed profiles, concurrent delivery disconnect and explicit abandonment. |
 | 14 Accounting | Reconcile submitted, read, persisted, delivered and dropped counts across outages. Verify hotplug and explicitly mark unknown crash and attachment intervals. |
 | 15 Offline spool | Live exec handoff and authenticated replay passed on the guest after process crash and reboot. Offline spool key rotation passed interrupted-process recovery. Verify sudden power interruption, persistent corruption handling, managed rotation and sustained mixed-profile durable handoff. |
 | 16 Lifecycle and health | Graceful stop and automatic recovery across guest boot passed. Verify independent stale/dead alerting and heartbeat-failure restart. Distinguish clean reconciliation, degraded loss and unknown intervals. |

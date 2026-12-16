@@ -88,13 +88,60 @@ def measure(binary, seconds):
                           "bytes": session.bytes, "latency": final["latency"], "shutdown_s": round(elapsed, 3)}))
 
 
+
+def extended(binary, fixture):
+    """Check clone process views and waits without repeating the original matrix."""
+    with Session(binary, details=True, lifecycle=True) as session:
+        session.ready()
+        expected = {}
+        for mode in ("clone", "clone-pidns"):
+            before = time.monotonic_ns()
+            proc = subprocess.Popen([fixture, mode], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+            stdout, stderr = proc.communicate(timeout=5)
+            after = time.monotonic_ns()
+            check(proc.returncode == 0 and not stderr, f"{mode} fixture did not run")
+            (local_pid, local_parent), (pid, code) = [tuple(map(int, line.split())) for line in stdout.splitlines()]
+            view = (1, 0) if mode == "clone-pidns" else (pid, proc.pid)
+            check(code == 19 and (local_pid, local_parent) == view, f"{mode} wait or namespace view disagreed")
+            select = lambda: [event for event in session.events if event["process"]["pid"] == pid]
+            check(session.until(lambda: len(select()) >= 2, 2), f"{mode} observations missing")
+            created, exited = select()
+            check((created["type"], exited["type"]) == ("process.create", "process.exit"), f"{mode} ordering")
+            check(created["process"]["ppid"] == proc.pid and exited["process"]["termination"] == {"code": code},
+                  f"{mode} parent or termination mismatch")
+            check(all(e["extensions"]["linux"]["pid_scope"] == "initial_pid_namespace" for e in (created, exited)),
+                  f"{mode} process scope mismatch")
+            check(created["process"]["entity_id"] == exited["process"]["entity_id"], f"{mode} entity changed")
+            check(all(before <= int(e["time"]["monotonic_ns"]) <= after for e in (created, exited)),
+                  f"{mode} capture outside child lifetime")
+            expected[pid] = {created["event_id"], exited["event_id"]}
+        for name in ("SIGTERM", "SIGUSR1"):
+            victim = launch("/usr/bin/python3", args=["python3", "-c",
+                                                       f"import os, signal; os.kill(os.getpid(), signal.{name})"])
+            check(victim[1] == -getattr(signal, name), f"{name} wait result disagreed")
+            expected[victim[0]] = expect(session, victim, ["process.create", "process.exec", "process.exit"])
+        final, _ = session.finish()
+        for pid, ids in expected.items():
+            seen = [e["event_id"] for e in session.events if e["process"]["pid"] == pid]
+            check(len(seen) == len(ids) and set(seen) == ids, "unexpected duplicate or late process observation")
+        check(final["state"] == "stopped" and final["reconciled"] and
+              final["kernel"]["reservation_failures"] == final["kernel"]["discarded"] == 0,
+              "extended lifecycle session lost events")
+        print(json.dumps({"clone_cases": 2, "restricted_pid_namespace": True, "verified_signals": ["SIGTERM", "SIGUSR1"],
+                          "controlled_events": sum(map(len, expected.values())), "terminal_counts": final["counts"]}))
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("binary")
     parser.add_argument("fixture")
     parser.add_argument("--measure", action="store_true")
     parser.add_argument("--measure-seconds", type=int, choices=(15, 90), default=15)
+    parser.add_argument("--extended-only", action="store_true")
     args = parser.parse_args()
+    if args.extended_only:
+        extended(args.binary, args.fixture)
+        return
     create_exit = ["process.create", "process.exit"]
     image_lifecycle = ["process.create", "process.exec", "process.exit"]
     with Session(args.binary, details=True, lifecycle=True) as session:

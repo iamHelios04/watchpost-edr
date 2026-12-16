@@ -135,3 +135,17 @@ Ubuntu 24.04.5 amd64, kernel 6.8.0-151-generic, four vCPUs and roughly 5.7 GiB R
 | 2 | 0.366% | 0.527% | +0.161 pp | 0.444% | 780 | 51,970,048 bytes | 1.049 ms | 1.895 ms |
 
 The paired mean was +0.153 percentage points of guest CPU. Both active arms reconciled all 1,552 records, including 810 independently matched records from 90 controlled processes, with zero observed reserve failures, discards or clock errors. All measured events fell in the running phase. Reader-to-write maxima were 47.051 ms and 47.681 ms. This evidence applies to the stated synthetic rate and guest. Representative deployment load and a declared production tail-latency target remain open.
+
+## Durable exec service on VirtualBox · 2026-12-16
+
+On the Ubuntu 24.04.5 guest running Linux 6.8.0-151-generic, the fixture issued a paced loop of temporary-file operations, localhost connections, UNIX socketpairs and direct execs during a baseline and an active arm. The signed service collected only exec events and synced each encrypted record on ext4. The active arm ran for 90.32 seconds. It independently matched all 278 controlled execs and reconciled 343 kernel submissions, collector writes and durable records with zero observed loss. All four observed service BPF objects were released at stop.
+
+| Measure | Result |
+| --- | ---: |
+| Baseline / active controlled launches | 193 / 278 |
+| Baseline / active guest CPU | 0.696% / 2.085% |
+| Raw guest CPU difference | +1.389 percentage points |
+| Service cgroup CPU, one vCPU equivalent | 2.752% |
+| Service cgroup peak memory, bytes | 54,550,528 |
+
+Two earlier fixed-rate attempts exceeded the pacing bounds. The measured pair used fixed wall time and still completed unequal workloads. The raw guest CPU difference includes that workload difference and guest scheduling effects. This single pair confirms continuous durable operation and gives a resource observation. Representative mixed-sensor throughput, matched-pair CPU overhead and capture-to-fsync latency remain open. [Native fixture](tests/integration/linux_guest_service.py)

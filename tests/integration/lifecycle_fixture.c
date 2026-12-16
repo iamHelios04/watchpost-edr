@@ -1,7 +1,11 @@
 #define _GNU_SOURCE
 #include <pthread.h>
+#include <sched.h>
+#include <signal.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
+#include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -15,10 +19,40 @@ static void *worker(void *argument)
 	return NULL;
 }
 
+static int child_view(void *argument)
+{
+	(void)argument;
+	if (dprintf(STDOUT_FILENO, "%ld %ld\n", (long)getpid(), (long)getppid()) < 0)
+		return 2;
+	return 19;
+}
+
+static int clone_case(int flags)
+{
+	const size_t stack_size = 128 * 1024;
+	char *stack = malloc(stack_size);
+	int status;
+	if (!stack)
+		return 2;
+	pid_t pid = clone(child_view, stack + stack_size, flags | SIGCHLD, NULL);
+	if (pid < 0 || waitpid(pid, &status, 0) != pid || !WIFEXITED(status)) {
+		free(stack);
+		return 3;
+	}
+	free(stack);
+	return printf("%ld %d\n", (long)pid, WEXITSTATUS(status)) < 0 ? 4 : 0;
+}
+
 int main(int argc, char **argv)
 {
 	pthread_t thread;
-	if (argc != 2 || pthread_create(&thread, NULL, worker, NULL))
+	if (argc != 2)
+		return 2;
+	if (!strcmp(argv[1], "clone"))
+		return clone_case(0);
+	if (!strcmp(argv[1], "clone-pidns"))
+		return clone_case(CLONE_NEWPID);
+	if (pthread_create(&thread, NULL, worker, NULL))
 		return 2;
 	if (!strcmp(argv[1], "leader-first"))
 		pthread_exit(NULL);
