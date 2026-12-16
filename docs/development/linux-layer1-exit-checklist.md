@@ -11,18 +11,18 @@ This checklist makes the remaining evidence in the [completion audit](linux-laye
 | 5 Network activity | Witness nonblocking and failed outcomes, bind/listen/accept, UDP and flow lifecycle. Distinguish original and rewritten addresses where the hook permits it. |
 | 6 Credentials | Witness saved/filesystem IDs, group vectors, ambient capabilities, temporary overrides and user-namespace interpretation. Distinguish credential commit from enclosing syscall outcome. |
 | 7 Memory | Witness mapping/unmapping, allocations and cross-process access across approved hook families. Define per-page semantics and redaction. |
-| 8 Kernel | Observe positive module initialization and lifecycle on an explicitly authorized disposable Ubuntu VM. Check bounded metadata, negative cases and BPF cleanup. Broader kernel activity remains open. |
+| 8 Kernel | The disposable guest passed positive module lifecycle, bounded identity and BPF cleanup. Broader kernel sources and module negative cases remain open. |
 | 9 IPC | Witness named and connected UNIX sockets, named pipes, common shared-memory and queue mechanisms, signal/transfer results and the declared D-Bus boundary. Exclude payloads. |
 | 10 Namespaces | Witness remaining namespace types, setns, clone-based transitions, identity and container attribution independently from the workload. |
 | 11 Common interfaces | Exercise dynamic capabilities and negative/degraded behavior. Cross-platform native adapters and conformance need their own targets. |
 | 12 Normalization | Verify backward/forward fixtures, migration, hostile-input limits and native cross-platform conformance. |
 | 13 Queues | With the durable sink attached, exercise fairness, sustained mixed profiles, disconnect, bounded backpressure and explicit abandonment. |
 | 14 Accounting | Reconcile submitted, read, persisted, delivered and dropped counts across outages. Verify hotplug and explicitly mark unknown crash and attachment intervals. |
-| 15 Offline spool | Exercise an isolated persistent guest disk under exhaustion, deliberate interruption and reboot. Verify key rotation, corruption handling and continuous durable handoff. |
-| 16 Lifecycle and health | Verify independent stale/dead alerting, heartbeat-failure restart, graceful stop and recovery across boot. Distinguish clean reconciliation, degraded loss and unknown intervals. |
+| 15 Offline spool | The guest passed isolated ext4 exhaustion and replay across orderly reboot. Verify sudden power interruption, key rotation, corruption handling and continuous durable handoff. |
+| 16 Lifecycle and health | Graceful stop and automatic recovery across guest boot passed. Verify independent stale/dead alerting and heartbeat-failure restart. Distinguish clean reconciliation, degraded loss and unknown intervals. |
 | 17 Secure configuration | Verify an independently protected revision floor, clock rollback, policy replacement and revocation, including interruption and restart. |
 | 18 Transport and trust | Verify authenticated delivery of fresh, signed revocation snapshots, persistent rollback protection, rejection of revoked clients by the receiver, expiry under outage, authority rotation and bounded replay. Offline local import is one verified part. |
-| 19 Linux service | Install and enable in a disposable boot target. Verify dedicated non-root startup, minimum launch privileges, cleared runtime capabilities, durable delivery, restart limits, boot return and safe removal. |
+| 19 Linux service | The lab guest passed dedicated non-root startup, capability clearing, boot return and safe removal. Verify strict-minimum launch privileges, durable delivery, restart limits and service updates across supported targets. |
 | 20 Installation | Verify package-manager integration, signed catalogue and key custody, interrupted install/upgrade/rollback on persistent disk, supported removal and distribution provenance. |
 
 ## Isolated service and filesystem experiments

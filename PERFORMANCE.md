@@ -124,3 +124,14 @@ Two 60-second mixed-profile pairs covered 120 controlled processes and reconcile
 | 2 | 9.323% | 10.223% | +0.900 pp | 50,229,248 bytes | 1.049 ms | 128.410 ms |
 
 The average paired CPU difference was +1.151 percentage points. All measured events fell in the running phase. The retest did not reproduce a one-second latency. It still observed roughly 130 ms running outliers. Tail-latency closure requires a declared target, longer workload distributions and attribution of those remaining stalls.
+
+## Disposable VirtualBox guest retest
+
+Ubuntu 24.04.5 amd64, kernel 6.8.0-151-generic, four vCPUs and roughly 5.7 GiB RAM. The first one-second-slot baseline exceeded its deadline and was discarded. The published run uses two paired 90-second trials at one controlled process per two seconds, with the starting arm reversed for pair two. The agent digest was 745acd246d62570df86df4a06b3361ed01ace1e408a1c1049b6dc7e407064107. A private cgroup and loopback namespace exercised nine checked events per process. The lab service fixture had already been removed. No usable thermal reading was exposed by the guest.
+
+| Pair | Guest CPU baseline | Guest CPU active | Difference | Collector CPU, one vCPU | Records written | Peak RSS | Capture-to-reader p95 bound | Capture-to-reader max |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 0.322% | 0.466% | +0.144 pp | 0.411% | 772 | 53,174,272 bytes | 1.049 ms | 1.468 ms |
+| 2 | 0.366% | 0.527% | +0.161 pp | 0.444% | 780 | 51,970,048 bytes | 1.049 ms | 1.895 ms |
+
+The paired mean was +0.153 percentage points of guest CPU. Both active arms reconciled all 1,552 records, including 810 independently matched records from 90 controlled processes, with zero observed reserve failures, discards or clock errors. All measured events fell in the running phase. Reader-to-write maxima were 47.051 ms and 47.681 ms. This evidence applies to the stated synthetic rate and guest. Representative deployment load and a declared production tail-latency target remain open.

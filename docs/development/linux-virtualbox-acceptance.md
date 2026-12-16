@@ -1,6 +1,6 @@
 # Disposable Ubuntu VirtualBox acceptance
 
-The guest at 192.168.0.176 was reached over strict-host-key SSH as vboxuser. It identified as VirtualBox with Ubuntu 24.04.5 LTS, kernel 6.8.0-151-generic, a readable kernel BTF file and ext4 storage. Guest sudo -n returned “a password is required”. A user/mount namespace fallback was denied at uid_map. The NUC has no VBoxManage host inventory for this VM. A restorable snapshot was not independently verified.
+The guest at 192.168.0.176 was reached over strict-host-key SSH as vboxuser. It identified as VirtualBox with Ubuntu 24.04.5 LTS, kernel 6.8.0-151-generic, a readable kernel BTF file and ext4 storage. The initial SSH preflight returned “a password is required” from guest sudo -n. A user/mount namespace fallback was denied at uid_map. The NUC has no VBoxManage host inventory for this VM. The owner later confirmed HELIOS-Before-Testing and explicitly authorized the guest-only run. The repeated guest sudo check returned UID 0. The snapshot was operator-attested.
 
 ## Required preflight
 
@@ -25,7 +25,7 @@ The SSH preflight requires sudo -n id -u to print 0. Confirm secure-boot, lockdo
 
 Install the staged observation template and verified signed artifacts under their documented paths. Use a dedicated non-root helios-sensor account and an instance named for the approved endpoint UUID. Verify readiness, watchdog updates and reconciliation, then retain the FIRST boot JSON from linux_guest_boot.py on the NUC. After an authorized guest-only reboot, recheck SSH identity and run the witness with the saved JSON as --previous. Check automatic restart limits, BPF resource cleanup, and service removal separately.
 
-Run the existing native exec, lifecycle, ancestry, file, loopback, credentials, memory and IPC fixtures on the same guest kernel. The module stimulus is the reviewed helios_lab_lifecycle fixture, an init function that returns zero and an empty exit function. Build on the NUC with matching headers and transfer the verified .ko with the agent and test helpers. In the verified guest, run linux_guest_module.py with the binary, .ko and independently verified snapshot UUID. It refuses non-VirtualBox and non-root targets and will refuse an already loaded test module. Verify the formed and teardown records and the absence of the fixture after unload. Do not run the module fixture on the NUC.
+Run the existing native exec, lifecycle, ancestry, file, loopback, credentials, memory and IPC fixtures on the same guest kernel. The module stimulus is the reviewed helios_lab_lifecycle fixture, an init function that returns zero and an empty exit function. Build on the NUC with matching headers and transfer the verified .ko with the agent and test helpers. In the verified guest, run linux_guest_module.py with the binary, .ko and operator-confirmed snapshot name or UUID. It refuses non-VirtualBox and non-root targets and will refuse an already loaded test module. Verify the formed and teardown records and the absence of the fixture after unload. Do not run the module fixture on the NUC.
 
 ## Manual VirtualBox power-loss exercise
 
@@ -50,3 +50,9 @@ VBoxManage startvm "$vm_uuid" --type headless
 6. Retain the external markers and sanitized recovery results. Restore the clean snapshot only after evidence has been retained and only for the verified disposable guest. A snapshot restore alone does not exercise the power-cut path.
 
 The helper never powers off or reboots its machine. The NUC is solely the development and evidence host. [Oracle VirtualBox snapshot and control commands](https://docs.oracle.com/en/virtualization/virtualbox/7.2/user/vboxmanage.html)
+
+## Authorized guest run
+
+The corrected linux_guest_service.py fixture installed and enabled the signed endpoint, verified dedicated account and capability drop, compared receipts across a new boot ID and removed its exact test files, user and BPF resources. The first install failed because umask 077 masked a parent directory the launcher had to traverse. Newly created public parents now get explicit 0755 modes. The endpoint state remains private.
+
+The scoped module witness passed. The guest isolated a separate 12 MiB ext4 loop image for real ENOSPC and used a second ext4 image for the orderly reboot durability check. The hypervisor-driven power-loss procedure above remains unexecuted. [Recorded acceptance results](linux-layer1-completion-audit.md)

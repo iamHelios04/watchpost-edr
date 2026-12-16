@@ -16,8 +16,10 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("agent", type=Path)
     parser.add_argument("module", type=Path)
-    parser.add_argument("--verified-snapshot", required=True, type=uuid.UUID)
+    parser.add_argument("--verified-snapshot", required=True, help="snapshot name or UUID confirmed by the VM operator")
     args = parser.parse_args()
+    if not args.verified_snapshot.strip():
+        parser.error("a confirmed snapshot reference is required")
     check(os.geteuid() == 0, "requires authorized guest root")
     check(subprocess.check_output(["systemd-detect-virt"], text=True, timeout=3).strip() == "oracle",
           "requires an authorized VirtualBox guest")

@@ -47,7 +47,7 @@ def launch(scope, sample, listener):
     return pid
 
 
-def arm(scope, sample, listener, slots, session=None):
+def arm(scope, sample, listener, slots, interval, session=None):
     inode = str(sample.stat().st_ino)
     seen = set()
     samples = [resource_sample(session.proc.pid if session else None)]
@@ -56,7 +56,7 @@ def arm(scope, sample, listener, slots, session=None):
         pid = launch(scope, sample, listener)
         check(pid not in seen, "PID reuse within benchmark arm")
         seen.add(pid)
-        end = started + i + 1
+        end = started + (i + 1) * interval
         check(time.monotonic() < end, "workload overran its slot")
         while time.monotonic() < end:
             delay = min(0.10, end - time.monotonic())
@@ -71,6 +71,7 @@ def arm(scope, sample, listener, slots, session=None):
     ticks, idle = end[0] - begin[0], end[1] - begin[1]
     check(0 <= idle <= ticks and ticks > 0, "invalid host ticks")
     result = {"host_cpu_pct": round(100 * (ticks - idle) / ticks, 3), "controlled_processes": len(seen),
+              "slot_seconds": interval,
               "temperature_max_mc": max((s[6] for s in samples if s[6] is not None), default=None)}
     if session:
         final, _ = session.finish()
@@ -87,7 +88,7 @@ def arm(scope, sample, listener, slots, session=None):
         check(final["kernel"]["reservation_failures"] == 0 and final["kernel"]["discarded"] == 0,
               "mixed session lost observations")
         result.update(peak_rss=max(s[4] for s in samples), latency=final["latency"], kernel=final["kernel"],
-                      agent_cpu_pct_one_core=round(100 * (end[2] - begin[2]) / slots, 3),
+                      agent_cpu_pct_one_core=round(100 * (end[2] - begin[2]) / (slots * interval), 3),
                       written=final["counts"]["written"])
     return result
 
@@ -96,9 +97,13 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("binary")
     parser.add_argument("scope")
-    parser.add_argument("--slots", type=int, choices=(2, 60), default=60)
+    parser.add_argument("--slots", type=int, choices=(2, 45, 60), default=60)
+    parser.add_argument("--interval", type=int, choices=(1, 2), default=1)
     parser.add_argument("--pairs", type=int, choices=(1, 2), default=2)
     args = parser.parse_args()
+    duration = args.slots * args.interval + 10
+    if duration > 120:
+        parser.error("workload exceeds the bounded collector session")
     scope = Path(args.scope)
     with tempfile.TemporaryDirectory(dir=".") as directory, socket.socket() as listener:
         sample = Path(directory) / "sample"
@@ -111,11 +116,11 @@ def main():
                 if active:
                     with Session(args.binary, lifecycle=True, file_cgroup=scope.name, file_io=True,
                                  network_cgroup=scope.name, pipe_cgroup=scope.name, ipc_cgroup=scope.name,
-                                 duration=args.slots + 10, measure=True, delivery=True, byte_limit=4 << 20) as session:
+                                 duration=duration, measure=True, delivery=True, byte_limit=4 << 20) as session:
                         session.ready()
-                        result = arm(scope, sample, listener, args.slots, session)
+                        result = arm(scope, sample, listener, args.slots, args.interval, session)
                 else:
-                    result = arm(scope, sample, listener, args.slots)
+                    result = arm(scope, sample, listener, args.slots, args.interval)
                 print(json.dumps(dict(pair=pair + 1, active=active, **result)), flush=True)
 
 
