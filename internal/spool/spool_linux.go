@@ -191,7 +191,11 @@ func (s *Spool) read(id string, e entry) ([]byte, error) {
 }
 
 // Append returns after syncing both the record and its directory entry.
-func (s *Spool) Append(line []byte, now time.Time) (err error) {
+func (s *Spool) Append(line []byte, now time.Time) error {
+	return s.append(line, now, nil)
+}
+
+func (s *Spool) append(line []byte, now time.Time, checkpoint func(string)) (err error) {
 	event, err := events.ParseLine(line)
 	if err != nil {
 		return errors.New("invalid spool event")
@@ -234,12 +238,24 @@ func (s *Spool) Append(line []byte, now time.Time) (err error) {
 	if err = errors.Join(writeErr, f.Close()); err != nil {
 		return err
 	}
+	if checkpoint != nil {
+		checkpoint("after-file-sync")
+	}
 	if err = s.root.Rename(pending, name); err != nil {
 		return err
 	}
 	s.entries[event.EventID] = entry{name: name, when: now, size: size}
 	s.used += size
-	return s.dir.Sync()
+	if checkpoint != nil {
+		checkpoint("after-rename")
+	}
+	if err := s.dir.Sync(); err != nil {
+		return err
+	}
+	if checkpoint != nil {
+		checkpoint("after-directory-sync")
+	}
+	return nil
 }
 
 func (s *Spool) ordered() []string {

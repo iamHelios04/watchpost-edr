@@ -4,6 +4,7 @@ package spool
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -75,15 +76,30 @@ func TestCrashRecovery(t *testing.T) {
 
 func TestDiskFullRecovery(t *testing.T) {
 	root := os.Getenv("HELIOS_TEST_TINY_TMPFS")
+	kind := int64(unix.TMPFS_MAGIC)
+	budget := 256 << 10
+	if ext := os.Getenv("HELIOS_TEST_TINY_EXT4"); ext != "" {
+		if root != "" {
+			t.Fatal("select exactly one isolated disk-full target")
+		}
+		var mount, parent, system unix.Stat_t
+		root = filepath.Clean(ext)
+		if !filepath.IsAbs(root) || unix.Stat(root, &mount) != nil ||
+			unix.Stat(filepath.Dir(root), &parent) != nil || unix.Stat("/", &system) != nil ||
+			mount.Dev == parent.Dev || mount.Dev == system.Dev {
+			t.Fatal("persistent disk-full target must be a separate mounted filesystem")
+		}
+		kind, budget = 0xef53, 16<<20
+	}
 	if root == "" {
-		t.Skip("requires an isolated tmpfs of at most 256 KiB")
+		t.Skip("requires an explicitly selected isolated tiny filesystem")
 	}
 	var fs unix.Statfs_t
 	if err := unix.Statfs(root, &fs); err != nil {
 		t.Fatal(err)
 	}
-	if fs.Type != unix.TMPFS_MAGIC || fs.Blocks == 0 || fs.Bsize <= 0 ||
-		fs.Blocks > uint64(256<<10)/uint64(fs.Bsize) {
+	if fs.Type != kind || fs.Blocks == 0 || fs.Bsize <= 0 ||
+		fs.Blocks > uint64(budget)/uint64(fs.Bsize) {
 		t.Fatal("filesystem is outside test size limits")
 	}
 	dir, err := os.MkdirTemp(root, "queue-")
@@ -113,7 +129,7 @@ func TestDiskFullRecovery(t *testing.T) {
 	}
 	defer os.Remove(fill.Name())
 	block := make([]byte, 4096)
-	for written := 0; written <= 256<<10; written += len(block) {
+	for written := 0; written <= budget; written += len(block) {
 		_, err = fill.Write(block)
 		if err != nil {
 			break
@@ -147,4 +163,64 @@ func TestDiskFullRecovery(t *testing.T) {
 	if count, err := s.SendPending(now, func([]byte) error { return nil }); err != nil || count != 2 {
 		t.Fatalf("retry failed to deliver both records: %d %v", count, err)
 	}
+}
+
+// TestGuestSpoolCheckpoint is driven by an external controller. The test
+// never stops the machine. Its printed marker precedes the interruption.
+func TestGuestSpoolCheckpoint(t *testing.T) {
+	path, mode := os.Getenv("HELIOS_GUEST_SPOOL"), os.Getenv("HELIOS_GUEST_MODE")
+	if path == "" && mode == "" {
+		t.Skip("requires an explicitly selected disposable guest directory")
+	}
+	phase := os.Getenv("HELIOS_GUEST_PHASE")
+	if path == "" || (mode != "arm" && mode != "recover") ||
+		(phase != "after-file-sync" && phase != "after-rename" && phase != "after-directory-sync") {
+		t.Fatal("invalid guest checkpoint parameters")
+	}
+	var fs unix.Statfs_t
+	if err := unix.Statfs(path, &fs); err != nil || fs.Type != 0xef53 {
+		t.Fatalf("checkpoint requires an ext filesystem: %v", err)
+	}
+	now := time.Unix(1000, 0)
+	var key [32]byte // fixture data only
+	queue, err := Open(path, key[:], Limits{Records: 2, Bytes: 8192, Age: time.Hour})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer queue.Close()
+	first, second := fixture(t, committedID), fixture(t, interruptedID)
+	if mode == "arm" {
+		if len(queue.entries) != 0 || queue.Recovered != 0 {
+			t.Fatal("arming requires a new empty directory")
+		}
+		if err := queue.Append(first, now); err != nil {
+			t.Fatal(err)
+		}
+		err := queue.append(second, now, func(current string) {
+			if current == phase {
+				fmt.Printf("HELIOS_CHECKPOINT %s\n", current)
+				time.Sleep(45 * time.Second)
+			}
+		})
+		t.Fatalf("external controller did not interrupt checkpoint: %v", err)
+	}
+	if !hasFixture(queue, committedID) {
+		t.Fatal("durably acknowledged record is missing")
+	}
+	present := hasFixture(queue, interruptedID)
+	if (phase == "after-file-sync" && present) || (phase == "after-directory-sync" && !present) {
+		t.Fatal("recovered state contradicts the durability checkpoint")
+	}
+	if err := queue.Append(second, now); err != nil {
+		t.Fatal(err)
+	}
+	if count, err := queue.SendPending(now, func([]byte) error { return nil }); count != 2 || err != nil {
+		t.Fatalf("expected exactly two authenticated deliveries after retry: %d %v", count, err)
+	}
+	t.Logf("recovery verified for %s, second previously committed=%t", phase, present)
+}
+
+func hasFixture(queue *Spool, id string) bool {
+	_, ok := queue.entries[id]
+	return ok
 }

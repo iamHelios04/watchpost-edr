@@ -31,7 +31,7 @@ def envelope(root, key, domain, payload):
     })
 
 
-def run(agent, spool, release, use_systemd, prior_agent, drop_capabilities, crash_service, stop_service, notify):
+def run(agent, spool, release, use_systemd, prior_agent, drop_capabilities, crash_service, stop_service, notify, artifact_only):
     with tempfile.TemporaryDirectory(dir=".") as raw:
         lab = pathlib.Path(raw).resolve()
         key = lab / "signer"
@@ -83,96 +83,101 @@ def run(agent, spool, release, use_systemd, prior_agent, drop_capabilities, cras
         assert (root / "release-two" / "helios-agent").read_bytes() == pathlib.Path(agent).read_bytes()
         operation("-bundle", first, "install", passes=False)
 
-        endpoint = "1f7d4b67-091d-4026-a4fc-d481230b45ad"
-        unit = f"helios-lab-audit-{uuid.uuid4().hex}.service"
-        if use_systemd:
-            prefix = [
-                "systemd-run", "--pipe", "--wait", "--collect", "--quiet",
-                "--unit", unit,
-                "--property", "CapabilityBoundingSet=CAP_BPF CAP_PERFMON CAP_SYS_PTRACE",
-                "--property", "NoNewPrivileges=yes",
-                "--property", "RuntimeMaxSec=18s",
-                "--property", "TimeoutStopSec=4s",
-                "--property", "LimitCORE=0",
-            ]
-        else:
-            prefix = ["setpriv", "--bounding-set=-all,+bpf,+perfmon,+sys_ptrace", "--no-new-privs"]
-        if notify:
-            prefix.extend(["--property", "Type=notify", "--property", "NotifyAccess=main",
-                           "--property", "WatchdogSec=5s", "--property", "TimeoutStartSec=8s"])
-            command.append("-systemd-notify")
-        if crash_service:
-            prefix.extend([
-                "--property", "Restart=on-failure", "--property", "RestartSec=1s",
-                "--property", "StartLimitBurst=2", "--property", "StartLimitIntervalSec=40s",
-            ])
-        if drop_capabilities:
-            command.append("-drop-collector-capabilities")
-        before = bpf_ids()
-        supervised = subprocess.Popen([
-            *prefix, *command, "-endpoint-id", endpoint, "-duration", "6s", "-attempts", "1" if drop_capabilities else "2", "supervise",
-        ], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        receipt = None
         restarted = 0
-        try:
-            if crash_service:
-                deadline = time.monotonic() + 3
-                while time.monotonic() < deadline:
-                    attached = bpf_ids()
-                    if attached["link"] - before["link"]:
-                        break
-                    time.sleep(0.1)
-                else:
-                    raise RuntimeError("service had no attached collector before crash")
-                subprocess.run(["systemctl", "kill", "--kill-whom=main", "--signal=SIGKILL", unit],
-                               check=True, timeout=3)
-                deadline = time.monotonic() + 4
-                while time.monotonic() < deadline:
-                    raw = subprocess.check_output(
-                        ["systemctl", "show", "--property=NRestarts", "--value", unit], timeout=3)
-                    restarted = int(raw.strip() or b"0")
-                    if restarted == 1:
-                        break
-                    time.sleep(0.1)
-                else:
-                    raise RuntimeError("transient service did not restart after SIGKILL")
-            time.sleep(2)
-            for _ in range(5):
-                time.sleep(0.4)
-                subprocess.run(["/usr/bin/true"], check=True)
+        denied_starts = 0
+        if not artifact_only:
+            endpoint = "1f7d4b67-091d-4026-a4fc-d481230b45ad"
+            unit = f"helios-lab-audit-{uuid.uuid4().hex}.service"
+            if use_systemd:
+                prefix = [
+                    "systemd-run", "--pipe", "--wait", "--collect", "--quiet",
+                    "--unit", unit,
+                    "--property", "CapabilityBoundingSet=CAP_BPF CAP_PERFMON CAP_SYS_PTRACE",
+                    "--property", "NoNewPrivileges=yes",
+                    "--property", "RuntimeMaxSec=18s",
+                    "--property", "TimeoutStopSec=4s",
+                    "--property", "LimitCORE=0",
+                ]
+            else:
+                prefix = ["setpriv", "--bounding-set=-all,+bpf,+perfmon,+sys_ptrace", "--no-new-privs"]
             if notify:
-                timing = subprocess.check_output([
-                    "systemctl", "show", "--property=ActiveEnterTimestampMonotonic",
-                    "--property=WatchdogTimestampMonotonic", unit,
-                ], timeout=3, text=True)
-                timestamps = {key: int(value) for key, value in
-                              (line.split("=", 1) for line in timing.splitlines())}
-                assert (timestamps["WatchdogTimestampMonotonic"] > timestamps["ActiveEnterTimestampMonotonic"] > 0), timestamps
-            if stop_service:
-                subprocess.run(["systemctl", "kill", "--kill-whom=main", "--signal=SIGTERM", unit],
-                               check=True, timeout=3)
-            stdout, stderr = supervised.communicate(timeout=14)
-        finally:
-            if supervised.poll() is None:
-                if use_systemd:
-                    subprocess.run(["systemctl", "stop", unit], timeout=7)
-                supervised.kill()
-                supervised.communicate(timeout=4)
-        assert supervised.returncode == 0, (supervised.returncode, stderr)
-        receipt = json.loads(stdout)
-        assert receipt["reconciled"] and receipt["heartbeats"] >= 2 and receipt["attempts"] == 1
-        assert receipt["events"] >= 5, receipt
-        after = bpf_ids()
-        assert not any(after[kind] - before[kind] for kind in after), "residual BPF resources"
-        denied = subprocess.run([
-            "setpriv", "--bounding-set=-all", "--no-new-privs",
-            *(arg for arg in command if arg != "-systemd-notify"),
-            "-endpoint-id", endpoint, "-duration", "2s", "-attempts", "2", "supervise",
-        ], capture_output=True, timeout=10)
-        assert denied.returncode == 1 and json.loads(denied.stdout) == {
-            "attempts": 2, "events": 0, "heartbeats": 0, "reconciled": False,
-        }, (denied.returncode, denied.stdout, denied.stderr)
-        after_denial = bpf_ids()
-        assert not any(after_denial[kind] - before[kind] for kind in after_denial), "residual BPF resources"
+                prefix.extend(["--property", "Type=notify", "--property", "NotifyAccess=main",
+                               "--property", "WatchdogSec=5s", "--property", "TimeoutStartSec=8s"])
+                command.append("-systemd-notify")
+            if crash_service:
+                prefix.extend([
+                    "--property", "Restart=on-failure", "--property", "RestartSec=1s",
+                    "--property", "StartLimitBurst=2", "--property", "StartLimitIntervalSec=40s",
+                ])
+            if drop_capabilities:
+                command.append("-drop-collector-capabilities")
+            before = bpf_ids()
+            supervised = subprocess.Popen([
+                *prefix, *command, "-endpoint-id", endpoint, "-duration", "6s", "-attempts", "1" if drop_capabilities else "2", "supervise",
+            ], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+            restarted = 0
+            try:
+                if crash_service:
+                    deadline = time.monotonic() + 3
+                    while time.monotonic() < deadline:
+                        attached = bpf_ids()
+                        if attached["link"] - before["link"]:
+                            break
+                        time.sleep(0.1)
+                    else:
+                        raise RuntimeError("service had no attached collector before crash")
+                    subprocess.run(["systemctl", "kill", "--kill-whom=main", "--signal=SIGKILL", unit],
+                                   check=True, timeout=3)
+                    deadline = time.monotonic() + 4
+                    while time.monotonic() < deadline:
+                        raw = subprocess.check_output(
+                            ["systemctl", "show", "--property=NRestarts", "--value", unit], timeout=3)
+                        restarted = int(raw.strip() or b"0")
+                        if restarted == 1:
+                            break
+                        time.sleep(0.1)
+                    else:
+                        raise RuntimeError("transient service did not restart after SIGKILL")
+                time.sleep(2)
+                for _ in range(5):
+                    time.sleep(0.4)
+                    subprocess.run(["/usr/bin/true"], check=True)
+                if notify:
+                    timing = subprocess.check_output([
+                        "systemctl", "show", "--property=ActiveEnterTimestampMonotonic",
+                        "--property=WatchdogTimestampMonotonic", unit,
+                    ], timeout=3, text=True)
+                    timestamps = {key: int(value) for key, value in
+                                  (line.split("=", 1) for line in timing.splitlines())}
+                    assert (timestamps["WatchdogTimestampMonotonic"] > timestamps["ActiveEnterTimestampMonotonic"] > 0), timestamps
+                if stop_service:
+                    subprocess.run(["systemctl", "kill", "--kill-whom=main", "--signal=SIGTERM", unit],
+                                   check=True, timeout=3)
+                stdout, stderr = supervised.communicate(timeout=14)
+            finally:
+                if supervised.poll() is None:
+                    if use_systemd:
+                        subprocess.run(["systemctl", "stop", unit], timeout=7)
+                    supervised.kill()
+                    supervised.communicate(timeout=4)
+            assert supervised.returncode == 0, (supervised.returncode, stderr)
+            receipt = json.loads(stdout)
+            assert receipt["reconciled"] and receipt["heartbeats"] >= 2 and receipt["attempts"] == 1
+            assert receipt["events"] >= 5, receipt
+            after = bpf_ids()
+            assert not any(after[kind] - before[kind] for kind in after), "residual BPF resources"
+            denied = subprocess.run([
+                "setpriv", "--bounding-set=-all", "--no-new-privs",
+                *(arg for arg in command if arg != "-systemd-notify"),
+                "-endpoint-id", endpoint, "-duration", "2s", "-attempts", "2", "supervise",
+            ], capture_output=True, timeout=10)
+            assert denied.returncode == 1 and json.loads(denied.stdout) == {
+                "attempts": 2, "events": 0, "heartbeats": 0, "reconciled": False,
+            }, (denied.returncode, denied.stdout, denied.stderr)
+            after_denial = bpf_ids()
+            assert not any(after_denial[kind] - before[kind] for kind in after_denial), "residual BPF resources"
+            denied_starts = 2
         ticket = lab / "rollback"
         payload = {"audience": audience, "from": "two", "to": "one", "sequence": 3, "expires": expires}
         ticket.write_bytes(envelope(lab, key, b"HELIOS lab rollback v1", payload))
@@ -184,7 +189,7 @@ def run(agent, spool, release, use_systemd, prior_agent, drop_capabilities, cras
         print(json.dumps({"signed_install": True, "signed_upgrade": True, "signed_rollback": True,
                           "distinct_binaries": distinct, "interrupted_stage_recovered": True,
                           "tamper_denied": True, "replay_denied": True, "systemd": use_systemd,
-                          "supervision": receipt, "denied_start_attempts": 2, "service_restarts": restarted, "graceful_stop": stop_service}))
+                          "supervision": receipt, "denied_start_attempts": denied_starts, "service_restarts": restarted, "graceful_stop": stop_service}))
 
 
 if __name__ == "__main__":
@@ -197,8 +202,12 @@ if __name__ == "__main__":
     parser.add_argument("--crash-service", action="store_true")
     parser.add_argument("--stop-service", action="store_true")
     parser.add_argument("--notify", action="store_true")
+    parser.add_argument("--artifact-only", action="store_true",
+                        help="test signed activation and rollback without loading a collector")
     args = parser.parse_args()
+    if args.artifact_only and (args.systemd or args.drop_capabilities or args.crash_service or args.stop_service or args.notify):
+        parser.error("artifact-only checks cannot request supervision")
     if (args.crash_service or args.stop_service or args.notify) and not args.systemd:
         parser.error("service signal tests require --systemd")
     run(args.agent, args.spool, args.release, args.systemd, args.prior_agent, args.drop_capabilities,
-        args.crash_service, args.stop_service, args.notify)
+        args.crash_service, args.stop_service, args.notify, args.artifact_only)
