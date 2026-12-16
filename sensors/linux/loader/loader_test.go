@@ -186,12 +186,16 @@ func TestObjectDigestAndSpec(t *testing.T) {
 }
 
 func TestLatencyBounds(t *testing.T) {
-	var stats latencyStats
+	stats := latencyStats{readyAt: 1100}
 	stats.recordCapture(1000, unix.Timespec{Nsec: 1500}, nil)
 	stats.recordCapture(1000, unix.Timespec{Nsec: 999}, nil)
 	stats.recordCapture(1000, unix.Timespec{}, unix.EINVAL)
+	stats.recordCapture(1100, unix.Timespec{Nsec: 1120}, nil)
+	if stats.startup.samples != 1 || stats.startup.max != 500 || stats.running.samples != 1 || stats.running.max != 20 {
+		t.Fatalf("readiness boundary lost an observation: %+v", stats)
+	}
 	got := stats.captureToReader.summary()
-	if got.Samples != 1 || got.MaxNS != 500 || got.P95UpperNS != 500 || stats.clockErrors != 2 {
+	if got.Samples != 2 || got.MaxNS != 500 || got.P95UpperNS != 500 || stats.clockErrors != 2 {
 		t.Fatalf("incorrect latency accounting: %+v, errors %d", got, stats.clockErrors)
 	}
 }

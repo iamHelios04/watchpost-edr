@@ -6,15 +6,18 @@ StartLimitIntervalSec=40s
 StartLimitBurst=3
 
 [Service]
-Type=exec
+Type=notify
+NotifyAccess=main
+WatchdogSec=5s
+TimeoutStartSec=8s
 User=helios-sensor
 Group=helios-sensor
-ExecStart=/usr/local/libexec/helios/helios-labrelease -root /var/lib/helios-lab/%i -public-key /etc/helios-lab/release.pub -endpoint-id %i -duration 20s -attempts 1 -drop-collector-capabilities supervise
+ExecStart=/usr/local/libexec/helios/helios-labrelease -root /var/lib/helios-lab/%i -public-key /etc/helios-lab/release.pub -endpoint-id %i -duration 20s -attempts 1 -drop-collector-capabilities -systemd-notify supervise
 Restart=always
 RestartSec=5s
 RuntimeMaxSec=32s
 TimeoutStopSec=8s
-KillMode=control-group
+KillMode=mixed
 NoNewPrivileges=yes
 CapabilityBoundingSet=CAP_BPF CAP_PERFMON CAP_SYS_PTRACE CAP_DAC_READ_SEARCH
 AmbientCapabilities=CAP_BPF CAP_PERFMON CAP_SYS_PTRACE CAP_DAC_READ_SEARCH

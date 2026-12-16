@@ -56,6 +56,7 @@ func run(args []string) (err error) {
 	endpoint := flags.String("endpoint-id", "", "approved lab endpoint UUID")
 	duration := flags.Duration("duration", 5*time.Second, "bounded collector session")
 	attempts := flags.Int("attempts", 1, "maximum supervised starts")
+	systemdNotify := flags.Bool("systemd-notify", false, "report verified readiness and watchdog heartbeats to systemd")
 	dropCapabilities := flags.Bool("drop-collector-capabilities", false, "require the active release to drop collector capabilities after attachment")
 	if err := flags.Parse(args); err != nil || flags.NArg() != 1 {
 		return errors.New("invalid command")
@@ -87,7 +88,14 @@ func run(args []string) (err error) {
 		defer execFile.Close()
 		ctx, stop := signal.NotifyContext(context.Background(), unix.SIGINT, unix.SIGTERM)
 		defer stop()
-		result, err := supervisor.Run(ctx, execFile, *endpoint, *duration, *attempts, *dropCapabilities)
+		var notify func(string) error
+		if *systemdNotify {
+			notify, err = supervisor.SystemdNotifier(os.Getenv("NOTIFY_SOCKET"))
+			if err != nil {
+				return err
+			}
+		}
+		result, err := supervisor.Run(ctx, execFile, *endpoint, *duration, *attempts, *dropCapabilities, notify)
 		return errors.Join(err, json.NewEncoder(os.Stdout).Encode(result))
 	case "verify":
 	default:

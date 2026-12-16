@@ -31,7 +31,7 @@ def envelope(root, key, domain, payload):
     })
 
 
-def run(agent, spool, release, use_systemd, prior_agent, drop_capabilities, crash_service):
+def run(agent, spool, release, use_systemd, prior_agent, drop_capabilities, crash_service, stop_service, notify):
     with tempfile.TemporaryDirectory(dir=".") as raw:
         lab = pathlib.Path(raw).resolve()
         key = lab / "signer"
@@ -97,6 +97,10 @@ def run(agent, spool, release, use_systemd, prior_agent, drop_capabilities, cras
             ]
         else:
             prefix = ["setpriv", "--bounding-set=-all,+bpf,+perfmon,+sys_ptrace", "--no-new-privs"]
+        if notify:
+            prefix.extend(["--property", "Type=notify", "--property", "NotifyAccess=main",
+                           "--property", "WatchdogSec=5s", "--property", "TimeoutStartSec=8s"])
+            command.append("-systemd-notify")
         if crash_service:
             prefix.extend([
                 "--property", "Restart=on-failure", "--property", "RestartSec=1s",
@@ -135,6 +139,17 @@ def run(agent, spool, release, use_systemd, prior_agent, drop_capabilities, cras
             for _ in range(5):
                 time.sleep(0.4)
                 subprocess.run(["/usr/bin/true"], check=True)
+            if notify:
+                timing = subprocess.check_output([
+                    "systemctl", "show", "--property=ActiveEnterTimestampMonotonic",
+                    "--property=WatchdogTimestampMonotonic", unit,
+                ], timeout=3, text=True)
+                timestamps = {key: int(value) for key, value in
+                              (line.split("=", 1) for line in timing.splitlines())}
+                assert (timestamps["WatchdogTimestampMonotonic"] > timestamps["ActiveEnterTimestampMonotonic"] > 0), timestamps
+            if stop_service:
+                subprocess.run(["systemctl", "kill", "--kill-whom=main", "--signal=SIGTERM", unit],
+                               check=True, timeout=3)
             stdout, stderr = supervised.communicate(timeout=14)
         finally:
             if supervised.poll() is None:
@@ -150,7 +165,8 @@ def run(agent, spool, release, use_systemd, prior_agent, drop_capabilities, cras
         assert not any(after[kind] - before[kind] for kind in after), "residual BPF resources"
         denied = subprocess.run([
             "setpriv", "--bounding-set=-all", "--no-new-privs",
-            *command, "-endpoint-id", endpoint, "-duration", "2s", "-attempts", "2", "supervise",
+            *(arg for arg in command if arg != "-systemd-notify"),
+            "-endpoint-id", endpoint, "-duration", "2s", "-attempts", "2", "supervise",
         ], capture_output=True, timeout=10)
         assert denied.returncode == 1 and json.loads(denied.stdout) == {
             "attempts": 2, "events": 0, "heartbeats": 0, "reconciled": False,
@@ -168,7 +184,7 @@ def run(agent, spool, release, use_systemd, prior_agent, drop_capabilities, cras
         print(json.dumps({"signed_install": True, "signed_upgrade": True, "signed_rollback": True,
                           "distinct_binaries": distinct, "interrupted_stage_recovered": True,
                           "tamper_denied": True, "replay_denied": True, "systemd": use_systemd,
-                          "supervision": receipt, "denied_start_attempts": 2, "service_restarts": restarted}))
+                          "supervision": receipt, "denied_start_attempts": 2, "service_restarts": restarted, "graceful_stop": stop_service}))
 
 
 if __name__ == "__main__":
@@ -179,8 +195,10 @@ if __name__ == "__main__":
     parser.add_argument("--drop-capabilities", action="store_true")
     parser.add_argument("--prior-agent", type=lambda path: str(pathlib.Path(path).resolve()))
     parser.add_argument("--crash-service", action="store_true")
+    parser.add_argument("--stop-service", action="store_true")
+    parser.add_argument("--notify", action="store_true")
     args = parser.parse_args()
-    if args.crash_service and not args.systemd:
-        parser.error("--crash-service requires --systemd")
+    if (args.crash_service or args.stop_service or args.notify) and not args.systemd:
+        parser.error("service signal tests require --systemd")
     run(args.agent, args.spool, args.release, args.systemd, args.prior_agent, args.drop_capabilities,
-        args.crash_service)
+        args.crash_service, args.stop_service, args.notify)

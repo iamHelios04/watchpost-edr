@@ -177,48 +177,50 @@ func (cfg Config) Run(ctx context.Context, output collector.Output, health colle
 	if ctx.Err() != nil {
 		return nil
 	}
-	attached, err := link.Tracepoint("sched", tracepoint, obj.ObserveExec, nil)
-	if err != nil {
-		return &StageError{"attach", err}
-	}
 	closeLifecycle := func() error { return nil }
 	if cfg.Lifecycle {
 		closeLifecycle, err = attachLifecycle(kernelBTF, &obj, cfg.RingBytes)
 		if err != nil {
-			return cleanup(err, "detach", attached.Close())
+			return err
 		}
 	}
 	closeFiles := func() error { return nil }
 	if fileCgroup != 0 {
 		closeFiles, err = attachFiles(kernelBTF, &obj, cfg.RingBytes, fileCgroup, cfg.FileIO)
 		if err != nil {
-			return cleanup(err, "detach", errors.Join(closeLifecycle(), attached.Close()))
+			return cleanup(err, "detach", errors.Join(closeLifecycle()))
 		}
 	}
 	closeNetwork := func() error { return nil }
 	if networkCgroup != 0 {
 		closeNetwork, err = attachNetwork(kernelBTF, &obj, cfg.RingBytes, networkCgroup)
 		if err != nil {
-			return cleanup(err, "detach", errors.Join(closeFiles(), closeLifecycle(), attached.Close()))
+			return cleanup(err, "detach", errors.Join(closeFiles(), closeLifecycle()))
 		}
 	}
 	closeCredentials := func() error { return nil }
 	if credentialCgroup != 0 {
 		closeCredentials, err = attachCredentials(kernelBTF, &obj, cfg.RingBytes, credentialCgroup)
 		if err != nil {
-			return cleanup(err, "detach", errors.Join(closeNetwork(), closeFiles(), closeLifecycle(), attached.Close()))
+			return cleanup(err, "detach", errors.Join(closeNetwork(), closeFiles(), closeLifecycle()))
 		}
 	}
 	closeMemory := func() error { return nil }
 	if memoryCgroup != 0 {
 		closeMemory, err = attachMemory(kernelBTF, &obj, cfg.RingBytes, memoryCgroup)
 		if err != nil {
-			return cleanup(err, "detach", errors.Join(closeCredentials(), closeNetwork(), closeFiles(), closeLifecycle(), attached.Close()))
+			return cleanup(err, "detach", errors.Join(closeCredentials(), closeNetwork(), closeFiles(), closeLifecycle()))
 		}
 	}
 	closeActivity, err := attachActivity(kernelBTF, &obj, cfg.RingBytes, activity)
 	if err != nil {
-		return cleanup(err, "detach", errors.Join(closeMemory(), closeCredentials(), closeNetwork(), closeFiles(), closeLifecycle(), attached.Close()))
+		return cleanup(err, "detach", errors.Join(closeMemory(), closeCredentials(), closeNetwork(), closeFiles(), closeLifecycle()))
+	}
+	// Attach the host-wide exec source after the optional hooks so their
+	// verifier and attachment work cannot create an exec startup backlog.
+	attached, err := link.Tracepoint("sched", tracepoint, obj.ObserveExec, nil)
+	if err != nil {
+		return cleanup(&StageError{"attach", err}, "detach", errors.Join(closeActivity(), closeMemory(), closeCredentials(), closeNetwork(), closeFiles(), closeLifecycle()))
 	}
 	profiles := []string{"process.exec"}
 	for _, enabled := range []struct {
@@ -241,6 +243,10 @@ func (cfg Config) Run(ctx context.Context, output collector.Output, health colle
 	var latency *latencyStats
 	if cfg.MeasureLatency {
 		latency = &latencyStats{}
+		var readyAt unix.Timespec
+		if clockErr := unix.ClockGettime(unix.CLOCK_MONOTONIC, &readyAt); clockErr == nil {
+			latency.readyAt = uint64(readyAt.Nano())
+		}
 	}
 	var runErr error
 	if readyErr == nil {
@@ -292,7 +298,8 @@ func (cfg Config) Run(ctx context.Context, output collector.Output, health colle
 	runErr = cleanup(runErr, "cgroup_scope_close", closeScopes())
 	h := Health{State: "stopped", SessionID: session, Platform: ready.Platform, Profiles: profiles, Kernel: kernel, Counts: &counts, Reconciled: reconciled}
 	if latency != nil {
-		h.Latency = &latencySummary{CaptureToReader: latency.captureToReader.summary(), ReaderToWrite: latency.readerToWrite.summary(), ClockErrors: latency.clockErrors}
+		h.Latency = &latencySummary{CaptureToReader: latency.captureToReader.summary(), ReaderToWrite: latency.readerToWrite.summary(), ClockErrors: latency.clockErrors,
+			StartupCaptureToReader: latency.startup.summary(), RunningCaptureToReader: latency.running.summary()}
 	}
 	if runErr != nil {
 		h.State = "failed"

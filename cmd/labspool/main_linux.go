@@ -66,6 +66,21 @@ func run(args []string) (err error) {
 		return errors.New("invalid spool arguments")
 	}
 	command := flags.Arg(0)
+	if command == "import-revocations" {
+		if flags.NArg() != 1 || *identityDir == "" || *identityCA == "" || *identityCRL == "" {
+			return errors.New("revocation import requires an explicit state directory, issuer and snapshot")
+		}
+		issuer, err := readPEM(*identityCA, false)
+		if err != nil {
+			return err
+		}
+		raw, err := readPEM(*identityCRL, false)
+		if err != nil {
+			return err
+		}
+		return transport.ImportRevocations(*identityDir, issuer, raw, time.Now())
+	}
+
 	if command == "issue-identity" || command == "publish-revocations" {
 		if flags.NArg() != 1 || *identityCA == "" || *private == "" {
 			return errors.New("issuer requires explicit CA and key")

@@ -78,3 +78,11 @@ Keep Linux Layer 1 open. The next work stays within Layer 1 and should validate 
 
 - The mixed benchmark alternated two 60-second baseline and active pairs. It matched all 120 controlled process lifecycles and their file, network and IPC events and reconciled 2,100 total written records without observed loss. The paired host CPU delta averaged +0.587 percentage points and peak RSS was 54,599,680 bytes. Capture-to-reader latency reached 1.023 seconds in the first active arm. [Performance record](../../PERFORMANCE.md)
 - The estimate remains 66.25% with the existing milestone weights. The new evidence improves several partial milestones while persistent boot operation, power-loss and reboot verification, authority lifecycle automation and representative performance gates remain open.
+
+## Acceptance-driven increment
+
+The [exit checklist](linux-layer1-exit-checklist.md) maps all 20 remaining predicates, isolated guest procedures and Layer 2 interface dependencies. Scoring and gate thresholds remain unchanged.
+
+- The original one-second latency had no phase marker. The loader now attaches the host-wide exec hook after optional setup and retains the all-event histogram along with startup and running measurements. The same mixed workload reconciled 2,172 records with zero observed loss. The maximum fell to 138.363 ms across two synthetic pairs. Running tail spikes and representative workload acceptance remain open. [Performance retest](../../PERFORMANCE.md)
+- The signed service recovered once after SIGKILL and then reconciled 16 records and two heartbeats after manager-delivered SIGTERM in the final run. The manager recorded a watchdog update after readiness. The template enabled and disabled offline in a temporary root. A read-only guest witness is ready for a separately authorized boot target. Continuous durable collection, boot verification and safe guest power interruption remain open.
+- Endpoint-side offline revocation import consumed two signed snapshots across separate invocations, accepted an identical retry and rejected an older revision and an incorrect issuer without replacing the active state. Remote distribution, receiver enforcement and independently protected state remain separate gates.

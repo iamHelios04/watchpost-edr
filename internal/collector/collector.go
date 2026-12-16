@@ -51,9 +51,11 @@ type Counts struct {
 }
 
 type LatencySummary struct {
-	CaptureToReader Distribution `json:"capture_to_reader"`
-	ReaderToWrite   Distribution `json:"reader_to_write"`
-	ClockErrors     uint64       `json:"clock_errors"`
+	CaptureToReader        Distribution `json:"capture_to_reader"`
+	ReaderToWrite          Distribution `json:"reader_to_write"`
+	StartupCaptureToReader Distribution `json:"startup_capture_to_reader"`
+	RunningCaptureToReader Distribution `json:"running_capture_to_reader"`
+	ClockErrors            uint64       `json:"clock_errors"`
 }
 
 type Distribution struct {

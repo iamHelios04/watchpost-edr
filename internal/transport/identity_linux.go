@@ -317,3 +317,56 @@ func (i *LocalIssuer) PublishRevocations(path string, revoke []byte, now time.Ti
 	}
 	return next, nil
 }
+
+// ImportRevocations accepts a current full CRL for a pinned direct issuer.
+// The last accepted list is also the local rollback floor.
+func ImportRevocations(path string, pinned, raw []byte, now time.Time) (err error) {
+	der, err := singlePEM(pinned, "CERTIFICATE")
+	if err != nil {
+		return err
+	}
+	issuer, err := x509.ParseCertificate(der)
+	if err != nil {
+		return err
+	}
+	parse := func(data []byte) (*x509.RevocationList, error) {
+		policy, err := NewPeerPolicy("spiffe://helios.lab/revocation-import", 1, data)
+		if err != nil || len(policy.lists) != 1 {
+			return nil, errors.New("expected one full signed CRL")
+		}
+		list := policy.lists[0]
+		if list.Number.Sign() <= 0 || list.CheckSignatureFrom(issuer) != nil || !bytes.Equal(list.RawIssuer, issuer.RawSubject) {
+			return nil, errors.New("CRL does not match pinned issuer")
+		}
+		return list, nil
+	}
+	next, err := parse(raw)
+	if err != nil {
+		return err
+	}
+	if now.Before(issuer.NotBefore) || !now.Before(issuer.NotAfter) || now.Before(next.ThisUpdate) || !now.Before(next.NextUpdate) {
+		return errors.New("CRL or issuer outside current validity")
+	}
+	dir, err := openPrivateDirectory(path)
+	if err != nil {
+		return err
+	}
+	defer func() { err = errors.Join(err, dir.Close()) }()
+	const name = "current.crl"
+	prior, err := dir.read(name)
+	if err == nil {
+		old, err := parse(prior)
+		if err != nil {
+			return err
+		}
+		if bytes.Equal(next.Raw, old.Raw) {
+			return dir.dir.Sync()
+		}
+		if next.Number.Cmp(old.Number) <= 0 || !next.ThisUpdate.After(old.ThisUpdate) {
+			return errors.New("CRL rollback, conflict or clock regression")
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	return dir.put(name, raw)
+}

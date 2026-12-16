@@ -57,6 +57,16 @@ def main(binary):
         assert latest.read_bytes() == (issuer_state / "current.crl").read_bytes()
         assert b"0x02" in subprocess.check_output(
             ["openssl", "crl", "-in", latest, "-noout", "-crlnumber"], timeout=5)
+        distribution = lab / "distribution"
+        distribution.mkdir(mode=0o700)
+        consumer = [binary, "-identity-dir", distribution, "-identity-ca", ca, "-identity-crl"]
+        for candidate in (prior, latest, latest):
+            subprocess.run([*consumer, candidate, "import-revocations"], check=True, timeout=5)
+        stale = subprocess.run([*consumer, prior, "import-revocations"], timeout=5, capture_output=True)
+        assert stale.returncode == 1 and (distribution / "current.crl").read_bytes() == latest.read_bytes()
+        wrong_issuer = subprocess.run([binary, "-identity-dir", distribution, "-identity-ca", leaves[1],
+                                       "-identity-crl", latest, "import-revocations"], timeout=5, capture_output=True)
+        assert wrong_issuer.returncode == 1 and (distribution / "current.crl").read_bytes() == latest.read_bytes()
         for index, leaf in enumerate(leaves):
             verified = subprocess.run(["openssl", "verify", "-crl_check", "-CAfile", ca, "-CRLfile", latest, leaf],
                                       capture_output=True, timeout=5)
@@ -64,7 +74,7 @@ def main(binary):
             if index == 0:
                 assert b"certificate revoked" in verified.stderr
         print(json.dumps({"initial_enrollment": True, "renewal": True, "wrong_trust_domain_denied": True,
-                          "revoked_original_denied": True, "renewed_accepted": True}))
+                          "revoked_original_denied": True, "renewed_accepted": True, "distribution_rollback_denied": True}))
 
 
 

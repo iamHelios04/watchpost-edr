@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"net"
 	"os"
 	"os/exec"
 	"syscall"
@@ -34,14 +35,14 @@ type observed struct {
 
 // Run uses an already checked executable descriptor. The verification runner
 // validates and counts local event lines without storing their contents.
-func Run(ctx context.Context, executable *os.File, endpoint string, duration time.Duration, attempts int, dropCapabilities bool) (Result, error) {
+func Run(ctx context.Context, executable *os.File, endpoint string, duration time.Duration, attempts int, dropCapabilities bool, notify func(string) error) (Result, error) {
 	if !events.ValidUUID(endpoint) || duration < 2*time.Second || duration > 20*time.Second || attempts < 1 || attempts > 2 {
 		return Result{}, errors.New("invalid supervision budget")
 	}
 	var last Result
 	var err error
 	for attempt := 1; attempt <= attempts; attempt++ {
-		last, err = once(ctx, executable, endpoint, duration, dropCapabilities, dropCapabilities && attempts == 1)
+		last, err = once(ctx, executable, endpoint, duration, dropCapabilities, dropCapabilities && attempts == 1, notify)
 		last.Attempts = attempt
 		if err == nil || ctx.Err() != nil || attempt == attempts {
 			return last, err
@@ -55,8 +56,11 @@ func Run(ctx context.Context, executable *os.File, endpoint string, duration tim
 	return last, err
 }
 
-func once(ctx context.Context, executable *os.File, endpoint string, duration time.Duration, dropCapabilities, dropSupervisor bool) (Result, error) {
-	runCtx, cancel := context.WithTimeout(ctx, duration+6*time.Second)
+func once(ctx context.Context, executable *os.File, endpoint string, duration time.Duration, dropCapabilities, dropSupervisor bool, notify func(string) error) (Result, error) {
+	if err := ctx.Err(); err != nil {
+		return Result{}, err
+	}
+	runCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), duration+6*time.Second)
 	defer cancel()
 	args := []string{"-endpoint-id", endpoint, "-duration", duration.String(), "-health-interval", "1s"}
 	if dropCapabilities {
@@ -153,10 +157,22 @@ func once(ctx context.Context, executable *os.File, endpoint string, duration ti
 	var result Result
 	var session string
 	var terminal *collector.Health
+	stop := ctx.Done()
+	stopping := false
 	for {
 		select {
+		case <-stop:
+			stop = nil
+			stopping = true
+			if err := cmd.Process.Signal(syscall.SIGTERM); err != nil && !errors.Is(err, os.ErrProcessDone) {
+				return result, err
+			}
+			timer.Reset(5 * time.Second)
 		case <-timer.C:
 			cancel()
+			if stopping {
+				return result, errors.New("collector shutdown timed out")
+			}
 			return result, errors.New("collector heartbeat missing")
 		case <-runCtx.Done():
 			return result, runCtx.Err()
@@ -187,7 +203,7 @@ func once(ctx context.Context, executable *os.File, endpoint string, duration ti
 				if err := cmd.Wait(); err != nil {
 					return result, err
 				}
-				if terminal.Counts == nil || terminal.Counts.Written != result.Events || result.Heartbeats == 0 {
+				if terminal.Counts == nil || terminal.Counts.Written != result.Events || (!stopping && result.Heartbeats == 0) {
 					return result, errors.New("supervisor receipt did not reconcile")
 				}
 				result.Reconciled = true
@@ -203,7 +219,14 @@ func once(ctx context.Context, executable *os.File, endpoint string, duration ti
 					return result, errors.New("collector did not reach readiness")
 				}
 				session = h.SessionID
-				timer.Reset(3 * time.Second)
+				if !stopping {
+					if notify != nil {
+						if err := notify("READY=1"); err != nil {
+							return result, err
+						}
+					}
+					timer.Reset(3 * time.Second)
+				}
 				continue
 			}
 			if h.SessionID != session {
@@ -217,7 +240,14 @@ func once(ctx context.Context, executable *os.File, endpoint string, duration ti
 					return result, errors.New("runtime health is incomplete")
 				}
 				result.Heartbeats++
-				timer.Reset(3 * time.Second)
+				if !stopping {
+					if notify != nil {
+						if err := notify("WATCHDOG=1"); err != nil {
+							return result, err
+						}
+					}
+					timer.Reset(3 * time.Second)
+				}
 			case "stopped":
 				if !h.Reconciled {
 					cancel()
@@ -230,4 +260,22 @@ func once(ctx context.Context, executable *os.File, endpoint string, duration ti
 			}
 		}
 	}
+}
+
+// SystemdNotifier returns a bounded sender for a service-manager notify socket.
+func SystemdNotifier(addr string) (func(string) error, error) {
+	if len(addr) < 2 || len(addr) > 107 || (addr[0] != '/' && addr[0] != '@') {
+		return nil, errors.New("invalid systemd notify socket")
+	}
+	return func(state string) error {
+		dialer := net.Dialer{Timeout: 250 * time.Millisecond}
+		conn, err := dialer.Dial("unixgram", addr)
+		if err != nil {
+			return err
+		}
+		if err = conn.SetWriteDeadline(time.Now().Add(250 * time.Millisecond)); err == nil {
+			_, err = io.WriteString(conn, state)
+		}
+		return errors.Join(err, conn.Close())
+	}, nil
 }

@@ -111,3 +111,16 @@ Two paired 60-second arms at one process per second alternated the baseline and 
 | 2 | 11.401% | 11.802% | +0.401 pp | 0.617% | 1,033 | 54,599,680 bytes |
 
 The mean paired difference was +0.587 percentage points. Both active arms reconciled all 2,100 written records with zero observed loss, including 1,080 independently matched workload records. Maximum reported temperature was 49 °C. Capture-to-reader p95 upper bounds were 2.097 ms and 1.049 ms. The first active arm had an outlier of 1.023 seconds. The second maximum was 2.955 ms. Reader-to-write maxima were 41.668 ms and 40.353 ms. These measurements cover the NUC and this synthetic workload. Production workload, durable spool throughput and repeatable tail-latency acceptance remain open. [Benchmark fixture](tests/integration/linux_mixed.py)
+
+## Startup ordering retest
+
+The collector previously attached the host-wide exec hook before the optional profiles had finished initializing in the mixed workload. Event capture could begin while the ring was still unread. The retest attaches exec after optional hooks and reports startup and running latency alongside the unchanged all-event distribution. The historical 1.023-second record had no phase marker, so its cause cannot be proven retrospectively.
+
+Two 60-second mixed-profile pairs covered 120 controlled processes and reconciled all 2,172 submitted records with zero observed loss. The final active artifact was 745acd246d62570df86df4a06b3361ed01ace1e408a1c1049b6dc7e407064107.
+
+| Pair | Baseline CPU | Active CPU | Difference | RSS peak | Capture-to-reader p95 bound | Capture-to-reader maximum |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 9.987% | 11.388% | +1.401 pp | 53,977,088 bytes | 2.097 ms | 138.363 ms |
+| 2 | 9.323% | 10.223% | +0.900 pp | 50,229,248 bytes | 1.049 ms | 128.410 ms |
+
+The average paired CPU difference was +1.151 percentage points. All measured events fell in the running phase. The retest did not reproduce a one-second latency. It still observed roughly 130 ms running outliers. Tail-latency closure requires a declared target, longer workload distributions and attribution of those remaining stalls.

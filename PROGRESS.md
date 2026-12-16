@@ -30,3 +30,9 @@ The [20-milestone audit](docs/development/linux-layer1-completion-audit.md) now 
 Added cgroup-scoped anonymous pipe observations, offline operator-authorized certificate issuance and revocation publication, and a staged non-root service template. A transient non-root service and the updated signed supervisor passed their native checks. The process-crash spool test passed with ext4 backing. Guest reboot, sudden power interruption and kernel module lifecycle still require disposable test targets. The [acceptance audit](docs/development/linux-layer1-completion-audit.md) preserves the original full gates.
 
 Two 60-second active mixed-profile arms reconciled all 2,100 records without observed loss. The original audit estimate remains 66.25%. [Performance details](PERFORMANCE.md)
+
+## Acceptance-gate execution
+
+Mapped the remaining evidence predicates for all 20 milestones, with dedicated service, guest recovery, and future Layer 2 interface requirements. Added authenticated offline revocation import with a synchronized local rollback floor. A transient service recovered from SIGKILL and reconciled a manager-driven graceful shutdown. A staged template enabled and disabled under a disposable filesystem root. Prepared a read-only guest boot witness for the required isolated certification. [Exit checklist](docs/development/linux-layer1-exit-checklist.md)
+
+The startup-order retest reconciled 2,172 mixed-profile records with zero observed loss. The historical 1.023-second capture-to-reader outlier did not recur. The largest observed capture-to-reader delay was 138.363 ms, and the running tails still need investigation. [Measurements](PERFORMANCE.md)

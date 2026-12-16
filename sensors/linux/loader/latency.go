@@ -3,8 +3,9 @@
 package loader
 
 import (
-	"helios.local/edr/internal/collector"
 	"math/bits"
+
+	"helios.local/edr/internal/collector"
 
 	"golang.org/x/sys/unix"
 )
@@ -15,9 +16,11 @@ type histogram struct {
 }
 
 type latencyStats struct {
-	captureToReader histogram
-	readerToWrite   histogram
-	clockErrors     uint64
+	captureToReader  histogram
+	readerToWrite    histogram
+	clockErrors      uint64
+	readyAt          uint64
+	startup, running histogram
 }
 
 type latencySummary = collector.LatencySummary
@@ -52,5 +55,14 @@ func (l *latencyStats) recordCapture(capture uint64, receipt unix.Timespec, cloc
 		l.clockErrors++
 		return
 	}
-	l.captureToReader.record(uint64(receipt.Nano()) - capture)
+	delta := uint64(receipt.Nano()) - capture
+	l.captureToReader.record(delta)
+	if l.readyAt == 0 {
+		return
+	}
+	if capture < l.readyAt {
+		l.startup.record(delta)
+	} else {
+		l.running.record(delta)
+	}
 }
