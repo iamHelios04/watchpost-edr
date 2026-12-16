@@ -11,10 +11,12 @@ import (
 	"io"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"time"
 
 	"golang.org/x/sys/unix"
 	"helios.local/edr/internal/labrelease"
+	"helios.local/edr/internal/spool"
 	"helios.local/edr/internal/supervisor"
 )
 
@@ -55,6 +57,7 @@ func run(args []string) (err error) {
 	ticket := flags.String("rollback-ticket", "", "signed rollback document")
 	endpoint := flags.String("endpoint-id", "", "approved lab endpoint UUID")
 	duration := flags.Duration("duration", 5*time.Second, "bounded collector session")
+	spoolDir := flags.String("spool-dir", "", "private persistent spool for systemd supervision")
 	attempts := flags.Int("attempts", 1, "maximum supervised starts")
 	systemdNotify := flags.Bool("systemd-notify", false, "report verified readiness and watchdog heartbeats to systemd")
 	dropCapabilities := flags.Bool("drop-collector-capabilities", false, "require the active release to drop collector capabilities after attachment")
@@ -81,7 +84,7 @@ func run(args []string) (err error) {
 			err = i.Rollback(raw, now)
 		}
 	case "supervise":
-		execFile, e := i.OpenActiveAgent(now)
+		execFile, expiry, e := i.OpenActiveAgent(now)
 		if e != nil {
 			return e
 		}
@@ -94,6 +97,12 @@ func run(args []string) (err error) {
 			if err != nil {
 				return err
 			}
+		}
+		if *spoolDir != "" {
+			if !*dropCapabilities || notify == nil || *attempts != 1 || *duration != 5*time.Second {
+				return errors.New("invalid durable service options")
+			}
+			return superviseDurably(ctx, execFile, *endpoint, expiry, *spoolDir, notify)
 		}
 		result, err := supervisor.Run(ctx, execFile, *endpoint, *duration, *attempts, *dropCapabilities, notify)
 		return errors.Join(err, json.NewEncoder(os.Stdout).Encode(result))
@@ -109,4 +118,23 @@ func run(args []string) (err error) {
 		return err
 	}
 	return json.NewEncoder(os.Stdout).Encode(state)
+}
+
+func superviseDurably(ctx context.Context, executable *os.File, endpoint string, expiry time.Time, path string, notify func(string) error) (err error) {
+	credentials := os.Getenv("CREDENTIALS_DIRECTORY")
+	if !filepath.IsAbs(credentials) {
+		return errors.New("systemd credential directory missing")
+	}
+	key, err := input(filepath.Join(credentials, "spool.key"), 32)
+	if err != nil {
+		return err
+	}
+	store, err := spool.Open(path, key, spool.Limits{Records: spool.MaxRecords, Bytes: spool.MaxBytes, Age: 7 * 24 * time.Hour})
+	clear(key)
+	if err != nil {
+		return err
+	}
+	defer func() { err = errors.Join(err, store.Close()) }()
+	result, err := supervisor.RunDurable(ctx, executable, endpoint, expiry, store, store.Recovered, notify)
+	return errors.Join(err, json.NewEncoder(os.Stdout).Encode(result))
 }

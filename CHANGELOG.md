@@ -2,6 +2,8 @@
 
 ## Unreleased • 2026-12-16
 
+- Wired the signed Linux exec supervisor to an encrypted persistent spool through a dedicated non-root systemd unit. Added durable receipts and verified guest crash, reboot and retained record identity.
+
 - Added opt-in anonymous-pipe creation observations and a bounded process, file, network and IPC benchmark.
 - Added offline endpoint issuance and numbered revocation publication. Verified a non-root transient collector and staged a boot-startable observation unit template.
 

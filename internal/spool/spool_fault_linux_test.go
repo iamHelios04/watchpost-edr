@@ -3,6 +3,9 @@
 package spool
 
 import (
+	"bufio"
+	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -223,4 +226,86 @@ func TestGuestSpoolCheckpoint(t *testing.T) {
 func hasFixture(queue *Spool, id string) bool {
 	_, ok := queue.entries[id]
 	return ok
+}
+
+func TestRotationResumesAfterProcessCrash(t *testing.T) {
+	now := time.Unix(1000, 0)
+	old, next := [32]byte{1}, [32]byte{2}
+	limits := Limits{Records: 2, Bytes: 8192, Age: time.Hour}
+	if dir := os.Getenv("HELIOS_TEST_ROTATION_CHILD"); dir != "" {
+		_, err := rotate(context.Background(), dir, old[:], next[:], limits, func(phase string) {
+			if phase == "after-directory-sync" {
+				fmt.Println("rotated-one")
+				time.Sleep(5 * time.Second)
+			}
+		})
+		t.Fatalf("parent did not interrupt rotation: %v", err)
+	}
+	dir := filepath.Join(t.TempDir(), "queue")
+	if err := os.Mkdir(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	s, err := Open(dir, old[:], limits)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{committedID, interruptedID} {
+		if err := s.Append(fixture(t, id), now); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	child := exec.Command(os.Args[0], "-test.run=^TestRotationResumesAfterProcessCrash$")
+	child.Env = append(os.Environ(), "HELIOS_TEST_ROTATION_CHILD="+dir)
+	pipe, err := child.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := child.Start(); err != nil {
+		t.Fatal(err)
+	}
+	marker, readErr := bufio.NewReader(pipe).ReadString('\n')
+	killErr := child.Process.Kill()
+	waitErr := child.Wait()
+	var exit *exec.ExitError
+	if marker != "rotated-one\n" || readErr != nil || killErr != nil ||
+		!errors.As(waitErr, &exit) || exit.ProcessState.ExitCode() != -1 {
+		t.Fatalf("rotation child did not crash at checkpoint: %q, %v, %v, %v", marker, readErr, killErr, waitErr)
+	}
+	for _, key := range [][32]byte{old, next} {
+		if partial, err := Open(dir, key[:], limits); err == nil {
+			partial.Close()
+			t.Fatal("mixed-key spool opened in single-key mode")
+		}
+	}
+	wrong := [32]byte{3}
+	if count, err := Rotate(context.Background(), dir, wrong[:], next[:], limits); err == nil || count != 0 {
+		t.Fatal("wrong previous key accepted")
+	}
+	if count, err := Rotate(context.Background(), dir, old[:], next[:], limits); err != nil || count != 1 {
+		t.Fatalf("rotation did not resume remaining record: %d, %v", count, err)
+	}
+	if count, err := Rotate(context.Background(), dir, old[:], next[:], limits); err != nil || count != 0 {
+		t.Fatalf("completed rotation is not idempotent: %d, %v", count, err)
+	}
+	s, err = Open(dir, next[:], limits)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	expected := [][]byte{fixture(t, committedID), fixture(t, interruptedID)}
+	if err := s.Replay(now, func(line []byte) error {
+		if len(expected) == 0 || !bytes.Equal(line, expected[0]) {
+			return errors.New("unexpected event or ordering after rotation")
+		}
+		expected = expected[1:]
+		return nil
+	}); err != nil || len(expected) != 0 {
+		t.Fatalf("rotated events did not replay exactly: %v", err)
+	}
+	if err := s.Replay(now.Add(limits.Age), func([]byte) error { return nil }); !errors.Is(err, ErrExpired) {
+		t.Fatalf("rotation reset existing record age: %v", err)
+	}
 }

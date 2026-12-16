@@ -18,11 +18,11 @@ This checklist makes the remaining evidence in the [completion audit](linux-laye
 | 12 Normalization | Verify backward/forward fixtures, migration, hostile-input limits and native cross-platform conformance. |
 | 13 Queues | With the durable sink attached, exercise fairness, sustained mixed profiles, disconnect, bounded backpressure and explicit abandonment. |
 | 14 Accounting | Reconcile submitted, read, persisted, delivered and dropped counts across outages. Verify hotplug and explicitly mark unknown crash and attachment intervals. |
-| 15 Offline spool | The guest passed isolated ext4 exhaustion and replay across orderly reboot. Verify sudden power interruption, key rotation, corruption handling and continuous durable handoff. |
+| 15 Offline spool | Live exec handoff and authenticated replay passed on the guest after process crash and reboot. Offline spool key rotation passed interrupted-process recovery. Verify sudden power interruption, persistent corruption handling, managed rotation and sustained mixed-profile durable handoff. |
 | 16 Lifecycle and health | Graceful stop and automatic recovery across guest boot passed. Verify independent stale/dead alerting and heartbeat-failure restart. Distinguish clean reconciliation, degraded loss and unknown intervals. |
 | 17 Secure configuration | Verify an independently protected revision floor, clock rollback, policy replacement and revocation, including interruption and restart. |
 | 18 Transport and trust | Verify authenticated delivery of fresh, signed revocation snapshots, persistent rollback protection, rejection of revoked clients by the receiver, expiry under outage, authority rotation and bounded replay. Offline local import is one verified part. |
-| 19 Linux service | The lab guest passed dedicated non-root startup, capability clearing, boot return and safe removal. Verify strict-minimum launch privileges, durable delivery, restart limits and service updates across supported targets. |
+| 19 Linux service | The lab guest passed dedicated non-root startup, capability clearing, boot startup and durable exec handoff. Verify strict-minimum launch privileges, authenticated remote delivery and service updates across supported targets. |
 | 20 Installation | Verify package-manager integration, signed catalogue and key custody, interrupted install/upgrade/rollback on persistent disk, supported removal and distribution provenance. |
 
 ## Isolated service and filesystem experiments

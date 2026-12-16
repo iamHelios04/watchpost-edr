@@ -48,6 +48,7 @@ func run(args []string) int {
 	endpoint := flags.String("endpoint-id", "", "local endpoint UUIDv4")
 	details := flags.Bool("process-details", false, "collect host-wide process details in the isolated lab")
 	duration := flags.Duration("duration", 60*time.Second, "bounded lab run duration")
+	serviceExpiry := flags.Int64("service-expiry", 0, "signed release expiry provided by the lab supervisor")
 	lifecycle := flags.Bool("process-lifecycle", false, "observe process creation and group termination in the lab")
 	fileCgroup := flags.String("file-cgroup", "", "observe regular-file opens in this relative lab cgroup")
 	fileIO := flags.Bool("file-io", false, "also observe successful regular-file reads and writes in the chosen cgroup")
@@ -77,6 +78,13 @@ func run(args []string) int {
 	}
 	now := time.Now()
 	deadline := now.Add(*duration)
+	if *serviceExpiry != 0 {
+		deadline = time.Unix(*serviceExpiry, 0)
+		if !*dropCapabilities || !deadline.After(now) {
+			_ = health(loader.Health{State: "failed", Stage: "configuration", ErrorClass: "invalid"})
+			return 2
+		}
+	}
 	if *signedFD != -1 || *keyFD != -1 || *minSequence != 0 {
 		overridden := false
 		flags.Visit(func(f *flag.Flag) {

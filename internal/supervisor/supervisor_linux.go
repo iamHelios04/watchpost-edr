@@ -12,25 +12,51 @@ import (
 	"net"
 	"os"
 	"os/exec"
+	"strconv"
+	"sync/atomic"
 	"syscall"
 	"time"
 
 	"helios.local/edr/internal/collector"
 	"helios.local/edr/internal/linuxcaps"
+	"helios.local/edr/internal/spool"
 	"helios.local/edr/schema/events"
 )
 
 type Result struct {
-	Attempts   int    `json:"attempts"`
-	Events     uint64 `json:"events"`
-	Heartbeats int    `json:"heartbeats"`
-	Reconciled bool   `json:"reconciled"`
+	Attempts   int         `json:"attempts"`
+	Events     uint64      `json:"events"`
+	Heartbeats int         `json:"heartbeats"`
+	Reconciled bool        `json:"reconciled"`
+	Durable    *Durability `json:"durability,omitempty"`
+}
+
+type Durability struct {
+	Persisted   uint64                  `json:"persisted"`
+	Unconfirmed uint64                  `json:"unconfirmed"`
+	Failure     string                  `json:"failure,omitempty"`
+	UnknownTail bool                    `json:"unknown_tail"`
+	Session     string                  `json:"session_id,omitempty"`
+	Recovered   int                     `json:"recovered_partial_writes"`
+	Kernel      *collector.KernelCounts `json:"kernel,omitempty"`
+	Collector   *collector.Counts       `json:"collector,omitempty"`
+}
+
+type DurableSink interface {
+	Append([]byte, time.Time) error
+}
+
+type durableSession struct {
+	expiry    time.Time
+	sink      DurableSink
+	recovered int
 }
 
 type observed struct {
-	events  uint64
-	session string
-	err     error
+	events     uint64
+	session    string
+	err        error
+	durability Durability
 }
 
 // Run uses an already checked executable descriptor. The verification runner
@@ -42,7 +68,7 @@ func Run(ctx context.Context, executable *os.File, endpoint string, duration tim
 	var last Result
 	var err error
 	for attempt := 1; attempt <= attempts; attempt++ {
-		last, err = once(ctx, executable, endpoint, duration, dropCapabilities, dropCapabilities && attempts == 1, notify)
+		last, err = once(ctx, executable, endpoint, duration, dropCapabilities, dropCapabilities && attempts == 1, notify, nil)
 		last.Attempts = attempt
 		if err == nil || ctx.Err() != nil || attempt == attempts {
 			return last, err
@@ -56,13 +82,32 @@ func Run(ctx context.Context, executable *os.File, endpoint string, duration tim
 	return last, err
 }
 
-func once(ctx context.Context, executable *os.File, endpoint string, duration time.Duration, dropCapabilities, dropSupervisor bool, notify func(string) error) (Result, error) {
+// RunDurable runs one signed session without periodic observation gaps.
+// Only complete records synced by the sink count toward the durable receipt.
+func RunDurable(ctx context.Context, executable *os.File, endpoint string, expiry time.Time, sink DurableSink, recovered int, notify func(string) error) (Result, error) {
+	if !events.ValidUUID(endpoint) || time.Until(expiry) < 2*time.Second || sink == nil {
+		return Result{}, errors.New("invalid durable supervision configuration")
+	}
+	result, err := once(ctx, executable, endpoint, time.Until(expiry), true, true, notify,
+		&durableSession{expiry: expiry, sink: sink, recovered: recovered})
+	result.Attempts = 1
+	return result, err
+}
+
+func once(ctx context.Context, executable *os.File, endpoint string, duration time.Duration, dropCapabilities, dropSupervisor bool, notify func(string) error, durable *durableSession) (result Result, runErr error) {
 	if err := ctx.Err(); err != nil {
 		return Result{}, err
 	}
-	runCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), duration+6*time.Second)
+	deadline := time.Now().Add(duration)
+	if durable != nil {
+		deadline = durable.expiry
+	}
+	runCtx, cancel := context.WithDeadline(context.WithoutCancel(ctx), deadline.Add(6*time.Second))
 	defer cancel()
 	args := []string{"-endpoint-id", endpoint, "-duration", duration.String(), "-health-interval", "1s"}
+	if durable != nil {
+		args = []string{"-endpoint-id", endpoint, "-service-expiry", strconv.FormatInt(deadline.Unix(), 10), "-health-interval", "1s"}
+	}
 	if dropCapabilities {
 		args = append(args, "-drop-capabilities")
 	}
@@ -98,43 +143,47 @@ func once(ctx context.Context, executable *os.File, endpoint string, duration ti
 			return Result{}, err
 		}
 	}
-	eventResult := make(chan observed, 1)
+	ready := make(chan string, 1)
+	eventDone := make(chan struct{})
+	failed := make(chan error, 1)
+	var receipt observed
+	var writeSince atomic.Pointer[time.Time]
 	go func() {
-		reader := bufio.NewReaderSize(io.LimitReader(eventPipe, 1<<20+1), events.MaxLine+1)
-		var count uint64
-		var session string
-		used := 0
-		for {
-			line, err := reader.ReadSlice('\n')
-			if err == io.EOF && len(line) == 0 {
-				eventResult <- observed{events: count, session: session}
-				return
+		defer close(eventDone)
+		receipt = observe(runCtx, eventPipe, endpoint, ready, durable, &writeSince)
+		if receipt.err != nil {
+			failed <- receipt.err
+		}
+	}()
+	defer func() {
+		cancel()
+		_ = eventPipe.Close()
+		<-eventDone
+		result.Events = receipt.events
+		if durable != nil {
+			receipt.durability.UnknownTail = !result.Reconciled
+			receipt.durability.Recovered = durable.recovered
+			if result.Durable != nil {
+				receipt.durability.Kernel = result.Durable.Kernel
+				receipt.durability.Collector = result.Durable.Collector
 			}
-			used += len(line)
-			if err != nil || used > 1<<20 {
-				eventResult <- observed{events: count, err: errors.New("event pipe exceeded its observation bound")}
-				cancel()
-				return
-			}
-			e, err := events.ParseLine(line)
-			if err != nil || e.Host.EndpointID != endpoint || e.Type != "process.exec" ||
-				(session != "" && e.SessionID != session) {
-				eventResult <- observed{events: count, err: errors.New("unexpected supervised event")}
-				cancel()
-				return
-			}
-			session = e.SessionID
-			count++
+			result.Durable = &receipt.durability
 		}
 	}()
 	health := make(chan collector.Health)
 	healthResult := make(chan error, 1)
 	go func() {
-		scan := bufio.NewScanner(io.LimitReader(healthPipe, 32769))
+		var reader io.Reader = healthPipe
+		if durable == nil {
+			reader = io.LimitReader(healthPipe, 32769)
+		}
+		scan := bufio.NewScanner(reader)
 		scan.Buffer(make([]byte, 4096), 4096)
 		used := 0
 		for scan.Scan() {
-			used += len(scan.Bytes()) + 1
+			if durable == nil {
+				used += len(scan.Bytes()) + 1
+			}
 			var h collector.Health
 			if used > 32768 || json.Unmarshal(scan.Bytes(), &h) != nil {
 				healthResult <- errors.New("invalid supervised health message")
@@ -154,7 +203,6 @@ func once(ctx context.Context, executable *os.File, endpoint string, duration ti
 	}()
 	timer := time.NewTimer(4 * time.Second)
 	defer timer.Stop()
-	var result Result
 	var session string
 	var terminal *collector.Health
 	stop := ctx.Done()
@@ -174,6 +222,8 @@ func once(ctx context.Context, executable *os.File, endpoint string, duration ti
 				return result, errors.New("collector shutdown timed out")
 			}
 			return result, errors.New("collector heartbeat missing")
+		case err := <-failed:
+			return result, err
 		case <-runCtx.Done():
 			return result, runCtx.Err()
 		case h, ok := <-health:
@@ -187,13 +237,12 @@ func once(ctx context.Context, executable *os.File, endpoint string, duration ti
 					return result, errors.New("collector health ended without terminal state")
 				}
 				select {
-				case done := <-eventResult:
-					result.Events = done.events
-					if done.err != nil {
-						cancel()
-						return result, done.err
+				case <-eventDone:
+					result.Events = receipt.events
+					if receipt.err != nil {
+						return result, receipt.err
 					}
-					if done.events > 0 && done.session != session {
+					if receipt.events > 0 && receipt.session != session {
 						return result, errors.New("event and health sessions did not match")
 					}
 				case <-runCtx.Done():
@@ -219,7 +268,11 @@ func once(ctx context.Context, executable *os.File, endpoint string, duration ti
 					return result, errors.New("collector did not reach readiness")
 				}
 				session = h.SessionID
+				ready <- session
 				if !stopping {
+					if since := writeSince.Load(); since != nil && time.Since(*since) > 3*time.Second {
+						return result, errors.New("durable write stalled")
+					}
 					if notify != nil {
 						if err := notify("READY=1"); err != nil {
 							return result, err
@@ -241,6 +294,9 @@ func once(ctx context.Context, executable *os.File, endpoint string, duration ti
 				}
 				result.Heartbeats++
 				if !stopping {
+					if since := writeSince.Load(); since != nil && time.Since(*since) > 3*time.Second {
+						return result, errors.New("durable write stalled")
+					}
 					if notify != nil {
 						if err := notify("WATCHDOG=1"); err != nil {
 							return result, err
@@ -254,11 +310,75 @@ func once(ctx context.Context, executable *os.File, endpoint string, duration ti
 					return result, errors.New("collector terminal accounting is unresolved")
 				}
 				terminal = &h
+				if durable != nil {
+					result.Durable = &Durability{Kernel: h.Kernel, Collector: h.Counts}
+				}
 			default:
 				cancel()
 				return result, errors.New("collector shutdown was unhealthy")
 			}
 		}
+	}
+}
+
+func observe(ctx context.Context, pipe io.Reader, endpoint string, ready <-chan string, durable *durableSession, writeSince *atomic.Pointer[time.Time]) (result observed) {
+	if durable == nil {
+		pipe = io.LimitReader(pipe, 1<<20+1)
+	} else {
+		select {
+		case result.session = <-ready:
+			result.durability.Session = result.session
+		case <-ctx.Done():
+			result.err = ctx.Err()
+			return result
+		}
+	}
+	reader := bufio.NewReaderSize(pipe, events.MaxLine+1)
+	used := 0
+	for {
+		line, err := reader.ReadSlice('\n')
+		if err == io.EOF && len(line) == 0 {
+			return result
+		}
+		if durable == nil {
+			used += len(line)
+		}
+		if err != nil || used > 1<<20 {
+			result.err = errors.New("event pipe exceeded its observation bound")
+			return result
+		}
+		e, err := events.ParseLine(line)
+		if err != nil || e.Host.EndpointID != endpoint || e.Type != "process.exec" ||
+			(result.session != "" && e.SessionID != result.session) {
+			result.err = errors.New("unexpected supervised event")
+			return result
+		}
+		result.session = e.SessionID
+		result.events++
+		if durable != nil {
+			now := time.Now()
+			writeSince.Store(&now)
+			err := durable.sink.Append(line, now)
+			writeSince.Store(nil)
+			if err != nil {
+				result.durability.Unconfirmed++
+				result.durability.Failure = persistenceClass(err)
+				result.err = err
+				return result
+			}
+			result.durability.Persisted++
+		}
+	}
+}
+
+func persistenceClass(err error) string {
+	switch {
+	case errors.Is(err, spool.ErrFull):
+		return "spool_full"
+	case errors.Is(err, syscall.ENOSPC):
+		return "disk_full"
+	default:
+		return "storage_error"
 	}
 }
 

@@ -5,8 +5,10 @@ package spool
 
 import (
 	"bytes"
+	"context"
 	"crypto/aes"
 	"crypto/cipher"
+	"crypto/subtle"
 	"errors"
 	"fmt"
 	"io"
@@ -40,6 +42,7 @@ type Spool struct {
 	root      *os.Root
 	dir       *os.File
 	sealer    cipher.AEAD
+	previous  cipher.AEAD
 	limits    Limits
 	entries   map[string]entry
 	used      int64
@@ -52,16 +55,27 @@ type entry struct {
 	when time.Time
 }
 
-func Open(path string, key []byte, limits Limits) (_ *Spool, err error) {
-	if len(key) != 32 || limits.Records < 1 || limits.Records > MaxRecords ||
-		limits.Bytes < maxEncrypted || limits.Bytes > MaxBytes || limits.Age <= 0 || limits.Age > 7*24*time.Hour {
-		return nil, errors.New("invalid spool key or limits")
+func Open(path string, key []byte, limits Limits) (*Spool, error) {
+	return open(path, key, limits, nil)
+}
+
+func newSealer(key []byte) (cipher.AEAD, error) {
+	if len(key) != 32 {
+		return nil, errors.New("invalid spool key")
 	}
 	block, err := aes.NewCipher(key)
 	if err != nil {
 		return nil, err
 	}
-	sealer, err := cipher.NewGCMWithRandomNonce(block)
+	return cipher.NewGCMWithRandomNonce(block)
+}
+
+func open(path string, key []byte, limits Limits, previous cipher.AEAD) (_ *Spool, err error) {
+	if limits.Records < 1 || limits.Records > MaxRecords ||
+		limits.Bytes < maxEncrypted || limits.Bytes > MaxBytes || limits.Age <= 0 || limits.Age > 7*24*time.Hour {
+		return nil, errors.New("invalid spool limits")
+	}
+	sealer, err := newSealer(key)
 	if err != nil {
 		return nil, err
 	}
@@ -69,7 +83,7 @@ func Open(path string, key []byte, limits Limits) (_ *Spool, err error) {
 	if err != nil {
 		return nil, err
 	}
-	s := &Spool{root: root, sealer: sealer, limits: limits, entries: make(map[string]entry)}
+	s := &Spool{root: root, sealer: sealer, previous: previous, limits: limits, entries: make(map[string]entry)}
 	defer func() {
 		if err != nil {
 			err = errors.Join(err, s.Close())
@@ -164,30 +178,40 @@ func parseName(name string) (string, time.Time, error) {
 }
 
 func (s *Spool) read(id string, e entry) ([]byte, error) {
+	line, _, err := s.readRecord(id, e)
+	return line, err
+}
+
+func (s *Spool) readRecord(id string, e entry) ([]byte, bool, error) {
 	f, err := s.root.OpenFile(e.name, os.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK, 0)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	info, checkErr := f.Stat()
 	if checkErr != nil || !privateFile(info) || info.Size() != e.size {
-		return nil, errors.Join(errors.New("spool entry changed"), checkErr, f.Close())
+		return nil, false, errors.Join(errors.New("spool entry changed"), checkErr, f.Close())
 	}
 	sealed, readErr := io.ReadAll(io.LimitReader(f, maxEncrypted+1))
 	if err := errors.Join(readErr, f.Close()); err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	if int64(len(sealed)) != e.size {
-		return nil, errors.New("spool entry length mismatch")
+		return nil, false, errors.New("spool entry length mismatch")
 	}
 	line, err := s.sealer.Open(nil, nil, sealed, []byte(e.name))
+	usedPrevious := false
+	if err != nil && s.previous != nil {
+		line, err = s.previous.Open(nil, nil, sealed, []byte(e.name))
+		usedPrevious = true
+	}
 	if err != nil {
-		return nil, errors.New("spool authentication failed")
+		return nil, false, errors.New("spool authentication failed")
 	}
 	event, err := events.ParseLine(line)
 	if err != nil || event.EventID != id {
-		return nil, errors.New("invalid authenticated event")
+		return nil, false, errors.New("invalid authenticated event")
 	}
-	return line, nil
+	return line, usedPrevious, nil
 }
 
 // Append returns after syncing both the record and its directory entry.
@@ -218,14 +242,25 @@ func (s *Spool) append(line []byte, now time.Time, checkpoint func(string)) (err
 	if len(s.entries) >= s.limits.Records || size > s.limits.Bytes-s.used {
 		return ErrFull
 	}
+	published, err := s.writeRecord(name, line, checkpoint)
+	if published {
+		s.entries[event.EventID] = entry{name: name, when: now, size: size}
+		s.used += size
+	}
+	return err
+}
+
+// writeRecord publishes an encrypted record atomically. On a directory-sync
+// failure, published distinguishes a visible rename from a pre-rename failure.
+func (s *Spool) writeRecord(name string, line []byte, checkpoint func(string)) (published bool, err error) {
 	sealed := s.sealer.Seal(nil, nil, line, []byte(name))
 	pending := pendingPrefix + name
 	f, err := s.root.OpenFile(pending, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
 	if err != nil {
-		return err
+		return false, err
 	}
 	defer func() {
-		if err != nil {
+		if err != nil && !published {
 			if cleanupErr := s.root.Remove(pending); cleanupErr != nil && !errors.Is(cleanupErr, os.ErrNotExist) {
 				err = errors.Join(err, cleanupErr)
 			}
@@ -236,26 +271,64 @@ func (s *Spool) append(line []byte, now time.Time, checkpoint func(string)) (err
 		writeErr = f.Sync()
 	}
 	if err = errors.Join(writeErr, f.Close()); err != nil {
-		return err
+		return false, err
 	}
 	if checkpoint != nil {
 		checkpoint("after-file-sync")
 	}
 	if err = s.root.Rename(pending, name); err != nil {
-		return err
+		return false, err
 	}
-	s.entries[event.EventID] = entry{name: name, when: now, size: size}
-	s.used += size
+	published = true
 	if checkpoint != nil {
 		checkpoint("after-rename")
 	}
 	if err := s.dir.Sync(); err != nil {
-		return err
+		return true, err
 	}
 	if checkpoint != nil {
 		checkpoint("after-directory-sync")
 	}
-	return nil
+	return true, nil
+}
+
+// Rotate re-encrypts existing records while the writer is stopped. Keep both
+// keys until it succeeds. After an interrupted run, retry with both keys in
+// the original order. Existing record IDs, age and ordering are preserved.
+func Rotate(ctx context.Context, path string, previous, next []byte, limits Limits) (int, error) {
+	return rotate(ctx, path, previous, next, limits, nil)
+}
+
+func rotate(ctx context.Context, path string, previous, next []byte, limits Limits, checkpoint func(string)) (count int, err error) {
+	if subtle.ConstantTimeCompare(previous, next) == 1 {
+		return 0, errors.New("rotation requires distinct spool keys")
+	}
+	old, err := newSealer(previous)
+	if err != nil {
+		return 0, err
+	}
+	s, err := open(path, next, limits, old)
+	if err != nil {
+		return 0, err
+	}
+	defer func() { err = errors.Join(err, s.Close()) }()
+	for _, id := range s.ordered() {
+		if err := ctx.Err(); err != nil {
+			return count, err
+		}
+		e := s.entries[id]
+		line, usedPrevious, err := s.readRecord(id, e)
+		if err != nil {
+			return count, err
+		}
+		if usedPrevious {
+			if _, err := s.writeRecord(e.name, line, checkpoint); err != nil {
+				return count, err
+			}
+			count++
+		}
+	}
+	return count, s.dir.Sync()
 }
 
 func (s *Spool) ordered() []string {

@@ -420,40 +420,40 @@ func (i *Installer) Rollback(raw []byte, now time.Time) error {
 	return i.activate(State{Active: ticket.To, Previous: ticket.From, HighWater: ticket.Sequence})
 }
 
-// OpenActiveAgent returns a verified descriptor for exec without a path re-open.
-func (i *Installer) OpenActiveAgent(now time.Time) (*os.File, error) {
+// OpenActiveAgent returns a verified descriptor for exec without a path re-open and its signed expiry.
+func (i *Installer) OpenActiveAgent(now time.Time) (*os.File, time.Time, error) {
 	state, err := i.VerifyActive(now)
 	if err != nil {
-		return nil, err
+		return nil, time.Time{}, err
 	}
 	root, err := i.root.OpenRoot("release-" + state.Active)
 	if err != nil {
-		return nil, err
+		return nil, time.Time{}, err
 	}
 	defer root.Close()
 	raw, err := read(root, "release.json", MaxEnvelope)
 	if err != nil {
-		return nil, err
+		return nil, time.Time{}, err
 	}
 	m, err := manifest(raw, i.key, now)
 	if err != nil || m.ID != state.Active {
-		return nil, errors.New("active release manifest changed")
+		return nil, time.Time{}, errors.New("active release manifest changed")
 	}
 	f, err := root.OpenFile("helios-agent", os.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK, 0)
 	if err != nil {
-		return nil, err
+		return nil, time.Time{}, err
 	}
 	st, err := f.Stat()
 	if err != nil || !st.Mode().IsRegular() || st.Size() < 1 || st.Size() > maxArtifact {
-		return nil, errors.Join(errors.New("invalid active executable"), err, f.Close())
+		return nil, time.Time{}, errors.Join(errors.New("invalid active executable"), err, f.Close())
 	}
 	hash := sha256.New()
 	n, err := io.Copy(hash, io.LimitReader(f, maxArtifact+1))
 	if err != nil || n != st.Size() || fmt.Sprintf("%x", hash.Sum(nil)) != m.Digests["helios-agent"] {
-		return nil, errors.Join(errors.New("active executable digest mismatch"), err, f.Close())
+		return nil, time.Time{}, errors.Join(errors.New("active executable digest mismatch"), err, f.Close())
 	}
 	if _, err := f.Seek(0, io.SeekStart); err != nil {
-		return nil, errors.Join(err, f.Close())
+		return nil, time.Time{}, errors.Join(err, f.Close())
 	}
-	return f, nil
+	return f, time.Unix(m.Expires, 0), nil
 }

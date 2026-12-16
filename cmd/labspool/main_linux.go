@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/signal"
 	"time"
 
 	"golang.org/x/sys/unix"
@@ -44,6 +45,7 @@ func run(args []string) (err error) {
 	flags.SetOutput(io.Discard)
 	dir := flags.String("directory", "", "existing private spool directory")
 	keyFD := flags.Int("key-fd", -1, "inherited pipe carrying 32 key bytes")
+	nextKeyFD := flags.Int("next-key-fd", -1, "inherited pipe carrying the replacement 32-byte key")
 	maxBytes := flags.Int64("max-bytes", 1<<20, "ciphertext byte budget")
 	maxRecords := flags.Int("max-records", 256, "record count budget")
 	maxAge := flags.Duration("max-age", time.Hour, "maximum age for replay")
@@ -100,29 +102,40 @@ func run(args []string) (err error) {
 		if flags.NArg() != 2 || !events.ValidUUID(flags.Arg(1)) {
 			return errors.New("invalid acknowledgment")
 		}
-	} else if (command != "put" && command != "replay" && command != "expire" && command != "send") || flags.NArg() != 1 {
+	} else if (command != "put" && command != "replay" && command != "expire" && command != "send" && command != "rotate-key") || flags.NArg() != 1 {
 		return errors.New("invalid spool command")
 	}
-	var stat unix.Stat_t
-	if err := unix.Fstat(*keyFD, &stat); err != nil {
-		return err
+	if command == "rotate-key" {
+		if *nextKeyFD < 3 || *nextKeyFD == *keyFD {
+			return errors.New("rotation requires distinct key pipes")
+		}
+	} else if *nextKeyFD != -1 {
+		return errors.New("replacement key is only accepted during rotation")
 	}
-	mode, err := unix.FcntlInt(uintptr(*keyFD), unix.F_GETFL, 0)
-	if err != nil {
-		return err
-	}
-	if stat.Mode&unix.S_IFMT != unix.S_IFIFO || mode&unix.O_ACCMODE != unix.O_RDONLY {
-		return errors.New("spool key must arrive on a dedicated read-only pipe")
-	}
-	unix.CloseOnExec(*keyFD)
-	f := os.NewFile(uintptr(*keyFD), "key-pipe")
 	var key [32]byte
-	_, readErr := io.ReadFull(f, key[:])
-	if err := errors.Join(readErr, f.Close()); err != nil {
-		clear(key[:])
+	if err := readSpoolKey(*keyFD, &key); err != nil {
 		return err
 	}
-	s, err := spool.Open(*dir, key[:], spool.Limits{Records: *maxRecords, Bytes: *maxBytes, Age: *maxAge})
+	defer clear(key[:])
+	limits := spool.Limits{Records: *maxRecords, Bytes: *maxBytes, Age: *maxAge}
+	if command == "rotate-key" {
+		var nextKey [32]byte
+		if err := readSpoolKey(*nextKeyFD, &nextKey); err != nil {
+			return err
+		}
+		defer clear(nextKey[:])
+		ctx, stop := signal.NotifyContext(context.Background(), unix.SIGINT, unix.SIGTERM)
+		defer stop()
+		count, err := spool.Rotate(ctx, *dir, key[:], nextKey[:], limits)
+		if err != nil {
+			return err
+		}
+		return json.NewEncoder(os.Stderr).Encode(struct {
+			State   string `json:"state"`
+			Rotated int    `json:"rotated_records"`
+		}{"complete", count})
+	}
+	s, err := spool.Open(*dir, key[:], limits)
 	clear(key[:])
 	if err != nil {
 		return err
@@ -184,11 +197,43 @@ func run(args []string) (err error) {
 	if err != nil {
 		return err
 	}
+	return reportSpool(count, s.Recovered)
+}
+
+func readSpoolKey(fd int, key *[32]byte) error {
+	var stat unix.Stat_t
+	if err := unix.Fstat(fd, &stat); err != nil {
+		return err
+	}
+	mode, err := unix.FcntlInt(uintptr(fd), unix.F_GETFL, 0)
+	if err != nil {
+		return err
+	}
+	if stat.Mode&unix.S_IFMT != unix.S_IFIFO || mode&unix.O_ACCMODE != unix.O_RDONLY {
+		return errors.New("spool key must arrive on a dedicated read-only pipe")
+	}
+	unix.CloseOnExec(fd)
+	if err := unix.SetNonblock(fd, true); err != nil {
+		return err
+	}
+	f := os.NewFile(uintptr(fd), "key-pipe")
+	if err := f.SetReadDeadline(time.Now().Add(time.Second)); err != nil {
+		return errors.Join(err, f.Close())
+	}
+	_, readErr := io.ReadFull(f, key[:])
+	if err := errors.Join(readErr, f.Close()); err != nil {
+		clear(key[:])
+		return err
+	}
+	return nil
+}
+
+func reportSpool(count, recovered int) error {
 	return json.NewEncoder(os.Stderr).Encode(struct {
 		State     string `json:"state"`
 		Records   int    `json:"records"`
 		Recovered int    `json:"recovered_partial_writes"`
-	}{"complete", count, s.Recovered})
+	}{"complete", count, recovered})
 }
 
 func enroll(command, directory, uri, caPath, certPath string) (err error) {

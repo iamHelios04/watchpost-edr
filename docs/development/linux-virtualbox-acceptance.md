@@ -29,25 +29,53 @@ Run the existing native exec, lifecycle, ancestry, file, loopback, credentials, 
 
 ## Manual VirtualBox power-loss exercise
 
-1. From VirtualBox Manager on the host, open the confirmed guest’s Storage settings while it is powered off. Add a new, disposable 8 MiB VDI to a free controller slot. Record its port and storage cache settings. Use the guest’s disk listing and the configured port/size to identify the new device. Create ext4 only on that new disk, then mount it at /mnt/helios-test. Configure that test mount to return after boot and verify it is separate from /. Do not use a host shared folder.
-2. With the dedicated disk mounted, verify a clean snapshot for the trial using the preflight above. Record the SHA-256 of the transferred spool-fault.test executable. For disk exhaustion, select the dedicated mount with HELIOS_TEST_TINY_EXT4=/mnt/helios-test and run ./spool-fault.test -test.run '^TestDiskFullRecovery$' -test.v. The fixture rejects the root filesystem, a non-mount, or an oversized filesystem.
-3. Create a fresh private directory on the scratch disk for each power-cut trial. Start the checkpoint binary over SSH with the applicable phase. Keep the SSH stream on the NUC so the marker survives the guest.
+1. On the VirtualBox host, select the disposable VM from `VBoxManage list vms` and set `vm_uuid` to its UUID. Run `VBoxManage showvminfo "$vm_uuid" --machinereadable` and match the NIC MAC to the guest that answers at 192.168.0.176. Run `VBoxManage snapshot "$vm_uuid" list --details` and confirm `HELIOS-Before-Testing`. Use a normal guest shutdown before configuring storage. In VirtualBox Manager, add a fresh disposable 12 MiB VDI in the verified guest's Storage settings and record its controller, port and host I/O cache setting. Start the guest and identify the new disk by comparing `lsblk -o NAME,SIZE,TYPE,FSTYPE,MODEL,SERIAL,MOUNTPOINTS` before and after attachment. With the verified new disk assigned to `scratch_device`, format and mount it in the guest.
 
 ```sh
-mkdir -m 0700 /mnt/helios-test/trial-1
-HELIOS_GUEST_SPOOL=/mnt/helios-test/trial-1 HELIOS_GUEST_PHASE=after-file-sync \
+test -b "$scratch_device" || exit 1
+test "$(sudo blockdev --getsize64 "$scratch_device")" = 12582912 || exit 1
+lsblk -o NAME,SIZE,TYPE,FSTYPE,MODEL,SERIAL,MOUNTPOINTS "$scratch_device"
+sudo mkfs.ext4 -L HELIOS_POWER "$scratch_device"
+sudo mkdir -p /mnt/helios-test
+scratch_uuid=$(sudo blkid -s UUID -o value "$scratch_device")
+printf 'UUID=%s /mnt/helios-test ext4 defaults,nofail 0 2\n' "$scratch_uuid" | sudo tee -a /etc/fstab
+sudo mount /mnt/helios-test
+findmnt --mountpoint /mnt/helios-test -o SOURCE,FSTYPE,OPTIONS
+```
+
+2. On the NUC, build the fixture as the development user with the pinned Go toolchain. Transfer the binary into a dedicated guest test directory and verify the same SHA-256 on both systems. On the host, take a trial snapshot with the scratch disk attached and record its UUID and cache settings.
+
+```sh
+GOPROXY=off go test -c -trimpath -buildvcs=false -o build/spool-fault.test ./internal/spool
+sha256sum build/spool-fault.test
+```
+
+3. For each phase `after-file-sync`, `after-rename` and `after-directory-sync`, open an SSH terminal from the NUC and a second terminal on the VirtualBox host. Confirm the scratch mount with `findmnt --mountpoint /mnt/helios-test` each time, and record the guest boot ID with `cat /proc/sys/kernel/random/boot_id`. In the guest test directory, set `phase` to the current phase and run these commands. Keep the SSH terminal recording the checkpoint outside the guest.
+
+```sh
+findmnt --mountpoint /mnt/helios-test
+sudo mkdir -m 0700 "/mnt/helios-test/trial-$phase"
+sudo env HELIOS_GUEST_SPOOL="/mnt/helios-test/trial-$phase" HELIOS_GUEST_PHASE="$phase" \
   HELIOS_GUEST_MODE=arm ./spool-fault.test -test.run '^TestGuestSpoolCheckpoint$' -test.v -test.timeout=60s
 ```
 
-4. Only after the external console receives HELIOS_CHECKPOINT followed by the selected phase, use the following commands on the **VirtualBox host**. Use the confirmed guest UUID. Perform the power cut within the 45-second fixture hold.
+4. Within 45 seconds of receiving `HELIOS_CHECKPOINT` with the selected phase, run these commands on the **VirtualBox host** against the verified disposable VM UUID.
 
 ```sh
 VBoxManage controlvm "$vm_uuid" poweroff
 VBoxManage startvm "$vm_uuid" --type headless
 ```
 
-5. Verify the guest boot ID changed and the scratch filesystem remounted. In the guest run the same command with HELIOS_GUEST_MODE=recover. Require recovery of the first acknowledged event, the phase-appropriate presence of the second event, and exactly two authenticated deliveries after retry. Repeat with fresh directories for after-rename and after-directory-sync. The pre-rename stage must never appear committed, the rename-before-directory-sync record is allowed either disposition, and the post-directory-sync record must survive.
-6. Retain the external markers and sanitized recovery results. Restore the clean snapshot only after evidence has been retained and only for the verified disposable guest. A snapshot restore alone does not exercise the power-cut path.
+5. Reconnect after boot and verify that the boot ID changed and the same scratch volume remounted. With the same `phase`, run recovery in the guest test directory.
+
+```sh
+cat /proc/sys/kernel/random/boot_id
+findmnt --mountpoint /mnt/helios-test -o SOURCE,FSTYPE,OPTIONS
+sudo env HELIOS_GUEST_SPOOL="/mnt/helios-test/trial-$phase" HELIOS_GUEST_PHASE="$phase" \
+  HELIOS_GUEST_MODE=recover ./spool-fault.test -test.run '^TestGuestSpoolCheckpoint$' -test.v -test.timeout=60s
+```
+
+6. Require the first acknowledged record in every trial, then exactly two authenticated deliveries after retry. The second record must be absent after the pre-rename cut, either present or absent after the rename-before-directory-sync cut, and present after the post-directory-sync cut. Preserve the external marker, boot IDs and sanitized recovery result for each phase before restoring the clean snapshot.
 
 The helper never powers off or reboots its machine. The NUC is solely the development and evidence host. [Oracle VirtualBox snapshot and control commands](https://docs.oracle.com/en/virtualization/virtualbox/7.2/user/vboxmanage.html)
 
@@ -56,3 +84,7 @@ The helper never powers off or reboots its machine. The NUC is solely the develo
 The corrected linux_guest_service.py fixture installed and enabled the signed endpoint, verified dedicated account and capability drop, compared receipts across a new boot ID and removed its exact test files, user and BPF resources. The first install failed because umask 077 masked a parent directory the launcher had to traverse. Newly created public parents now get explicit 0755 modes. The endpoint state remains private.
 
 The scoped module witness passed. The guest isolated a separate 12 MiB ext4 loop image for real ENOSPC and used a second ext4 image for the orderly reboot durability check. The hypervisor-driven power-loss procedure above remains unexecuted. [Recorded acceptance results](linux-layer1-completion-audit.md)
+
+### Durable service acceptance
+
+Install the durable variant with `linux_guest_service.py install <endpoint> --durable`. Use `witness <endpoint> --durable` and retain the receipt and ID witness files in the root-only guest stage. After the authorized guest reboot, run `witness <endpoint> --durable --previous durable-before.json`. The fixture verifies the new boot ID, automatic startup before the witness, the retained authenticated IDs and clean service shutdown. Use `benchmark`, `rotate` and `pressure` with the same `--durable` flag for the independent performance, offline key replacement and capacity exercises. Run capacity last since it deliberately exhausts the test spool. Run `remove <endpoint> --durable` for that fixture.

@@ -129,3 +129,32 @@ func TestRequiredFieldCannotHaveUnavailableStatus(t *testing.T) {
 		t.Fatal("read an unavailable required field")
 	}
 }
+
+func FuzzEventDecoder(f *testing.F) {
+	line, err := fixture().Line()
+	if err != nil {
+		f.Fatal(err)
+	}
+	f.Add(line)
+	f.Add(bytes.Replace(line, []byte(`"schema_version":"0.2"`), []byte(`"schema_version":"0.3","optional":true`), 1))
+	f.Add(bytes.Replace(line, []byte(`"pid":123`), []byte(`"pid":123,"p\u0069d":456`), 1))
+	f.Add([]byte("{}\n"))
+	f.Fuzz(func(t *testing.T, input []byte) {
+		event, err := ParseLine(input)
+		if err != nil {
+			return
+		}
+		if err := event.Validate(); err != nil {
+			t.Fatal("decoder accepted invalid normalized fields")
+		}
+		wire, err := event.Line()
+		if err != nil {
+			return // Escaping during encoding can exceed the wire budget.
+		}
+		decoded, err := ParseLine(wire)
+		if err != nil || decoded.EventID != event.EventID || decoded.SessionID != event.SessionID ||
+			decoded.Host.EndpointID != event.Host.EndpointID || decoded.Type != event.Type {
+			t.Fatalf("normalized event changed or could not be decoded: %v", err)
+		}
+	})
+}

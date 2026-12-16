@@ -4,6 +4,7 @@ package spool
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -136,5 +137,52 @@ func TestSendPendingStopsWhenNextRecordExpires(t *testing.T) {
 	})
 	if n != 1 || !errors.Is(err, ErrExpired) || len(s.entries) != 1 {
 		t.Fatalf("expired record was eligible for delivery: %d %v", n, err)
+	}
+}
+
+func TestCorruptCiphertextPreventsReplayAndRotation(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "queue")
+	if err := os.Mkdir(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	old, next := [32]byte{1}, [32]byte{2}
+	now := time.Unix(1000, 0)
+	limits := Limits{Records: 2, Bytes: 8192, Age: time.Hour}
+	s, err := Open(dir, old[:], limits)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{committedID, interruptedID} {
+		if err := s.Append(fixture(t, id), now); err != nil {
+			t.Fatal(err)
+		}
+	}
+	first := filepath.Join(dir, s.entries[committedID].name)
+	second := filepath.Join(dir, s.entries[interruptedID].name)
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	ciphertext, err := os.ReadFile(first)
+	if err != nil {
+		t.Fatal(err)
+	}
+	damaged, err := os.ReadFile(second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	damaged[len(damaged)-1] ^= 1
+	if err := os.WriteFile(second, damaged, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if bad, err := Open(dir, old[:], limits); err == nil {
+		bad.Close()
+		t.Fatal("corrupted spool opened for replay")
+	}
+	if count, err := Rotate(context.Background(), dir, old[:], next[:], limits); err == nil || count != 0 {
+		t.Fatalf("rotation accepted a corrupt inventory: %d, %v", count, err)
+	}
+	after, err := os.ReadFile(first)
+	if err != nil || !bytes.Equal(ciphertext, after) {
+		t.Fatalf("failed rotation modified an unrelated record: %v", err)
 	}
 }
