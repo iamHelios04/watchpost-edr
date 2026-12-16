@@ -106,7 +106,7 @@ def run(agent, spool, release, use_systemd, prior_agent, drop_capabilities, cras
             command.append("-drop-collector-capabilities")
         before = bpf_ids()
         supervised = subprocess.Popen([
-            *prefix, *command, "-endpoint-id", endpoint, "-duration", "6s", "-attempts", "2", "supervise",
+            *prefix, *command, "-endpoint-id", endpoint, "-duration", "6s", "-attempts", "1" if drop_capabilities else "2", "supervise",
         ], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         restarted = 0
         try:

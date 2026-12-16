@@ -24,3 +24,9 @@ The next acceptance work covers continuous service privilege separation and reco
 ## 2026-12-16 regression and acceptance work
 
 The [20-milestone audit](docs/development/linux-layer1-completion-audit.md) now estimates 66.25% completion. Optional cgroup-scoped scalar file read/write observation advanced file activity coverage while preserving open-only behavior. A separate network namespace opt-in matched procfs without changing the prior UTS-only profile. Native process lifecycle checks now include wait-verified group exit codes and fatal signals. Offline endpoint CSR enrollment and rotation passed with an ephemeral operator CA. The lab collector cleared runtime thread capabilities after attachment and retained delivery, counter heartbeats and cleanup. Signed upgrade and recovery passed with different collector binaries. systemd restarted the bounded service exactly once after an injected crash and the replacement run reconciled. Offline storage recovered a real killed writer and a kernel ENOSPC on a private bounded tmpfs. The 90-second active synthetic lifecycle benchmark drained 364 records with no observed loss. The audit records remaining Linux-only implementation and isolated verification work.
+
+## Additional Layer 1 implementation
+
+Added cgroup-scoped anonymous pipe observations, offline operator-authorized certificate issuance and revocation publication, and a staged non-root service template. A transient non-root service and the updated signed supervisor passed their native checks. The process-crash spool test passed with ext4 backing. Guest reboot, sudden power interruption and kernel module lifecycle still require disposable test targets. The [acceptance audit](docs/development/linux-layer1-completion-audit.md) preserves the original full gates.
+
+Two 60-second active mixed-profile arms reconciled all 2,100 records without observed loss. The original audit estimate remains 66.25%. [Performance details](PERFORMANCE.md)

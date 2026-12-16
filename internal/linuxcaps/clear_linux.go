@@ -1,6 +1,7 @@
-//go:build linux && amd64
+//go:build linux
 
-package main
+// Package linuxcaps manages irreversible Linux capability reduction.
+package linuxcaps
 
 import (
 	"runtime"
@@ -10,9 +11,9 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// clearCapabilities uses the pure Go runtime to clear each thread's capability
+// Clear uses the pure Go runtime to clear each thread's capability
 // sets. New threads inherit the cleared credentials. cgo builds fail closed.
-func clearCapabilities() error {
+func Clear() error {
 	_, _, err := syscall.AllThreadsSyscall6(unix.SYS_PRCTL, unix.PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0, 0)
 	if err != 0 {
 		return err

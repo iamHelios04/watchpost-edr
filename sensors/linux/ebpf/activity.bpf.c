@@ -4,7 +4,7 @@
 #include <bpf/bpf_core_read.h>
 #include "process_record.h"
 
-enum { IPC_PAIR = 1, UTS_CREATED, MODULE_FORMED, MODULE_TEARDOWN, NETNS_CREATED };
+enum { IPC_PAIR = 1, UTS_CREATED, MODULE_FORMED, MODULE_TEARDOWN, NETNS_CREATED, IPC_PIPE };
 struct ns_common { unsigned int inum; } __attribute__((preserve_access_index));
 struct uts_namespace { struct ns_common ns; } __attribute__((preserve_access_index));
 struct net { struct ns_common ns; } __attribute__((preserve_access_index));
@@ -22,7 +22,7 @@ struct activity_record {
 _Static_assert(sizeof(struct activity_record) == 88, "activity record size");
 _Static_assert(__builtin_offsetof(struct activity_record, name) == 40, "activity name offset");
 
-const volatile __u64 ipc_scope = 0, namespace_scope = 0, module_scope = 0, netns_scope = 0;
+const volatile __u64 ipc_scope = 0, namespace_scope = 0, module_scope = 0, netns_scope = 0, pipe_scope = 0;
 
 static __always_inline struct exec_counters *activity_stats(void)
 {
@@ -129,6 +129,15 @@ int observe_netns_unshare(const __u64 *ctx)
 		return 0;
 	}
 	return activity(scope, NETNS_CREATED, inode, 0);
+}
+
+SEC("fexit/do_pipe2")
+int observe_pipe(const __u64 *ctx)
+{
+	__u64 scope = bpf_get_current_cgroup_id();
+	if (!pipe_scope || scope != pipe_scope || (__s32)ctx[2])
+		return 0;
+	return activity(scope, IPC_PIPE, 0, 0);
 }
 
 SEC("raw_tp/module_load")

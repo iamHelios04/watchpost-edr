@@ -56,11 +56,22 @@ func run(args []string) (err error) {
 	crlFloor := flags.Uint64("tls-min-crl", 0, "operator-supplied CRL number floor")
 	identityDir := flags.String("identity-dir", "", "existing private endpoint identity directory")
 	identityURI := flags.String("identity-uri", "", "authorized endpoint URI SAN")
+	identityCRL := flags.String("identity-crl", "", "optional full CRL for the local endpoint certificate")
+	identityFloor := flags.Uint64("identity-min-crl", 0, "minimum acceptable local endpoint CRL number")
+	request := flags.String("identity-request", "", "path to the CSR approved for issuance")
+	issuerState := flags.String("issuer-state", "", "private directory for automatic CRL publication")
+	identityLife := flags.Duration("identity-life", time.Hour, "issued endpoint certificate validity")
 	identityCA := flags.String("identity-ca", "", "trusted endpoint certificate issuer roots")
 	if err := flags.Parse(args); err != nil || flags.NArg() < 1 || flags.NArg() > 2 {
 		return errors.New("invalid spool arguments")
 	}
 	command := flags.Arg(0)
+	if command == "issue-identity" || command == "publish-revocations" {
+		if flags.NArg() != 1 || *identityCA == "" || *private == "" {
+			return errors.New("issuer requires explicit CA and key")
+		}
+		return signIdentity(command, *identityCA, *private, *request, *identityURI, *crl, *cert, *issuerState, *identityLife)
+	}
 	if command == "request-identity" || command == "activate-identity" {
 		if flags.NArg() != 1 || *identityDir == "" || *identityURI == "" {
 			return errors.New("invalid endpoint enrollment arguments")
@@ -130,12 +141,12 @@ func run(args []string) (err error) {
 	case "send":
 		var pair tls.Certificate
 		var e error
-		if *identityDir != "" || *identityURI != "" || *identityCA != "" {
+		if *identityDir != "" || *identityURI != "" || *identityCA != "" || *identityCRL != "" || *identityFloor != 0 {
 			if *identityDir == "" || *identityURI == "" || *identityCA == "" || *cert != "" || *private != "" ||
 				*peer == "" || *crl == "" || *crlFloor == 0 {
 				return errors.New("managed enrollment requires managed transport and explicit endpoint roots")
 			}
-			pair, e = activeIdentity(*identityDir, *identityURI, *identityCA)
+			pair, e = activeIdentity(*identityDir, *identityURI, *identityCA, *identityCRL, *identityFloor)
 		} else {
 			pair, e = manualIdentity(*cert, *private)
 		}
@@ -190,7 +201,7 @@ func enroll(command, directory, uri, caPath, certPath string) (err error) {
 	return store.Activate(cert, pool, time.Now())
 }
 
-func activeIdentity(directory, uri, caPath string) (_ tls.Certificate, err error) {
+func activeIdentity(directory, uri, caPath, crlPath string, floor uint64) (_ tls.Certificate, err error) {
 	pool, err := trustRoots(caPath)
 	if err != nil {
 		return tls.Certificate{}, err
@@ -200,7 +211,25 @@ func activeIdentity(directory, uri, caPath string) (_ tls.Certificate, err error
 		return tls.Certificate{}, err
 	}
 	defer func() { err = errors.Join(err, store.Close()) }()
-	return store.Certificate(pool, time.Now())
+	now := time.Now()
+	pair, err := store.Certificate(pool, now)
+	if err != nil {
+		return tls.Certificate{}, err
+	}
+	if crlPath != "" || floor != 0 {
+		raw, err := readPEM(crlPath, false)
+		if err != nil {
+			return tls.Certificate{}, err
+		}
+		policy, err := transport.NewPeerPolicy(uri, floor, raw)
+		if err != nil {
+			return tls.Certificate{}, err
+		}
+		if err := policy.VerifyClient(pair, pool, now); err != nil {
+			return tls.Certificate{}, err
+		}
+	}
+	return pair, nil
 }
 
 func manualIdentity(certPath, keyPath string) (tls.Certificate, error) {
@@ -271,4 +300,59 @@ func readPEM(path string, private bool) ([]byte, error) {
 		return nil, errors.New("TLS material exceeds limit")
 	}
 	return data, nil
+}
+
+func signIdentity(command, caPath, keyPath, requestPath, uri, crlPath, revokePath, statePath string, life time.Duration) error {
+	ca, err := readPEM(caPath, false)
+	if err != nil {
+		return err
+	}
+	key, err := readPEM(keyPath, true)
+	if err != nil {
+		return err
+	}
+	defer clear(key)
+	issuer, err := transport.NewLocalIssuer(ca, key)
+	if err != nil {
+		return err
+	}
+	now := time.Now().UTC().Truncate(time.Second)
+	var result []byte
+	if command == "issue-identity" {
+		request, err := readPEM(requestPath, false)
+		if err != nil {
+			return err
+		}
+		result, err = issuer.Issue(request, uri, now, life)
+		if err != nil {
+			return err
+		}
+	} else {
+		var previous, revoke []byte
+		if crlPath != "" {
+			previous, err = readPEM(crlPath, false)
+			if err != nil {
+				return err
+			}
+		}
+		if revokePath != "" {
+			revoke, err = readPEM(revokePath, false)
+			if err != nil {
+				return err
+			}
+		}
+		if statePath != "" {
+			if crlPath != "" {
+				return errors.New("issuer state and previous snapshot are mutually exclusive")
+			}
+			result, err = issuer.PublishRevocations(statePath, revoke, now)
+		} else {
+			result, err = issuer.Revocations(previous, revoke, now)
+		}
+		if err != nil {
+			return err
+		}
+	}
+	_, err = os.Stdout.Write(result)
+	return err
 }

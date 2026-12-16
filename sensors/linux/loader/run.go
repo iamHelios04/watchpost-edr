@@ -39,7 +39,7 @@ type Config struct {
 	CredentialCgroup                         string
 	MemoryCgroup                             string
 	IPCCgroup, NamespaceCgroup, ModuleCgroup string
-	NetNSCgroup                              string
+	NetNSCgroup, PipeCgroup                  string
 	QueueDepth                               int
 	HealthInterval                           time.Duration
 }
@@ -82,6 +82,7 @@ func (cfg Config) Run(ctx context.Context, output collector.Output, health colle
 		{path: cfg.NamespaceCgroup, stage: "namespace_scope", id: &activity.namespace},
 		{path: cfg.ModuleCgroup, stage: "module_scope", id: &activity.module},
 		{path: cfg.NetNSCgroup, stage: "netns_scope", id: &activity.netns},
+		{path: cfg.PipeCgroup, stage: "pipe_scope", id: &activity.pipe},
 	}
 	closeScopes := func() error {
 		var err error
@@ -228,7 +229,7 @@ func (cfg Config) Run(ctx context.Context, output collector.Output, health colle
 		{fileCgroup != 0, []string{"file.open"}}, {cfg.FileIO, []string{"file.read", "file.write"}}, {networkCgroup != 0, []string{"network.connect"}},
 		{credentialCgroup != 0, []string{"process.credential_commit"}}, {memoryCgroup != 0, []string{"memory.protect"}},
 		{activity.ipc != 0, []string{"ipc.socketpair"}}, {activity.namespace != 0, []string{"namespace.uts_create"}},
-		{activity.module != 0, []string{"kernel.module_lifecycle"}}, {activity.netns != 0, []string{"namespace.net_create"}},
+		{activity.module != 0, []string{"kernel.module_lifecycle"}}, {activity.netns != 0, []string{"namespace.net_create"}}, {activity.pipe != 0, []string{"ipc.pipe"}},
 	} {
 		if enabled.on {
 			profiles = append(profiles, enabled.names...)

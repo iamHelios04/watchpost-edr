@@ -100,3 +100,14 @@ One synthetic baseline and one active arm ran for 90 seconds each at one success
 | 16.339% | 17.690% | +1.351 pp | 0.367% | 40,624,128 bytes |
 
 Active peak temperature was 48 °C. The active minimum available memory was 6,871,008 KiB. Capture-to-reader p95 upper bound was 2.097 ms and the maximum was 148.217 ms. Reader-to-write maximum was 41.244 ms with batching enabled. Shutdown took 0.186 seconds. This single pair covers the stated synthetic workload. Repeated mixed-file, network, spool and representative-load trials remain open.
+
+## Mixed Linux profiles on the NUC
+
+Two paired 60-second arms at one process per second alternated the baseline and collection order. Each controlled process produced nine independently checked events across process lifecycle, regular-file operations, IPv4 loopback, socketpair and anonymous pipe creation. The workload used a temporary cgroup and private loopback namespace. Both active arms used the standard ring, queue depth eight and one-second heartbeats. The first sustained attempt hit the harness pipe byte limit. The successful run used a fixed 4 MiB observation limit without changing the collector or the loss requirements.
+
+| Pair | Host CPU baseline | Host CPU active | Delta | Collector CPU, one core | Active records | Active RSS peak |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 11.756% | 12.528% | +0.772 pp | 0.617% | 1,067 | 54,276,096 bytes |
+| 2 | 11.401% | 11.802% | +0.401 pp | 0.617% | 1,033 | 54,599,680 bytes |
+
+The mean paired difference was +0.587 percentage points. Both active arms reconciled all 2,100 written records with zero observed loss, including 1,080 independently matched workload records. Maximum reported temperature was 49 °C. Capture-to-reader p95 upper bounds were 2.097 ms and 1.049 ms. The first active arm had an outlier of 1.023 seconds. The second maximum was 2.955 ms. Reader-to-write maxima were 41.668 ms and 40.353 ms. These measurements cover the NUC and this synthetic workload. Production workload, durable spool throughput and repeatable tail-latency acceptance remain open. [Benchmark fixture](tests/integration/linux_mixed.py)

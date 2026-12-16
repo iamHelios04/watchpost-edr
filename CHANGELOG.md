@@ -2,6 +2,9 @@
 
 ## Unreleased • 2026-12-16
 
+- Added opt-in anonymous-pipe creation observations and a bounded process, file, network and IPC benchmark.
+- Added offline endpoint issuance and numbered revocation publication. Verified a non-root transient collector and staged a boot-startable observation unit template.
+
 - Added last-thread exit status and cgroup-scoped file read, file write and network namespace observations with versioned schemas.
 - Added operator-issued offline endpoint enrollment and key rotation, post-attachment capability clearing and interrupted signed release recovery.
 - Verified different-binary release activation, process crash and isolated ENOSPC recovery, and a bounded lifecycle performance run.

@@ -6,6 +6,7 @@ import pathlib
 import subprocess
 import sys
 import tempfile
+import time
 
 
 def main(binary):
@@ -23,32 +24,48 @@ def main(binary):
         base = [binary, "-identity-dir", directory, "-identity-uri", identity]
         request = lab / "request.pem"
         issued = lab / "issued.pem"
-        extensions = lab / "extensions"
         state = directory / "active-identity.pem"
+        signing = [binary, "-identity-ca", ca, "-tls-key", key]
         active_before = None
-        for days in (1, 2):
+        leaves = []
+        for hours in (1, 2):
             csr = subprocess.check_output([*base, "request-identity"], timeout=5)
             assert csr == subprocess.check_output([*base, "request-identity"], timeout=5)
             request.write_bytes(csr)
-            for uri in ("spiffe://other.lab/endpoint/one", identity):
-                extensions.write_text(f"subjectAltName=URI:{uri}\nextendedKeyUsage=clientAuth\n"
-                                      "keyUsage=digitalSignature\nbasicConstraints=CA:FALSE\n")
-                subprocess.run([
-                    "openssl", "x509", "-req", "-in", request, "-CA", ca, "-CAkey", key,
-                    "-set_serial", str(days), "-days", str(days), "-extfile", extensions, "-out", issued,
-                ], check=True, timeout=5, capture_output=True)
-                result = subprocess.run([*base, "-identity-ca", ca, "-tls-cert", issued, "activate-identity"],
-                                        timeout=5, capture_output=True)
-                if uri != identity:
-                    assert result.returncode == 1
-                    assert (state.read_bytes() if state.exists() else None) == active_before
-                else:
-                    assert result.returncode == 0 and not result.stdout
-                    after = state.read_bytes()
-                    assert after != active_before and state.stat().st_mode & 0o777 == 0o600
-                    active_before = after
+            issuance = [*signing, "-identity-request", request, "-identity-life", f"{hours}h", "-identity-uri"]
+            bad = subprocess.run([*issuance, "spiffe://other.lab/endpoint/one", "issue-identity"],
+                                 timeout=5, capture_output=True)
+            assert bad.returncode == 1 and not bad.stdout
+            issued.write_bytes(subprocess.check_output([*issuance, identity, "issue-identity"], timeout=5))
+            subprocess.run([*base, "-identity-ca", ca, "-tls-cert", issued, "activate-identity"],
+                           timeout=5, check=True, capture_output=True)
+            after = state.read_bytes()
+            assert after != active_before and state.stat().st_mode & 0o777 == 0o600
+            active_before = after
+            leaf = lab / f"leaf-{hours}.pem"
+            leaf.write_bytes(issued.read_bytes())
+            leaves.append(leaf)
+        prior, latest = lab / "prior.crl", lab / "latest.crl"
+        issuer_state = lab / "issuer"
+        issuer_state.mkdir(mode=0o700)
+        publish = [*signing, "-issuer-state", issuer_state]
+        prior.write_bytes(subprocess.check_output([*publish, "publish-revocations"], timeout=5))
+        assert prior.read_bytes() == (issuer_state / "current.crl").read_bytes()
+        time.sleep(1.05)
+        latest.write_bytes(subprocess.check_output(
+            [*publish, "-tls-cert", leaves[0], "publish-revocations"], timeout=5))
+        assert latest.read_bytes() == (issuer_state / "current.crl").read_bytes()
+        assert b"0x02" in subprocess.check_output(
+            ["openssl", "crl", "-in", latest, "-noout", "-crlnumber"], timeout=5)
+        for index, leaf in enumerate(leaves):
+            verified = subprocess.run(["openssl", "verify", "-crl_check", "-CAfile", ca, "-CRLfile", latest, leaf],
+                                      capture_output=True, timeout=5)
+            assert (verified.returncode == 0) == (index == 1), verified.stderr
+            if index == 0:
+                assert b"certificate revoked" in verified.stderr
         print(json.dumps({"initial_enrollment": True, "renewal": True, "wrong_trust_domain_denied": True,
-                          "pending_key_stable_across_commands": True}))
+                          "revoked_original_denied": True, "renewed_accepted": True}))
+
 
 
 if __name__ == "__main__":

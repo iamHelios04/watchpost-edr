@@ -12,6 +12,7 @@ import (
 
 	"golang.org/x/sys/unix"
 	"helios.local/edr/internal/collector"
+	"helios.local/edr/internal/linuxcaps"
 	"helios.local/edr/sensors/linux/loader"
 )
 
@@ -54,6 +55,7 @@ func run(args []string) int {
 	credentialCgroup := flags.String("credential-cgroup", "", "observe numeric credential transitions in this lab cgroup")
 	memoryCgroup := flags.String("memory-cgroup", "", "observe successful memory protection requests in this lab cgroup")
 	ipc := flags.String("ipc-cgroup", "", "observe UNIX socketpairs")
+	pipes := flags.String("pipe-cgroup", "", "observe anonymous pipe creation in this cgroup")
 	namespaces := flags.String("namespace-cgroup", "", "observe UTS namespace creation")
 	netNS := flags.String("netns-cgroup", "", "observe network namespace creation in this cgroup")
 	modules := flags.String("module-cgroup", "", "observe module lifecycle phases")
@@ -71,7 +73,7 @@ func run(args []string) int {
 		return 2
 	}
 	cfg := loader.Config{
-		EndpointID: *endpoint, Details: *details, RingBytes: uint32(*ring), MeasureLatency: *measure, Lifecycle: *lifecycle, FileCgroup: *fileCgroup, FileIO: *fileIO, NetworkCgroup: *networkCgroup, CredentialCgroup: *credentialCgroup, MemoryCgroup: *memoryCgroup, IPCCgroup: *ipc, NamespaceCgroup: *namespaces, ModuleCgroup: *modules, NetNSCgroup: *netNS, QueueDepth: *queue, HealthInterval: *interval,
+		EndpointID: *endpoint, Details: *details, RingBytes: uint32(*ring), MeasureLatency: *measure, Lifecycle: *lifecycle, FileCgroup: *fileCgroup, FileIO: *fileIO, NetworkCgroup: *networkCgroup, CredentialCgroup: *credentialCgroup, MemoryCgroup: *memoryCgroup, IPCCgroup: *ipc, NamespaceCgroup: *namespaces, ModuleCgroup: *modules, NetNSCgroup: *netNS, PipeCgroup: *pipes, QueueDepth: *queue, HealthInterval: *interval,
 	}
 	now := time.Now()
 	deadline := now.Add(*duration)
@@ -102,7 +104,7 @@ func run(args []string) int {
 	report := func(h loader.Health) error {
 		terminalSent = h.State != "running"
 		if *dropCapabilities && h.State == "running" && h.SampledAt == "" {
-			privilegeErr = clearCapabilities()
+			privilegeErr = linuxcaps.Clear()
 			if privilegeErr != nil {
 				return privilegeErr
 			}

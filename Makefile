@@ -28,6 +28,6 @@ build-lab: build
 stage-lab: build-lab
 	@set -eu; stage=$$(mktemp -d build/helios-lab.XXXXXXXX); \
 	install -m 0755 build/helios-agent build/helios-labspool build/helios-labrelease "$$stage/"; \
-	install -m 0644 packaging/lab/helios-diagnostics.service THIRD_PARTY_NOTICES.md "$$stage/"; \
-	(cd "$$stage" && sha256sum helios-agent helios-labspool helios-labrelease helios-diagnostics.service THIRD_PARTY_NOTICES.md > SHA256SUMS && sha256sum -c SHA256SUMS); \
+	install -m 0644 packaging/lab/helios-diagnostics.service packaging/lab/helios-observe@.service THIRD_PARTY_NOTICES.md "$$stage/"; \
+	(cd "$$stage" && sha256sum helios-agent helios-labspool helios-labrelease helios-diagnostics.service helios-observe@.service THIRD_PARTY_NOTICES.md > SHA256SUMS && sha256sum -c SHA256SUMS); \
 	printf 'Staged private lab bundle at %s\n' "$$stage"

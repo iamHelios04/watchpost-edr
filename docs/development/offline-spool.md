@@ -9,3 +9,5 @@ Local tests passed for restart, encryption, wrong key, quota, incomplete write r
 ### Linux process and filesystem fault tests
 
 A killed child left one durable accepted record and a partial write. Reopening recovered precisely the partial stage, preserved the committed ciphertext and accepted the retry. In a private mount namespace the 64 KiB tmpfs fault test obtained actual ENOSPC during append. Returning freed space, reopening and replaying delivered both records. Persistent disk, reboot and physical power interruption remain open. [Fault fixture](../../internal/spool/spool_fault_linux_test.go)
+
+The process-kill fixture also passed on the host's ext4-backed temporary directory. It recovered acknowledged data after the child process died and the spool reopened. This exercises application crash handling on a persistent filesystem. Kernel crash, disk-cache behavior, reboot and power-loss verification require a disposable boot target with a separate test volume and an external interruption controller. Never interrupt the development host for that test.

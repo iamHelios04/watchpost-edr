@@ -41,6 +41,7 @@ type Settings struct {
 	Namespace       string `json:"namespace,omitempty"`
 	Module          string `json:"module,omitempty"`
 	NetNS           string `json:"netns,omitempty"`
+	Pipe            string `json:"pipe,omitempty"`
 }
 
 func canonical(data []byte, target any) bool {

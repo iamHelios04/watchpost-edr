@@ -28,6 +28,7 @@ const (
 	ExitStatusVersion    = "0.10"
 	FileIOVersion        = "0.11"
 	NetNSVersion         = "0.12"
+	PipeVersion          = "0.13"
 	MaxLine              = 4096
 	ExecSource           = "linux.sched.sched_process_exec"
 	CreationSource       = "linux.sched.sched_process_fork"
@@ -39,6 +40,7 @@ const (
 	CredentialSource     = "linux.credentials.commit_creds"
 	MemorySource         = "linux.memory.do_mprotect_pkey"
 	IPCSource            = "linux.socket.__sys_socketpair"
+	PipeSource           = "linux.pipe.do_pipe2"
 	NamespaceSource      = "linux.namespace.ksys_unshare"
 	ModuleFormedSource   = "linux.module.module_load"
 	ModuleTeardownSource = "linux.module.module_free"
@@ -250,7 +252,7 @@ func (e Event) Validate() error {
 	memoryProtect := e.Type == "memory.protect"
 	ipc, namespace, module := e.Type == "ipc.socketpair", (e.Type == "namespace.uts_create" || e.Type == "namespace.net_create"), e.Type == "kernel.module_lifecycle"
 	hasFile := e.Type == "file.open" || e.Type == "file.read" || e.Type == "file.write"
-	scoped := hasFile || e.Type == "network.connect" || credentialCommit || memoryProtect || ipc || namespace || module
+	scoped := hasFile || e.Type == "network.connect" || credentialCommit || memoryProtect || ipc || e.Type == "ipc.pipe" || namespace || module
 	if (e.IPC != nil) != ipc || (e.Namespace != nil) != namespace || (e.Module != nil) != module {
 		return errors.New("incorrect activity payload")
 	}
@@ -401,6 +403,8 @@ func (e Event) validClassification(minor uint64) bool {
 			e.Outcome == "success" && e.Source == MemorySource
 	}
 	switch e.Type {
+	case "ipc.pipe":
+		return minor >= 13 && e.Category == "ipc" && e.Action == "create" && e.Outcome == "success" && e.Source == PipeSource
 	case "ipc.socketpair":
 		return minor >= 9 && e.Category == "ipc" && e.Action == "create" && e.Outcome == "success" && e.Source == IPCSource
 	case "namespace.net_create":
@@ -453,7 +457,7 @@ func (e Event) availability(path string, present bool) error {
 }
 
 func (e Event) Line() ([]byte, error) {
-	if e.SchemaVersion != Version && e.SchemaVersion != LifecycleVersion && e.SchemaVersion != AncestryVersion && e.SchemaVersion != FileVersion && e.SchemaVersion != NetworkVersion && e.SchemaVersion != CredentialVersion && e.SchemaVersion != MemoryVersion && e.SchemaVersion != ActivityVersion && e.SchemaVersion != ExitStatusVersion && e.SchemaVersion != FileIOVersion && e.SchemaVersion != NetNSVersion {
+	if e.SchemaVersion != Version && e.SchemaVersion != LifecycleVersion && e.SchemaVersion != AncestryVersion && e.SchemaVersion != FileVersion && e.SchemaVersion != NetworkVersion && e.SchemaVersion != CredentialVersion && e.SchemaVersion != MemoryVersion && e.SchemaVersion != ActivityVersion && e.SchemaVersion != ExitStatusVersion && e.SchemaVersion != FileIOVersion && e.SchemaVersion != NetNSVersion && e.SchemaVersion != PipeVersion {
 		return nil, errors.New("cannot emit another schema version")
 	}
 	if err := e.Validate(); err != nil {

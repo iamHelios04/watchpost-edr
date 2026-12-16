@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"helios.local/edr/internal/collector"
+	"helios.local/edr/internal/linuxcaps"
 	"helios.local/edr/schema/events"
 )
 
@@ -40,7 +41,7 @@ func Run(ctx context.Context, executable *os.File, endpoint string, duration tim
 	var last Result
 	var err error
 	for attempt := 1; attempt <= attempts; attempt++ {
-		last, err = once(ctx, executable, endpoint, duration, dropCapabilities)
+		last, err = once(ctx, executable, endpoint, duration, dropCapabilities, dropCapabilities && attempts == 1)
 		last.Attempts = attempt
 		if err == nil || ctx.Err() != nil || attempt == attempts {
 			return last, err
@@ -54,7 +55,7 @@ func Run(ctx context.Context, executable *os.File, endpoint string, duration tim
 	return last, err
 }
 
-func once(ctx context.Context, executable *os.File, endpoint string, duration time.Duration, dropCapabilities bool) (Result, error) {
+func once(ctx context.Context, executable *os.File, endpoint string, duration time.Duration, dropCapabilities, dropSupervisor bool) (Result, error) {
 	runCtx, cancel := context.WithTimeout(ctx, duration+6*time.Second)
 	defer cancel()
 	args := []string{"-endpoint-id", endpoint, "-duration", duration.String(), "-health-interval", "1s"}
@@ -87,6 +88,12 @@ func once(ctx context.Context, executable *os.File, endpoint string, duration ti
 		}
 	}()
 
+	// With one attempt, the launcher no longer needs startup privileges.
+	if dropSupervisor {
+		if err := linuxcaps.Clear(); err != nil {
+			return Result{}, err
+		}
+	}
 	eventResult := make(chan observed, 1)
 	go func() {
 		reader := bufio.NewReaderSize(io.LimitReader(eventPipe, 1<<20+1), events.MaxLine+1)

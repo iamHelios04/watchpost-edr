@@ -1,0 +1,29 @@
+[Unit]
+Description=HELIOS bounded Linux observation sessions for %i
+ConditionPathIsDirectory=/var/lib/helios-lab/%i
+ConditionPathExists=/etc/helios-lab/release.pub
+StartLimitIntervalSec=40s
+StartLimitBurst=3
+
+[Service]
+Type=exec
+User=helios-sensor
+Group=helios-sensor
+ExecStart=/usr/local/libexec/helios/helios-labrelease -root /var/lib/helios-lab/%i -public-key /etc/helios-lab/release.pub -endpoint-id %i -duration 20s -attempts 1 -drop-collector-capabilities supervise
+Restart=always
+RestartSec=5s
+RuntimeMaxSec=32s
+TimeoutStopSec=8s
+KillMode=control-group
+NoNewPrivileges=yes
+CapabilityBoundingSet=CAP_BPF CAP_PERFMON CAP_SYS_PTRACE CAP_DAC_READ_SEARCH
+AmbientCapabilities=CAP_BPF CAP_PERFMON CAP_SYS_PTRACE CAP_DAC_READ_SEARCH
+ProtectSystem=strict
+ProtectHome=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX
+LimitCORE=0
+TasksMax=48
+
+[Install]
+WantedBy=multi-user.target

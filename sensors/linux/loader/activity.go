@@ -19,7 +19,7 @@ import (
 	"helios.local/edr/schema/events"
 )
 
-const activitySHA256 = "f7af6a9a98269f59ef97c2551574b8e34f2fe54bb6bb7cb642dce9195c48076a"
+const activitySHA256 = "8f4b2a802339d811c373540f3b30649b0f693feeec2b966228b6169025689076"
 const activityRecordSize = 88
 
 const (
@@ -28,10 +28,11 @@ const (
 	moduleFormed
 	moduleTeardown
 	netnsCreated
+	ipcPipe
 )
 
 type activityScopes struct {
-	ipc, namespace, module, netns uint64
+	ipc, namespace, module, netns, pipe uint64
 }
 
 func attachActivity(types *btf.Spec, obj *execObjects, ring uint32, scopes activityScopes) (func() error, error) {
@@ -48,7 +49,7 @@ func attachActivity(types *btf.Spec, obj *execObjects, ring uint32, scopes activ
 	spec.Maps[activityMapEvents].MaxEntries = ring
 	for name, scope := range map[string]uint64{
 		activityVarIpcScope: scopes.ipc, activityVarNamespaceScope: scopes.namespace, activityVarModuleScope: scopes.module,
-		activityVarNetnsScope: scopes.netns,
+		activityVarNetnsScope: scopes.netns, activityVarPipeScope: scopes.pipe,
 	} {
 		if err := spec.Variables[name].Set(scope); err != nil {
 			return nil, &StageError{"activity_scope", err}
@@ -62,6 +63,7 @@ func attachActivity(types *btf.Spec, obj *execObjects, ring uint32, scopes activ
 		length     uint32
 	}{
 		{activityProgObserveSocketpair, scopes.ipc, "", 4, 4},
+		{activityProgObservePipe, scopes.pipe, "", 2, 0},
 		{activityProgObserveUtsUnshare, scopes.namespace, "", 1, 8},
 		{activityProgObserveNetnsUnshare, scopes.netns, "", 1, 8},
 		{activityProgObserveModuleFormed, scopes.module, "module_load", 0, 0},
@@ -83,6 +85,18 @@ func attachActivity(types *btf.Spec, obj *execObjects, ring uint32, scopes activ
 			}
 			arg, argOK := btf.UnderlyingType(proto.Params[0].Type).(*btf.Int)
 			ret, retOK := btf.UnderlyingType(proto.Return).(*btf.Int)
+			if h.program == activityProgObservePipe {
+				pointer, ok := btf.UnderlyingType(proto.Params[0].Type).(*btf.Pointer)
+				flags, flagsOK := btf.UnderlyingType(proto.Params[1].Type).(*btf.Int)
+				if !ok || !flagsOK || flags.Size != 4 || !retOK || ret.Size != 4 {
+					return nil, &StageError{"activity_btf", errors.New("incompatible pipe arguments or return")}
+				}
+				fd, ok := btf.UnderlyingType(pointer.Target).(*btf.Int)
+				if !ok || fd.Size != 4 {
+					return nil, &StageError{"activity_btf", errors.New("incompatible pipe descriptor type")}
+				}
+				continue
+			}
 			if !argOK || !retOK || arg.Size != h.length || ret.Size != 4 {
 				return nil, &StageError{"activity_btf", errors.New("incompatible activity hook argument or return")}
 			}
@@ -153,6 +167,8 @@ func decodeActivity(b []byte, scopes activityScopes) (activityObservation, error
 	var scope uint64
 	var valid bool
 	switch o.kind {
+	case ipcPipe:
+		scope, valid = scopes.pipe, o.value == 0
 	case ipcPair:
 		scope, valid = scopes.ipc, o.value == 1 || o.value == 2 || o.value == 5
 	case utsCreated:
@@ -183,6 +199,9 @@ func (p profile) normalizeActivity(o activityObservation, received time.Time, ra
 	e.Extensions.Linux.CgroupID = strconv.FormatUint(o.scope, 10)
 	missing := p.setScopedProcess(&e, o.pid, o.start)
 	switch o.kind {
+	case ipcPipe:
+		e.SchemaVersion = events.PipeVersion
+		e.Category, e.Type, e.Action, e.Source = "ipc", "ipc.pipe", "create", events.PipeSource
 	case ipcPair:
 		e.Category, e.Type, e.Action, e.Source = "ipc", "ipc.socketpair", "create", events.IPCSource
 		e.IPC = &events.IPC{SocketType: map[uint32]string{1: "stream", 2: "datagram", 5: "seqpacket"}[o.value]}

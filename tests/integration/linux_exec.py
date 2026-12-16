@@ -28,7 +28,7 @@ def check(condition, reason):
 
 
 class Session:
-    def __init__(self, binary, *, details=False, ring=262144, duration=30, small_pipe=False, measure=False, lifecycle=False, file_cgroup="", network_cgroup="", credential_cgroup="", memory_cgroup="", activity_group="", delivery=False, drop_capabilities=False, file_io=False, netns_cgroup=""):
+    def __init__(self, binary, *, details=False, ring=262144, duration=30, small_pipe=False, measure=False, lifecycle=False, file_cgroup="", network_cgroup="", credential_cgroup="", memory_cgroup="", activity_group="", delivery=False, drop_capabilities=False, file_io=False, netns_cgroup="", pipe_cgroup="", ipc_cgroup="", byte_limit=BYTE_LIMIT):
         args = ["/usr/bin/setpriv", "--no-new-privs", "--bounding-set=" + CAPS, binary,
                 "-endpoint-id", ENDPOINT, "-duration", f"{duration}s", "-ring-bytes", str(ring)]
         if drop_capabilities:
@@ -54,12 +54,17 @@ class Session:
         if activity_group:
             for source in ("ipc", "namespace", "module"):
                 args.extend(["-" + source + "-cgroup", activity_group])
+        if pipe_cgroup:
+            args.extend(["-pipe-cgroup", pipe_cgroup])
+        if ipc_cgroup:
+            args.extend(["-ipc-cgroup", ipc_cgroup])
         if netns_cgroup:
             args.extend(["-netns-cgroup", netns_cgroup])
         self.proc = subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         self.selector = selectors.DefaultSelector()
         self.buffers = {"out": b"", "err": b""}
         self.bytes = {"out": 0, "err": 0}
+        self.byte_limit = byte_limit
         self.events, self.health = [], []
         for pipe, label in [(self.proc.stdout, "out"), (self.proc.stderr, "err")]:
             os.set_blocking(pipe.fileno(), False)
@@ -93,7 +98,7 @@ class Session:
                 check(not self.buffers[label], f"incomplete line on {label}")
                 continue
             self.bytes[label] += len(data)
-            check(self.bytes[label] <= BYTE_LIMIT, f"{label} byte budget exceeded")
+            check(self.bytes[label] <= self.byte_limit, f"{label} byte budget exceeded")
             check(MARKER.encode() not in self.buffers[label] + data, f"marker found on {label}")
             lines = (self.buffers[label] + data).split(b"\n")
             self.buffers[label] = lines.pop()

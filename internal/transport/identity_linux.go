@@ -27,21 +27,33 @@ const (
 
 // IdentityStore owns endpoint-side keys in a private laboratory directory.
 type IdentityStore struct {
-	root *os.Root
-	dir  *os.File
-	uri  *url.URL
+	*privateDirectory
+	uri *url.URL
 }
 
-func OpenIdentity(path, identity string) (_ *IdentityStore, err error) {
+type privateDirectory struct {
+	root *os.Root
+	dir  *os.File
+}
+
+func OpenIdentity(path, identity string) (*IdentityStore, error) {
 	uri, err := managedURI(identity)
 	if err != nil {
 		return nil, err
 	}
+	dir, err := openPrivateDirectory(path)
+	if err != nil {
+		return nil, err
+	}
+	return &IdentityStore{privateDirectory: dir, uri: uri}, nil
+}
+
+func openPrivateDirectory(path string) (_ *privateDirectory, err error) {
 	root, err := os.OpenRoot(path)
 	if err != nil {
 		return nil, err
 	}
-	store := &IdentityStore{root: root, uri: uri}
+	store := &privateDirectory{root: root}
 	defer func() {
 		if err != nil {
 			err = errors.Join(err, store.Close())
@@ -65,14 +77,14 @@ func OpenIdentity(path, identity string) (_ *IdentityStore, err error) {
 	return store, nil
 }
 
-func (s *IdentityStore) Close() error {
+func (s *privateDirectory) Close() error {
 	if s.dir == nil {
 		return s.root.Close()
 	}
 	return errors.Join(s.dir.Close(), s.root.Close())
 }
 
-func (s *IdentityStore) read(name string) ([]byte, error) {
+func (s *privateDirectory) read(name string) ([]byte, error) {
 	f, err := s.root.OpenFile(name, os.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK, 0)
 	if err != nil {
 		return nil, err
@@ -95,7 +107,7 @@ func (s *IdentityStore) read(name string) ([]byte, error) {
 	return raw, nil
 }
 
-func (s *IdentityStore) put(name string, data []byte) error {
+func (s *privateDirectory) put(name string, data []byte) error {
 	if len(data) == 0 || len(data) > maxIdentitySize {
 		return errors.New("identity snapshot exceeds size limit")
 	}
@@ -281,4 +293,27 @@ func (s *IdentityStore) Certificate(roots *x509.CertPool, now time.Time) (tls.Ce
 		return tls.Certificate{}, err
 	}
 	return pair, nil
+}
+
+// PublishRevocations serializes CRL creation and publishes a verified next
+// snapshot atomically in an operator-owned issuer state directory.
+func (i *LocalIssuer) PublishRevocations(path string, revoke []byte, now time.Time) (_ []byte, err error) {
+	dir, err := openPrivateDirectory(path)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { err = errors.Join(err, dir.Close()) }()
+	const current = "current.crl"
+	previous, err := dir.read(current)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return nil, err
+	}
+	next, err := i.Revocations(previous, revoke, now)
+	if err != nil {
+		return nil, err
+	}
+	if err := dir.put(current, next); err != nil {
+		return nil, err
+	}
+	return next, nil
 }
