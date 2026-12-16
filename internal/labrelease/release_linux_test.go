@@ -68,6 +68,24 @@ func TestSignedActivationUpgradeAndRollback(t *testing.T) {
 	if err := i.Install(a, now); err != nil {
 		t.Fatal(err)
 	}
+	// Emulate a crash after the staged release was renamed and before
+	// the new activation state reached disk.
+	published := filepath.Join(target, "release-two")
+	if err := os.Mkdir(published, 0700); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{artifactNames[0], artifactNames[1], "release.json"} {
+		data, err := os.ReadFile(filepath.Join(b, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(published, name), data, 0500); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if state, err := i.Status(); err != nil || state.Active != "one" {
+		t.Fatalf("uncommitted stage changed activation: %+v %v", state, err)
+	}
 	if err := i.Install(b, now); err != nil {
 		t.Fatal(err)
 	}

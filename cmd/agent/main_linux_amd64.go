@@ -49,14 +49,17 @@ func run(args []string) int {
 	duration := flags.Duration("duration", 60*time.Second, "bounded lab run duration")
 	lifecycle := flags.Bool("process-lifecycle", false, "observe process creation and group termination in the lab")
 	fileCgroup := flags.String("file-cgroup", "", "observe regular-file opens in this relative lab cgroup")
+	fileIO := flags.Bool("file-io", false, "also observe successful regular-file reads and writes in the chosen cgroup")
 	networkCgroup := flags.String("network-cgroup", "", "observe successful IP stream connects in this lab cgroup")
 	credentialCgroup := flags.String("credential-cgroup", "", "observe numeric credential transitions in this lab cgroup")
 	memoryCgroup := flags.String("memory-cgroup", "", "observe successful memory protection requests in this lab cgroup")
 	ipc := flags.String("ipc-cgroup", "", "observe UNIX socketpairs")
 	namespaces := flags.String("namespace-cgroup", "", "observe UTS namespace creation")
+	netNS := flags.String("netns-cgroup", "", "observe network namespace creation in this cgroup")
 	modules := flags.String("module-cgroup", "", "observe module lifecycle phases")
 	queue := flags.Int("queue-depth", 0, "bounded user-space output queue")
 	interval := flags.Duration("health-interval", 0, "optional runtime health interval")
+	dropCapabilities := flags.Bool("drop-capabilities", false, "clear Linux capabilities before reporting readiness")
 	signedFD := flags.Int("signed-config-fd", -1, "inherited signed configuration pipe")
 	keyFD := flags.Int("config-key-fd", -1, "inherited trusted Ed25519 public key pipe")
 	minSequence := flags.Uint64("config-min-sequence", 0, "operator-provided minimum sequence")
@@ -68,7 +71,7 @@ func run(args []string) int {
 		return 2
 	}
 	cfg := loader.Config{
-		EndpointID: *endpoint, Details: *details, RingBytes: uint32(*ring), MeasureLatency: *measure, Lifecycle: *lifecycle, FileCgroup: *fileCgroup, NetworkCgroup: *networkCgroup, CredentialCgroup: *credentialCgroup, MemoryCgroup: *memoryCgroup, IPCCgroup: *ipc, NamespaceCgroup: *namespaces, ModuleCgroup: *modules, QueueDepth: *queue, HealthInterval: *interval,
+		EndpointID: *endpoint, Details: *details, RingBytes: uint32(*ring), MeasureLatency: *measure, Lifecycle: *lifecycle, FileCgroup: *fileCgroup, FileIO: *fileIO, NetworkCgroup: *networkCgroup, CredentialCgroup: *credentialCgroup, MemoryCgroup: *memoryCgroup, IPCCgroup: *ipc, NamespaceCgroup: *namespaces, ModuleCgroup: *modules, NetNSCgroup: *netNS, QueueDepth: *queue, HealthInterval: *interval,
 	}
 	now := time.Now()
 	deadline := now.Add(*duration)
@@ -76,7 +79,7 @@ func run(args []string) int {
 		overridden := false
 		flags.Visit(func(f *flag.Flag) {
 			switch f.Name {
-			case "signed-config-fd", "config-key-fd", "config-min-sequence", "endpoint-id":
+			case "signed-config-fd", "config-key-fd", "config-min-sequence", "endpoint-id", "drop-capabilities":
 			default:
 				overridden = true
 			}
@@ -95,8 +98,18 @@ func run(args []string) int {
 	ctx, cancel := context.WithDeadline(ctx, deadline)
 	defer cancel()
 	terminalSent := false
+	var privilegeErr error
 	report := func(h loader.Health) error {
 		terminalSent = h.State != "running"
+		if *dropCapabilities && h.State == "running" && h.SampledAt == "" {
+			privilegeErr = clearCapabilities()
+			if privilegeErr != nil {
+				return privilegeErr
+			}
+		}
+		if privilegeErr != nil {
+			h.Stage, h.ErrorClass = "privilege_drop", "failed"
+		}
 		return health(h)
 	}
 	output := func(b []byte, deadline time.Time) error { return pipeWrite(1, b, deadline) }

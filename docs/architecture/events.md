@@ -62,3 +62,11 @@ Encoded limit is 4096 bytes including LF. Accept at most eight nested objects, 6
 Same-major versions preserve required fields, units, enums and prior semantics. Readers preserve source IDs and omit data absent in earlier minor versions. Future consumers need versioned fixtures and an agreed migration and retirement policy. Format compatibility does not imply native Windows or macOS support.
 
 Use [OCSF Process Activity](https://github.com/ocsf/ocsf-schema/blob/main/events/system/process_activity.json) and [ECS event fields](https://www.elastic.co/guide/en/ecs/current/ecs-event.html) as mapping references. Test mappings before claiming interoperability.
+
+## Linux lifecycle and file I/O additions
+
+Schema 0.10 process.exit can include process.termination with exactly one of code (0–255) or signal (1–64). The optional field has an explicit unavailable status when the kernel read cannot establish a result. The group termination observation uses the group exit status selected at taskstats_exit with the group leader status as a fallback. It does not establish dump creation. Historical 0.3 exit events remain readable.
+
+Schema 0.11 defines file.read and file.write from a positive synchronous scalar VFS return. The operation carries the existing file device and inode fields with access equal to the operation direction. Zero-byte and failed calls do not emit these new types. The cgroup field reflects the current cgroup at return. Paths, data, offsets and byte counts are omitted. The default file.open output keeps schema 0.5.
+
+Schema 0.12 defines namespace.net_create from a successful CLONE_NEWNET unshare. The payload contains the resulting network namespace inode. The new opt-in scope is independent from UTS creation and never applies to clone, setns, names, network traffic or container identity.

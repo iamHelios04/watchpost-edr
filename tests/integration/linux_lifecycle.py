@@ -13,7 +13,7 @@ from linux_exec import FALSE, TRUE, Session, check, launch, phase, resource_samp
 
 
 def expect(session, sample, expected):
-    pid, _, _, before, after = sample
+    pid, returncode, _, before, after = sample
     select = lambda: [e for e in session.events if e["process"]["pid"] == pid]
     check(session.until(lambda: len(select()) >= len(expected), 2), "required lifecycle events are missing")
     records = select()
@@ -27,8 +27,10 @@ def expect(session, sample, expected):
     check(records[-1]["source"] == "linux.taskstats_exit" and records[-1]["outcome"] == "observed",
           "incorrect termination meaning")
     check(all(uuid.UUID(e["event_id"]).version == 4 for e in records), "invalid event identity")
-    check(records[0]["schema_version"] == "0.4" and records[-1]["schema_version"] == "0.3",
+    check(records[0]["schema_version"] == "0.4" and records[-1]["schema_version"] == "0.10",
           "incorrect lifecycle schema version")
+    result = {"signal": -returncode} if returncode < 0 else {"code": returncode}
+    check(records[-1]["process"].get("termination") == result, "termination disagrees with wait status")
     return {e["event_id"] for e in records}
 
 
@@ -54,13 +56,13 @@ def saturation(binary):
                           "shutdown_s": round(elapsed, 3)}), flush=True)
 
 
-def measure(binary):
-    baseline = phase(None, 15, True)
-    with Session(binary, details=True, lifecycle=True, duration=25, measure=True) as session:
+def measure(binary, seconds):
+    baseline = phase(None, seconds, True)
+    with Session(binary, details=True, lifecycle=True, duration=seconds + 10, measure=True, delivery=True) as session:
         session.ready()
         begin = time.monotonic()
         samples = [resource_sample(session.proc.pid)]
-        for index in range(15):
+        for index in range(seconds):
             sample = launch(TRUE)
             check(sample[1] == 0 and not sample[2], "lifecycle measurement launch failed")
             expect(session, sample, ["process.create", "process.exec", "process.exit"])
@@ -74,8 +76,13 @@ def measure(binary):
         active = 100 * (ticks - idle) / ticks
         cpu = 100 * (last[2] - first[2]) / (time.monotonic() - begin)
         final, elapsed = session.finish()
-        check(final["state"] == "stopped" and final["latency"]["clock_errors"] == 0, "lifecycle measurement loss")
-        print(json.dumps({"sample_workload_processes": 15, "host_cpu_off_pct": baseline["busy_pct"],
+        check(final["state"] == "stopped" and final["latency"]["clock_errors"] == 0 and
+              final["kernel"]["reservation_failures"] == 0 and final["kernel"]["discarded"] == 0 and
+              final["counts"]["written"] == final["kernel"]["submitted"], "lifecycle measurement loss")
+        print(json.dumps({"sample_workload_processes": seconds, "workload_seconds_per_arm": seconds,
+                          "thermal_max_mc": max((s[6] for s in samples if s[6] is not None), default=None),
+                          "memory_available_min_kib": min(s[5] for s in samples),
+                          "host_cpu_off_pct": baseline["busy_pct"],
                           "host_cpu_on_pct": round(active, 3), "collector_pct_one_core": round(cpu, 3),
                           "peak_rss_bytes": max(s[4] for s in samples), "kernel": final["kernel"],
                           "bytes": session.bytes, "latency": final["latency"], "shutdown_s": round(elapsed, 3)}))
@@ -86,6 +93,7 @@ def main():
     parser.add_argument("binary")
     parser.add_argument("fixture")
     parser.add_argument("--measure", action="store_true")
+    parser.add_argument("--measure-seconds", type=int, choices=(15, 90), default=15)
     args = parser.parse_args()
     create_exit = ["process.create", "process.exit"]
     image_lifecycle = ["process.create", "process.exec", "process.exit"]
@@ -96,6 +104,10 @@ def main():
             sample = launch(path)
             check(sample[1] == outcome and sample[2] == witness, "unexpected independent process result")
             expected[sample[0]] = expect(session, sample, image_lifecycle if path == FALSE else create_exit)
+        victim = launch("/usr/bin/python3", args=["python3", "-c",
+                                                   "import os, signal; os.kill(os.getpid(), signal.SIGKILL)"])
+        check(victim[1] == -signal.SIGKILL, "signal witness failed")
+        expected[victim[0]] = expect(session, victim, image_lifecycle)
         threads = set()
         for mode in ("leader-first", "join"):
             before = time.monotonic_ns()
@@ -120,7 +132,7 @@ def main():
 
     saturation(args.binary)
     if args.measure:
-        measure(args.binary)
+        measure(args.binary, args.measure_seconds)
 
 
 if __name__ == "__main__":

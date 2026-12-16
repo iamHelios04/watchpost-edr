@@ -517,3 +517,54 @@ func TestActivityRecordVersionsAndScope(t *testing.T) {
 		}
 	}
 }
+
+func TestExitStatusWireCompatibility(t *testing.T) {
+	p := testProfile(false)
+	p.lifecycle = true
+	for _, test := range []struct {
+		name          string
+		version       uint16
+		flags, status uint32
+		want          string
+	}{
+		{"legacy", 2, processTermination, 0, ""},
+		{"normal", 3, processTermination | hasExitStatus, 0, `"termination":{"code":0}`},
+		{"signal", 3, processTermination | hasExitStatus, 9, `"termination":{"signal":9}`},
+		{"unavailable", 3, processTermination, 0, `"process.termination":"unavailable"`},
+		{"legacy flag", 2, processTermination | hasExitStatus, 0, "invalid"},
+		{"missing flag", 3, processTermination, 9, "invalid"},
+		{"impossible signal", 3, processTermination | hasExitStatus, 65, "invalid"},
+		{"mixed encoding", 3, processTermination | hasExitStatus, 265, "invalid"},
+		{"creation", 3, processCreation | hasExitStatus, 0, "invalid"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			b := make([]byte, recordSize)
+			copy(b, minimalRecord())
+			binary.LittleEndian.PutUint16(b[32:34], test.version)
+			binary.LittleEndian.PutUint16(b[34:36], recordSize)
+			binary.LittleEndian.PutUint32(b[36:40], test.flags)
+			binary.LittleEndian.PutUint32(b[40:44], test.status)
+			o, err := decode(b, false)
+			if test.want == "invalid" {
+				if err == nil {
+					t.Fatal("invalid status record accepted")
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			e, _, err := p.normalize(o, time.Unix(1000, 0), bytes.NewReader(make([]byte, 16)))
+			if err != nil {
+				t.Fatal(err)
+			}
+			line, err := e.Line()
+			if err != nil || !bytes.Contains(line, []byte(test.want)) {
+				t.Fatalf("normalized status %q: %v", line, err)
+			}
+			if _, err := events.ParseLine(line); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}

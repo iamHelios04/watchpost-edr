@@ -30,20 +30,19 @@ struct file_open_record {
 	__u16 size;
 	__u8 access;
 	__u8 has_start;
-	__u16 reserved;
+	__u8 operation;
+	__u8 reserved;
 };
 _Static_assert(sizeof(struct file_open_record) == 48, "file record size");
 _Static_assert(__builtin_offsetof(struct file_open_record, access) == 44, "file access offset");
 
 const volatile __u64 file_cgroup = 0;
 
-SEC("fexit/do_filp_open")
-int observe_file_open(const __u64 *ctx)
+static __always_inline int observe_file(const struct file *opened, __u8 operation)
 {
 	__u64 cgroup = bpf_get_current_cgroup_id();
 	if (!file_cgroup || cgroup != file_cgroup)
 		return 0;
-	const struct file *opened = (const void *)ctx[3];
 	if (!opened || (unsigned long)opened >= (unsigned long)-4095)
 		return 0;
 	__u32 key = 0;
@@ -80,14 +79,15 @@ int observe_file_open(const __u64 *ctx)
 		return 0;
 	}
 	__builtin_memset(record, 0, sizeof(*record));
-	record->version = 1;
+	record->version = operation ? 2 : 1;
 	record->size = sizeof(*record);
 	record->monotonic_ns = now;
 	record->cgroup = cgroup;
 	record->tgid = tgid;
 	record->ino = ino;
 	record->device = device;
-	record->access = flags & O_ACCMODE;
+	record->operation = operation;
+	record->access = operation ? operation - 1 : flags & O_ACCMODE;
 	const struct task_struct *task = (const void *)bpf_get_current_task();
 	const struct task_struct *leader = 0;
 	__u64 start = 0;
@@ -103,6 +103,28 @@ unavailable:
 	__sync_fetch_and_add(&stats->hits, 1);
 	__sync_fetch_and_add(&stats->discarded, 1);
 	return 0;
+}
+
+SEC("fexit/do_filp_open")
+int observe_file_open(const __u64 *ctx)
+{
+	return observe_file((const void *)ctx[3], 0);
+}
+
+SEC("fexit/vfs_read")
+int observe_file_read(const __u64 *ctx)
+{
+	if ((__s64)ctx[4] <= 0)
+		return 0;
+	return observe_file((const void *)ctx[0], 1);
+}
+
+SEC("fexit/vfs_write")
+int observe_file_write(const __u64 *ctx)
+{
+	if ((__s64)ctx[4] <= 0)
+		return 0;
+	return observe_file((const void *)ctx[0], 2);
 }
 
 char LICENSE[] SEC("license") = "GPL";

@@ -19,11 +19,17 @@ type PeerPolicy struct {
 	lists []*x509.RevocationList
 }
 
-func NewPeerPolicy(identity string, minimum uint64, document []byte) (*PeerPolicy, error) {
+func managedURI(identity string) (*url.URL, error) {
 	uri, err := url.Parse(identity)
 	if err != nil || uri.Scheme != "spiffe" || uri.Host == "" || uri.User != nil || uri.Port() != "" ||
-		uri.Path == "" || uri.Fragment != "" || uri.RawQuery != "" || uri.String() != identity || minimum == 0 ||
-		len(document) == 0 || len(document) > 65536 {
+		uri.Path == "" || uri.Fragment != "" || uri.RawQuery != "" || uri.String() != identity {
+		return nil, errors.New("invalid managed identity URI")
+	}
+	return uri, nil
+}
+
+func NewPeerPolicy(identity string, minimum uint64, document []byte) (*PeerPolicy, error) {
+	if _, err := managedURI(identity); err != nil || minimum == 0 || len(document) == 0 || len(document) > 65536 {
 		return nil, errors.New("invalid managed peer identity or CRL policy")
 	}
 	policy := &PeerPolicy{uri: identity, floor: minimum}

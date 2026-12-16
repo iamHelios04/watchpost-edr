@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 """Exercise signed activation and a bounded supervised collector in a private lab."""
+import argparse
 import base64
 import hashlib
 import json
 import pathlib
 import shutil
 import subprocess
-import sys
 import tempfile
 import time
 import uuid
@@ -31,7 +31,7 @@ def envelope(root, key, domain, payload):
     })
 
 
-def run(agent, spool, release, use_systemd):
+def run(agent, spool, release, use_systemd, prior_agent, drop_capabilities, crash_service):
     with tempfile.TemporaryDirectory(dir=".") as raw:
         lab = pathlib.Path(raw).resolve()
         key = lab / "signer"
@@ -52,11 +52,11 @@ def run(agent, spool, release, use_systemd):
             assert (p.returncode == 0) == passes, (args, p.returncode, p.stderr)
             return json.loads(p.stdout) if passes else None
 
-        def bundle(version, sequence):
+        def bundle(version, sequence, collector):
             path = lab / version
             path.mkdir(mode=0o700)
             digests = {}
-            for name, source in (("helios-agent", agent), ("helios-labspool", spool)):
+            for name, source in (("helios-agent", collector), ("helios-labspool", spool)):
                 dest = path / name
                 shutil.copyfile(source, dest)
                 digests[name] = hashlib.sha256(dest.read_bytes()).hexdigest()
@@ -65,22 +65,30 @@ def run(agent, spool, release, use_systemd):
             (path / "release.json").write_bytes(envelope(lab, key, b"HELIOS lab release v1", payload))
             return path
 
-        first = bundle("one", 1)
+        first = bundle("one", 1, prior_agent or agent)
         assert operation("-bundle", first, "install")["active"] == "one"
-        bad = bundle("bad", 2)
+        bad = bundle("bad", 2, agent)
         with (bad / "helios-agent").open("ab") as f:
             f.write(b"tamper")
         operation("-bundle", bad, "install", passes=False)
         assert operation("verify") == {"active": "one", "high_water": 1}
-        second = bundle("two", 2)
+        second = bundle("two", 2, agent)
+        distinct = (first / "helios-agent").read_bytes() != (second / "helios-agent").read_bytes()
+        assert not prior_agent or distinct
+        scratch = root / ".staged-release"
+        scratch.mkdir(mode=0o700)
+        (scratch / "helios-agent").write_bytes(b"interrupted")
         assert operation("-bundle", second, "install") == {"active": "two", "previous": "one", "high_water": 2}
+        assert not scratch.exists()
+        assert (root / "release-two" / "helios-agent").read_bytes() == pathlib.Path(agent).read_bytes()
         operation("-bundle", first, "install", passes=False)
 
         endpoint = "1f7d4b67-091d-4026-a4fc-d481230b45ad"
+        unit = f"helios-lab-audit-{uuid.uuid4().hex}.service"
         if use_systemd:
             prefix = [
                 "systemd-run", "--pipe", "--wait", "--collect", "--quiet",
-                "--unit", f"helios-lab-audit-{uuid.uuid4().hex}.service",
+                "--unit", unit,
                 "--property", "CapabilityBoundingSet=CAP_BPF CAP_PERFMON CAP_SYS_PTRACE",
                 "--property", "NoNewPrivileges=yes",
                 "--property", "RuntimeMaxSec=18s",
@@ -89,15 +97,51 @@ def run(agent, spool, release, use_systemd):
             ]
         else:
             prefix = ["setpriv", "--bounding-set=-all,+bpf,+perfmon,+sys_ptrace", "--no-new-privs"]
+        if crash_service:
+            prefix.extend([
+                "--property", "Restart=on-failure", "--property", "RestartSec=1s",
+                "--property", "StartLimitBurst=2", "--property", "StartLimitIntervalSec=40s",
+            ])
+        if drop_capabilities:
+            command.append("-drop-collector-capabilities")
         before = bpf_ids()
         supervised = subprocess.Popen([
             *prefix, *command, "-endpoint-id", endpoint, "-duration", "6s", "-attempts", "2", "supervise",
         ], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-        time.sleep(2)
-        for _ in range(5):
-            time.sleep(0.4)
-            subprocess.run(["/usr/bin/true"], check=True)
-        stdout, stderr = supervised.communicate(timeout=14)
+        restarted = 0
+        try:
+            if crash_service:
+                deadline = time.monotonic() + 3
+                while time.monotonic() < deadline:
+                    attached = bpf_ids()
+                    if attached["link"] - before["link"]:
+                        break
+                    time.sleep(0.1)
+                else:
+                    raise RuntimeError("service had no attached collector before crash")
+                subprocess.run(["systemctl", "kill", "--kill-whom=main", "--signal=SIGKILL", unit],
+                               check=True, timeout=3)
+                deadline = time.monotonic() + 4
+                while time.monotonic() < deadline:
+                    raw = subprocess.check_output(
+                        ["systemctl", "show", "--property=NRestarts", "--value", unit], timeout=3)
+                    restarted = int(raw.strip() or b"0")
+                    if restarted == 1:
+                        break
+                    time.sleep(0.1)
+                else:
+                    raise RuntimeError("transient service did not restart after SIGKILL")
+            time.sleep(2)
+            for _ in range(5):
+                time.sleep(0.4)
+                subprocess.run(["/usr/bin/true"], check=True)
+            stdout, stderr = supervised.communicate(timeout=14)
+        finally:
+            if supervised.poll() is None:
+                if use_systemd:
+                    subprocess.run(["systemctl", "stop", unit], timeout=7)
+                supervised.kill()
+                supervised.communicate(timeout=4)
         assert supervised.returncode == 0, (supervised.returncode, stderr)
         receipt = json.loads(stdout)
         assert receipt["reconciled"] and receipt["heartbeats"] >= 2 and receipt["attempts"] == 1
@@ -120,11 +164,23 @@ def run(agent, spool, release, use_systemd):
             "active": "one", "previous": "two", "high_water": 3,
         }
         operation("-rollback-ticket", ticket, "rollback", passes=False)
+        assert (root / "release-one" / "helios-agent").read_bytes() == pathlib.Path(prior_agent or agent).read_bytes()
         print(json.dumps({"signed_install": True, "signed_upgrade": True, "signed_rollback": True,
+                          "distinct_binaries": distinct, "interrupted_stage_recovered": True,
                           "tamper_denied": True, "replay_denied": True, "systemd": use_systemd,
-                          "supervision": receipt, "denied_start_attempts": 2}))
+                          "supervision": receipt, "denied_start_attempts": 2, "service_restarts": restarted}))
 
 
 if __name__ == "__main__":
-    run(*(str(pathlib.Path(name).resolve()) for name in sys.argv[1:4]),
-        use_systemd=sys.argv[4:] == ["--systemd"])
+    parser = argparse.ArgumentParser()
+    for name in ("agent", "spool", "release"):
+        parser.add_argument(name, type=lambda path: str(pathlib.Path(path).resolve()))
+    parser.add_argument("--systemd", action="store_true")
+    parser.add_argument("--drop-capabilities", action="store_true")
+    parser.add_argument("--prior-agent", type=lambda path: str(pathlib.Path(path).resolve()))
+    parser.add_argument("--crash-service", action="store_true")
+    args = parser.parse_args()
+    if args.crash_service and not args.systemd:
+        parser.error("--crash-service requires --systemd")
+    run(args.agent, args.spool, args.release, args.systemd, args.prior_agent, args.drop_capabilities,
+        args.crash_service)

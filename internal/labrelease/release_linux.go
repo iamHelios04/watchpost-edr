@@ -223,15 +223,55 @@ func checkedArtifact(root *os.Root, name, want string) ([]byte, error) {
 	return data, nil
 }
 
+const stageName = ".staged-release"
+
+// discardStage only removes recognized installer outputs. The state file is
+// never touched during recovery of a partial stage.
+func (i *Installer) discardStage() error {
+	info, err := i.root.Lstat(stageName)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if !info.IsDir() {
+		return errors.New("invalid interrupted stage")
+	}
+	stage, err := i.root.OpenRoot(stageName)
+	if err != nil {
+		return err
+	}
+	var cleanupErr error
+	for _, name := range [...]string{"release.json", artifactNames[0], artifactNames[1]} {
+		if err := stage.Remove(name); err != nil && !errors.Is(err, os.ErrNotExist) {
+			cleanupErr = errors.Join(cleanupErr, err)
+		}
+	}
+	if err := errors.Join(cleanupErr, stage.Close()); err != nil {
+		return err
+	}
+	if err := i.root.Remove(stageName); err != nil {
+		return err
+	}
+	return i.dir.Sync()
+}
+
 // Install verifies all artifacts before switching the active release. A failed
 // stage never changes the active pointer. System paths are not used.
 func (i *Installer) Install(bundle string, now time.Time) error {
+	if err := i.discardStage(); err != nil {
+		return err
+	}
 	inventory, err := i.root.Open(".")
 	if err != nil {
 		return err
 	}
 	names, scanErr := inventory.Readdirnames(maxReleaseDirectories + 3)
-	if err := errors.Join(scanErr, inventory.Close()); err != nil && !errors.Is(err, io.EOF) {
+	if errors.Is(scanErr, io.EOF) {
+		scanErr = nil
+	}
+	if err := errors.Join(scanErr, inventory.Close()); err != nil {
 		return err
 	}
 	count := 0
@@ -243,9 +283,6 @@ func (i *Installer) Install(bundle string, now time.Time) error {
 		default:
 			return errors.New("unexpected installation root entry")
 		}
-	}
-	if count >= maxReleaseDirectories {
-		return errors.New("lab release directory quota reached")
 	}
 	root, err := os.OpenRoot(bundle)
 	if err != nil {
@@ -275,10 +312,28 @@ func (i *Installer) Install(bundle string, now time.Time) error {
 		}
 	}
 	target := "release-" + m.ID
-	if err = i.root.Mkdir(target, 0700); err != nil {
+	next := State{Active: m.ID, Previous: state.Active, HighWater: m.Sequence}
+	if _, err := i.root.Lstat(target); err == nil {
+		// A crash can leave a fully staged release before activation.
+		// Only the identical signed release may resume this transaction.
+		existing, err := read(i.root, target+"/release.json", MaxEnvelope)
+		if err != nil || !bytes.Equal(raw, existing) {
+			return errors.Join(errors.New("release identity already staged"), err)
+		}
+		if err := i.verifyInstalled(m.ID, now); err != nil {
+			return err
+		}
+		return i.activate(next)
+	} else if !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
-	version, err := i.root.OpenRoot(target)
+	if count >= maxReleaseDirectories {
+		return errors.New("lab release directory quota reached")
+	}
+	if err = i.root.Mkdir(stageName, 0700); err != nil {
+		return err
+	}
+	version, err := i.root.OpenRoot(stageName)
 	if err != nil {
 		return err
 	}
@@ -298,10 +353,13 @@ func (i *Installer) Install(bundle string, now time.Time) error {
 	if err = errors.Join(dir.Sync(), dir.Close()); err != nil {
 		return err
 	}
+	if err = i.root.Rename(stageName, target); err != nil {
+		return err
+	}
 	if err = i.dir.Sync(); err != nil {
 		return err
 	}
-	return i.activate(State{Active: m.ID, Previous: state.Active, HighWater: m.Sequence})
+	return i.activate(next)
 }
 
 func (i *Installer) VerifyActive(now time.Time) (State, error) {

@@ -16,6 +16,7 @@ import (
 type profile struct {
 	activityScopes                                            activityScopes
 	details, lifecycle                                        bool
+	fileIO                                                    bool
 	fileCgroup, networkCgroup, credentialCgroup, memoryCgroup uint64
 	endpoint, session, boot, sensor                           string
 }
@@ -103,6 +104,19 @@ func (p profile) normalizeLifecycle(e events.Event, o observation) (events.Event
 	} else {
 		e.Type, e.Action, e.Source, e.Outcome = "process.exit", "exit", events.TerminationSource, "observed"
 		e.FieldStatus["process.ppid"] = "unsupported"
+		if o.version == 3 {
+			e.SchemaVersion = events.ExitStatusVersion
+			switch signal := o.exitStatus & 127; {
+			case o.flags&hasExitStatus == 0:
+				e.FieldStatus["process.termination"] = "unavailable"
+				missing++
+			case signal != 0:
+				e.Process.Termination = &events.Termination{Signal: &signal}
+			default:
+				code := o.exitStatus >> 8
+				e.Process.Termination = &events.Termination{Code: &code}
+			}
+		}
 	}
 	return e, missing, nil
 }
@@ -132,7 +146,7 @@ var errInvalidRecord = errors.New("invalid native record")
 func (p profile) decodeAndNormalize(b []byte, received time.Time, random io.Reader) (events.Event, uint64, bool, error) {
 	if len(b) == fileRecordSize {
 		o, err := decodeFile(b, p.fileCgroup)
-		if err != nil {
+		if err != nil || o.operation != 0 && !p.fileIO {
 			return events.Event{}, 0, false, errInvalidRecord
 		}
 		e, missing, err := p.normalizeFile(o, received, random)

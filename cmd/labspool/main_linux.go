@@ -54,10 +54,22 @@ func run(args []string) (err error) {
 	peer := flags.String("tls-peer-uri", "", "expected peer URI SAN in managed mode")
 	crl := flags.String("tls-crl", "", "numbered full issuer CRLs in managed mode")
 	crlFloor := flags.Uint64("tls-min-crl", 0, "operator-supplied CRL number floor")
-	if err := flags.Parse(args); err != nil || *dir == "" || flags.NArg() < 1 || flags.NArg() > 2 || *keyFD < 3 {
+	identityDir := flags.String("identity-dir", "", "existing private endpoint identity directory")
+	identityURI := flags.String("identity-uri", "", "authorized endpoint URI SAN")
+	identityCA := flags.String("identity-ca", "", "trusted endpoint certificate issuer roots")
+	if err := flags.Parse(args); err != nil || flags.NArg() < 1 || flags.NArg() > 2 {
 		return errors.New("invalid spool arguments")
 	}
 	command := flags.Arg(0)
+	if command == "request-identity" || command == "activate-identity" {
+		if flags.NArg() != 1 || *identityDir == "" || *identityURI == "" {
+			return errors.New("invalid endpoint enrollment arguments")
+		}
+		return enroll(command, *identityDir, *identityURI, *identityCA, *cert)
+	}
+	if *dir == "" || *keyFD < 3 {
+		return errors.New("invalid spool arguments")
+	}
 	if command == "ack" {
 		if flags.NArg() != 2 || !events.ValidUUID(flags.Arg(1)) {
 			return errors.New("invalid acknowledgment")
@@ -116,7 +128,21 @@ func run(args []string) (err error) {
 			return nil
 		})
 	case "send":
-		client, e := labTransport(*target, *cert, *private, *ca, *peer, *crl, *crlFloor)
+		var pair tls.Certificate
+		var e error
+		if *identityDir != "" || *identityURI != "" || *identityCA != "" {
+			if *identityDir == "" || *identityURI == "" || *identityCA == "" || *cert != "" || *private != "" ||
+				*peer == "" || *crl == "" || *crlFloor == 0 {
+				return errors.New("managed enrollment requires managed transport and explicit endpoint roots")
+			}
+			pair, e = activeIdentity(*identityDir, *identityURI, *identityCA)
+		} else {
+			pair, e = manualIdentity(*cert, *private)
+		}
+		if e != nil {
+			return e
+		}
+		client, e := labTransport(*target, pair, *ca, *peer, *crl, *crlFloor)
 		if e != nil {
 			return e
 		}
@@ -139,27 +165,73 @@ func run(args []string) (err error) {
 	}{"complete", count, s.Recovered})
 }
 
-func labTransport(target, certPath, keyPath, caPath, peer, crl string, floor uint64) (*transport.Client, error) {
+func enroll(command, directory, uri, caPath, certPath string) (err error) {
+	store, err := transport.OpenIdentity(directory, uri)
+	if err != nil {
+		return err
+	}
+	defer func() { err = errors.Join(err, store.Close()) }()
+	if command == "request-identity" {
+		csr, err := store.Request()
+		if err != nil {
+			return err
+		}
+		_, err = os.Stdout.Write(csr)
+		return err
+	}
 	cert, err := readPEM(certPath, false)
 	if err != nil {
-		return nil, err
+		return err
+	}
+	pool, err := trustRoots(caPath)
+	if err != nil {
+		return err
+	}
+	return store.Activate(cert, pool, time.Now())
+}
+
+func activeIdentity(directory, uri, caPath string) (_ tls.Certificate, err error) {
+	pool, err := trustRoots(caPath)
+	if err != nil {
+		return tls.Certificate{}, err
+	}
+	store, err := transport.OpenIdentity(directory, uri)
+	if err != nil {
+		return tls.Certificate{}, err
+	}
+	defer func() { err = errors.Join(err, store.Close()) }()
+	return store.Certificate(pool, time.Now())
+}
+
+func manualIdentity(certPath, keyPath string) (tls.Certificate, error) {
+	cert, err := readPEM(certPath, false)
+	if err != nil {
+		return tls.Certificate{}, err
 	}
 	key, err := readPEM(keyPath, true)
 	if err != nil {
-		return nil, err
+		return tls.Certificate{}, err
 	}
 	defer clear(key)
-	pair, err := tls.X509KeyPair(cert, key)
-	if err != nil {
-		return nil, errors.New("invalid client identity")
-	}
-	root, err := readPEM(caPath, false)
+	return tls.X509KeyPair(cert, key)
+}
+
+func trustRoots(path string) (*x509.CertPool, error) {
+	root, err := readPEM(path, false)
 	if err != nil {
 		return nil, err
 	}
 	pool := x509.NewCertPool()
 	if !pool.AppendCertsFromPEM(root) {
-		return nil, errors.New("invalid receiver trust roots")
+		return nil, errors.New("invalid trust roots")
+	}
+	return pool, nil
+}
+
+func labTransport(target string, pair tls.Certificate, caPath, peer, crl string, floor uint64) (*transport.Client, error) {
+	pool, err := trustRoots(caPath)
+	if err != nil {
+		return nil, err
 	}
 	identity := &tls.Config{Certificates: []tls.Certificate{pair}, RootCAs: pool}
 	if peer == "" && crl == "" && floor == 0 {

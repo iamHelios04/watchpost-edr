@@ -25,10 +25,12 @@ type filesExecCounters struct {
 //
 // Used for safe lookups in a Collection or CollectionSpec.
 const (
-	filesMapCounters         = "counters"
-	filesMapEvents           = "events"
-	filesProgObserveFileOpen = "observe_file_open"
-	filesVarFileCgroup       = "file_cgroup"
+	filesMapCounters          = "counters"
+	filesMapEvents            = "events"
+	filesProgObserveFileOpen  = "observe_file_open"
+	filesProgObserveFileRead  = "observe_file_read"
+	filesProgObserveFileWrite = "observe_file_write"
+	filesVarFileCgroup        = "file_cgroup"
 )
 
 // loadFiles returns the embedded CollectionSpec for files.
@@ -73,7 +75,9 @@ type filesSpecs struct {
 //
 // It can be passed ebpf.CollectionSpec.Assign.
 type filesProgramSpecs struct {
-	ObserveFileOpen *ebpf.ProgramSpec `ebpf:"observe_file_open"`
+	ObserveFileOpen  *ebpf.ProgramSpec `ebpf:"observe_file_open"`
+	ObserveFileRead  *ebpf.ProgramSpec `ebpf:"observe_file_read"`
+	ObserveFileWrite *ebpf.ProgramSpec `ebpf:"observe_file_write"`
 }
 
 // filesMapSpecs contains maps before they are loaded into the kernel.
@@ -133,12 +137,16 @@ type filesVariables struct {
 //
 // It can be passed to loadFilesObjects or ebpf.CollectionSpec.LoadAndAssign.
 type filesPrograms struct {
-	ObserveFileOpen *ebpf.Program `ebpf:"observe_file_open"`
+	ObserveFileOpen  *ebpf.Program `ebpf:"observe_file_open"`
+	ObserveFileRead  *ebpf.Program `ebpf:"observe_file_read"`
+	ObserveFileWrite *ebpf.Program `ebpf:"observe_file_write"`
 }
 
 func (p *filesPrograms) Close() error {
 	return _FilesClose(
 		p.ObserveFileOpen,
+		p.ObserveFileRead,
+		p.ObserveFileWrite,
 	)
 }
 

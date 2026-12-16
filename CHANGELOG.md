@@ -1,6 +1,11 @@
 # Change history
 
-## Unreleased • 2026-12-15
+## Unreleased • 2026-12-16
+
+- Added last-thread exit status and cgroup-scoped file read, file write and network namespace observations with versioned schemas.
+- Added operator-issued offline endpoint enrollment and key rotation, post-attachment capability clearing and interrupted signed release recovery.
+- Verified different-binary release activation, process crash and isolated ENOSPC recovery, and a bounded lifecycle performance run.
+
 
 - Audited all 20 Linux Layer 1 milestones and reran native telemetry, loss and shutdown tests.
 - Added signed private lab activation, upgrade and authorization-bound rollback. Verified bounded collection in a transient systemd service.

@@ -25,11 +25,16 @@ const (
 	CredentialVersion    = "0.7"
 	MemoryVersion        = "0.8"
 	ActivityVersion      = "0.9"
+	ExitStatusVersion    = "0.10"
+	FileIOVersion        = "0.11"
+	NetNSVersion         = "0.12"
 	MaxLine              = 4096
 	ExecSource           = "linux.sched.sched_process_exec"
 	CreationSource       = "linux.sched.sched_process_fork"
 	TerminationSource    = "linux.taskstats_exit"
 	FileSource           = "linux.vfs.do_filp_open"
+	FileReadSource       = "linux.vfs.vfs_read"
+	FileWriteSource      = "linux.vfs.vfs_write"
 	NetworkSource        = "linux.inet_stream_connect"
 	CredentialSource     = "linux.credentials.commit_creds"
 	MemorySource         = "linux.memory.do_mprotect_pkey"
@@ -78,12 +83,18 @@ type Host struct {
 }
 
 type Process struct {
-	PID            uint32  `json:"pid"`
-	PPID           *uint32 `json:"ppid,omitempty"`
-	EntityID       string  `json:"entity_id,omitempty"`
-	ParentEntityID string  `json:"parent_entity_id,omitempty"`
-	Name           string  `json:"name,omitempty"`
-	ExecFilename   string  `json:"exec_filename,omitempty"`
+	PID            uint32       `json:"pid"`
+	PPID           *uint32      `json:"ppid,omitempty"`
+	EntityID       string       `json:"entity_id,omitempty"`
+	ParentEntityID string       `json:"parent_entity_id,omitempty"`
+	Name           string       `json:"name,omitempty"`
+	ExecFilename   string       `json:"exec_filename,omitempty"`
+	Termination    *Termination `json:"termination,omitempty"`
+}
+
+type Termination struct {
+	Code   *uint32 `json:"code,omitempty"`
+	Signal *uint32 `json:"signal,omitempty"`
 }
 
 type IPC struct {
@@ -237,8 +248,9 @@ func (e Event) Validate() error {
 	}
 	credentialCommit := e.Type == "process.credential_commit"
 	memoryProtect := e.Type == "memory.protect"
-	ipc, namespace, module := e.Type == "ipc.socketpair", e.Type == "namespace.uts_create", e.Type == "kernel.module_lifecycle"
-	scoped := e.Type == "file.open" || e.Type == "network.connect" || credentialCommit || memoryProtect || ipc || namespace || module
+	ipc, namespace, module := e.Type == "ipc.socketpair", (e.Type == "namespace.uts_create" || e.Type == "namespace.net_create"), e.Type == "kernel.module_lifecycle"
+	hasFile := e.Type == "file.open" || e.Type == "file.read" || e.Type == "file.write"
+	scoped := hasFile || e.Type == "network.connect" || credentialCommit || memoryProtect || ipc || namespace || module
 	if (e.IPC != nil) != ipc || (e.Namespace != nil) != namespace || (e.Module != nil) != module {
 		return errors.New("incorrect activity payload")
 	}
@@ -246,7 +258,7 @@ func (e Event) Validate() error {
 		return errors.New("invalid IPC socket type")
 	}
 	if namespace && e.Namespace.Inode == 0 {
-		return errors.New("invalid UTS namespace inode")
+		return errors.New("invalid namespace inode")
 	}
 	if module {
 		if e.Module.Name != "" && !ValidModuleName(e.Module.Name) {
@@ -264,7 +276,7 @@ func (e Event) Validate() error {
 	} else if e.Extensions.Linux.CgroupID != "" {
 		return errors.New("unexpected cgroup scope")
 	}
-	if (e.File != nil) != (e.Type == "file.open") || (e.Network != nil) != (e.Type == "network.connect") {
+	if (e.File != nil) != hasFile || (e.Network != nil) != (e.Type == "network.connect") {
 		return errors.New("incorrect source-specific fields")
 	}
 	if (e.Memory != nil) != memoryProtect {
@@ -293,7 +305,8 @@ func (e Event) Validate() error {
 		ino, err := strconv.ParseUint(file.Inode, 10, 64)
 		if err != nil || ino == 0 || strconv.FormatUint(ino, 10) != file.Inode ||
 			file.DeviceMajor == nil || file.DeviceMinor == nil || *file.DeviceMajor > 4095 || *file.DeviceMinor > 1048575 ||
-			(file.Access != "read" && file.Access != "write" && file.Access != "read_write") {
+			(file.Access != "read" && file.Access != "write" && file.Access != "read_write") ||
+			e.Type != "file.open" && file.Access != e.Action {
 			return errors.New("invalid file identity or access")
 		}
 	}
@@ -312,6 +325,19 @@ func (e Event) Validate() error {
 		(p.ExecFilename != "" && !Text(p.ExecFilename, 191)) ||
 		(p.EntityID != "" && (!lowerHex(p.EntityID, 64) || e.Host.EndpointID == "")) {
 		return errors.New("invalid process fields")
+	}
+	termination := p.Termination
+	if e.Type == "process.exit" && v >= 10 {
+		if err := e.availability("process.termination", termination != nil); err != nil {
+			return err
+		}
+		if termination != nil && ((termination.Code == nil) == (termination.Signal == nil) ||
+			termination.Code != nil && *termination.Code > 255 ||
+			termination.Signal != nil && (*termination.Signal == 0 || *termination.Signal > 64)) {
+			return errors.New("invalid process termination")
+		}
+	} else if termination != nil || e.FieldStatus["process.termination"] != "" {
+		return errors.New("unexpected process termination")
 	}
 	hasUser := e.User != nil
 	if hasUser && (e.User.UID == nil || e.User.GID == nil || e.Extensions.Linux.UserScope != "initial_user_namespace_real") ||
@@ -361,6 +387,11 @@ func (e Event) validClassification(minor uint64) bool {
 		return minor >= 5 && e.Category == "file" && e.Action == "open" &&
 			e.Outcome == "success" && e.Source == FileSource
 	}
+	if e.Type == "file.read" || e.Type == "file.write" {
+		return minor >= 11 && e.Category == "file" && e.Outcome == "success" &&
+			((e.Type == "file.read" && e.Action == "read" && e.Source == FileReadSource) ||
+				(e.Type == "file.write" && e.Action == "write" && e.Source == FileWriteSource))
+	}
 	if e.Type == "network.connect" {
 		return minor >= 6 && e.Category == "network" && e.Action == "connect" &&
 			e.Outcome == "success" && e.Source == NetworkSource
@@ -372,6 +403,8 @@ func (e Event) validClassification(minor uint64) bool {
 	switch e.Type {
 	case "ipc.socketpair":
 		return minor >= 9 && e.Category == "ipc" && e.Action == "create" && e.Outcome == "success" && e.Source == IPCSource
+	case "namespace.net_create":
+		return minor >= 12 && e.Category == "namespace" && e.Action == "create" && e.Outcome == "success" && e.Source == NamespaceSource
 	case "namespace.uts_create":
 		return minor >= 9 && e.Category == "namespace" && e.Action == "create" && e.Outcome == "success" && e.Source == NamespaceSource
 	case "kernel.module_lifecycle":
@@ -420,7 +453,7 @@ func (e Event) availability(path string, present bool) error {
 }
 
 func (e Event) Line() ([]byte, error) {
-	if e.SchemaVersion != Version && e.SchemaVersion != LifecycleVersion && e.SchemaVersion != AncestryVersion && e.SchemaVersion != FileVersion && e.SchemaVersion != NetworkVersion && e.SchemaVersion != CredentialVersion && e.SchemaVersion != MemoryVersion && e.SchemaVersion != ActivityVersion {
+	if e.SchemaVersion != Version && e.SchemaVersion != LifecycleVersion && e.SchemaVersion != AncestryVersion && e.SchemaVersion != FileVersion && e.SchemaVersion != NetworkVersion && e.SchemaVersion != CredentialVersion && e.SchemaVersion != MemoryVersion && e.SchemaVersion != ActivityVersion && e.SchemaVersion != ExitStatusVersion && e.SchemaVersion != FileIOVersion && e.SchemaVersion != NetNSVersion {
 		return nil, errors.New("cannot emit another schema version")
 	}
 	if err := e.Validate(); err != nil {

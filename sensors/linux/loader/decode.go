@@ -24,16 +24,17 @@ const (
 	processCreation
 	processTermination
 	hasParentStart
+	hasExitStatus
 )
 
 const kindBits = processCreation | processTermination
-const knownFlags = hasParent | hasCreds | hasComm | hasFilename | hasStart | filenameTooLong | kindBits | hasParentStart
+const knownFlags = hasParent | hasCreds | hasComm | hasFilename | hasStart | filenameTooLong | kindBits | hasParentStart | hasExitStatus
 
 type observation struct {
 	pid, ppid, uid, gid           uint32
 	monotonic, start, parentStart uint64
 	version                       uint16
-	flags                         uint32
+	flags, exitStatus             uint32
 	comm, filename                string
 }
 
@@ -42,7 +43,7 @@ func decode(b []byte, details bool) (observation, error) {
 		return observation{}, errors.New("invalid process ABI size")
 	}
 	version := binary.LittleEndian.Uint16(b[32:34])
-	if (len(b) == legacyRecordSize && version != 1) || (len(b) == recordSize && version != 2) ||
+	if (len(b) == legacyRecordSize && version != 1) || (len(b) == recordSize && version != 2 && version != 3) ||
 		int(binary.LittleEndian.Uint16(b[34:36])) != len(b) {
 		return observation{}, errors.New("invalid process ABI header")
 	}
@@ -56,7 +57,7 @@ func decode(b []byte, details bool) (observation, error) {
 		gid:       binary.LittleEndian.Uint32(b[28:32]),
 		flags:     binary.LittleEndian.Uint32(b[36:40]),
 	}
-	if version == 2 {
+	if version >= 2 {
 		o.parentStart = binary.LittleEndian.Uint64(b[248:256])
 	}
 	kind := o.flags & kindBits
@@ -70,11 +71,26 @@ func decode(b []byte, details bool) (observation, error) {
 		o.parentStart != 0 && (o.flags&hasParent == 0 || o.ppid == 0) {
 		return observation{}, errors.New("invalid exec ABI values")
 	}
+	startOfPadding := 40
+	if version == 3 {
+		if kind != processTermination {
+			return observation{}, errors.New("unexpected process ABI version")
+		}
+		o.exitStatus = binary.LittleEndian.Uint32(b[40:44])
+		startOfPadding = 44
+		status, signal := o.exitStatus, o.exitStatus&127
+		if status > 0xffff || status&255 != 0 && (status>>8 != 0 || signal == 0 || signal > 64) ||
+			o.flags&hasExitStatus == 0 && status != 0 {
+			return observation{}, errors.New("invalid process exit status")
+		}
+	} else if o.flags&hasExitStatus != 0 {
+		return observation{}, errors.New("unexpected process exit status")
+	}
 	var empty [legacyRecordSize - 40]byte
-	if (!details || kind != 0) && !bytes.Equal(b[40:legacyRecordSize], empty[:]) {
+	if (!details || kind != 0) && !bytes.Equal(b[startOfPadding:legacyRecordSize], empty[:legacyRecordSize-startOfPadding]) {
 		return observation{}, errors.New("unexpected bytes in minimized process record")
 	}
-	if kind == kindBits || kind != 0 && o.flags & ^(kindBits|hasParent|hasStart|hasParentStart) != 0 ||
+	if kind == kindBits || kind != 0 && o.flags & ^(kindBits|hasParent|hasStart|hasParentStart|hasExitStatus) != 0 ||
 		kind == processTermination && o.flags&hasParent != 0 {
 		return observation{}, errors.New("invalid lifecycle flags")
 	}

@@ -22,7 +22,7 @@ import (
 	"helios.local/edr/schema/events"
 )
 
-const fileObjectSHA256 = "45e0e9652b70c1bc089b6ce68f6086b4f491252c1b03d24a2ad5910455da00c5"
+const fileObjectSHA256 = "0bebf0094a856358137262e9698961538cdf2c0b51ffd82e4b5c90a6f9d0f53a"
 const fileRecordSize = 48
 
 func openLabCgroup(name string) (*os.File, uint64, error) {
@@ -56,7 +56,7 @@ func openLabCgroup(name string) (*os.File, uint64, error) {
 	return cgroup, unixStat.Ino, nil
 }
 
-func attachFiles(types *btf.Spec, obj *execObjects, ring uint32, cgroup uint64) (func() error, error) {
+func attachFiles(types *btf.Spec, obj *execObjects, ring uint32, cgroup uint64, fileIO bool) (func() error, error) {
 	var hook *btf.Func
 	if err := types.TypeByName("do_filp_open", &hook); err != nil {
 		return nil, &StageError{"file_btf", err}
@@ -85,14 +85,68 @@ func attachFiles(types *btf.Spec, obj *execObjects, ring uint32, cgroup uint64) 
 		return nil, &StageError{"file_scope", err}
 	}
 	var programs filesPrograms
-	if err := spec.LoadAndAssign(&programs, obj.sharedOptions(types)); err != nil {
-		return nil, &StageError{"file_load", err}
+	if fileIO {
+		for _, name := range []string{"vfs_read", "vfs_write"} {
+			if err := checkFileIOHook(types, name); err != nil {
+				return nil, &StageError{"file_io_btf", err}
+			}
+		}
+		if err := spec.LoadAndAssign(&programs, obj.sharedOptions(types)); err != nil {
+			return nil, &StageError{"file_io_load", err}
+		}
+	} else {
+		var openOnly struct {
+			Open *ebpf.Program `ebpf:"observe_file_open"`
+		}
+		if err := spec.LoadAndAssign(&openOnly, obj.sharedOptions(types)); err != nil {
+			return nil, &StageError{"file_load", err}
+		}
+		programs.ObserveFileOpen = openOnly.Open
 	}
-	attached, err := link.AttachTracing(link.TracingOptions{Program: programs.ObserveFileOpen})
-	if err != nil {
-		return nil, cleanup(&StageError{"file_attach", err}, "file_program_close", programs.ObserveFileOpen.Close())
+	loaded := []*ebpf.Program{programs.ObserveFileOpen}
+	if fileIO {
+		loaded = append(loaded, programs.ObserveFileRead, programs.ObserveFileWrite)
 	}
-	return func() error { return errors.Join(attached.Close(), programs.ObserveFileOpen.Close()) }, nil
+	links := make([]link.Link, 0, len(loaded))
+	closeAll := func() error {
+		var err error
+		for _, attached := range links {
+			err = errors.Join(err, attached.Close())
+		}
+		for _, program := range loaded {
+			err = errors.Join(err, program.Close())
+		}
+		return err
+	}
+	for _, program := range loaded {
+		attached, err := link.AttachTracing(link.TracingOptions{Program: program})
+		if err != nil {
+			return nil, cleanup(&StageError{"file_attach", err}, "file_program_close", closeAll())
+		}
+		links = append(links, attached)
+	}
+	return closeAll, nil
+}
+
+func checkFileIOHook(types *btf.Spec, name string) error {
+	var function *btf.Func
+	if err := types.TypeByName(name, &function); err != nil {
+		return err
+	}
+	proto, ok := function.Type.(*btf.FuncProto)
+	if !ok || len(proto.Params) != 4 {
+		return errors.New("incompatible file I/O prototype")
+	}
+	result, ok := btf.UnderlyingType(proto.Return).(*btf.Int)
+	ptr, pointer := btf.UnderlyingType(proto.Params[0].Type).(*btf.Pointer)
+	if !ok || result.Size != 8 || result.Encoding != btf.Signed || !pointer {
+		return errors.New("incompatible file I/O result or argument")
+	}
+	file, ok := btf.UnderlyingType(ptr.Target).(*btf.Struct)
+	if !ok || file.Name != "file" {
+		return errors.New("incompatible file I/O object type")
+	}
+	return nil
 }
 
 func (obj *execObjects) sharedOptions(types *btf.Spec) *ebpf.CollectionOptions {
@@ -108,13 +162,16 @@ func (obj *execObjects) sharedOptions(types *btf.Spec) *ebpf.CollectionOptions {
 type fileObservation struct {
 	monotonic, inode, cgroup, start uint64
 	pid, device                     uint32
-	access                          byte
+	access, operation               byte
 }
 
 func decodeFile(b []byte, cgroup uint64) (fileObservation, error) {
-	if len(b) != fileRecordSize || binary.LittleEndian.Uint16(b[40:42]) != 1 ||
-		binary.LittleEndian.Uint16(b[42:44]) != fileRecordSize || b[45] > 1 ||
-		b[46] != 0 || b[47] != 0 {
+	if len(b) != fileRecordSize || binary.LittleEndian.Uint16(b[42:44]) != fileRecordSize ||
+		b[45] > 1 || b[46] > 2 || b[47] != 0 {
+		return fileObservation{}, errors.New("invalid file record header")
+	}
+	version, op := binary.LittleEndian.Uint16(b[40:42]), b[46]
+	if op == 0 && version != 1 || op != 0 && (version != 2 || b[44] != op-1) {
 		return fileObservation{}, errors.New("invalid file record header")
 	}
 	o := fileObservation{
@@ -125,6 +182,7 @@ func decodeFile(b []byte, cgroup uint64) (fileObservation, error) {
 		pid:       binary.LittleEndian.Uint32(b[32:36]),
 		device:    binary.LittleEndian.Uint32(b[36:40]),
 		access:    b[44],
+		operation: op,
 	}
 	if cgroup == 0 || o.cgroup != cgroup || o.inode == 0 || o.pid == 0 ||
 		o.pid > math.MaxInt32 || o.access > 2 || (o.start != 0) != (b[45] != 0) {
@@ -140,6 +198,14 @@ func (p profile) normalizeFile(o fileObservation, received time.Time, random io.
 	}
 	e.SchemaVersion, e.Category = events.FileVersion, "file"
 	e.Type, e.Action, e.Source = "file.open", "open", events.FileSource
+	switch o.operation {
+	case 1:
+		e.SchemaVersion = events.FileIOVersion
+		e.Type, e.Action, e.Source = "file.read", "read", events.FileReadSource
+	case 2:
+		e.SchemaVersion = events.FileIOVersion
+		e.Type, e.Action, e.Source = "file.write", "write", events.FileWriteSource
+	}
 	major, minor := o.device>>20, o.device&((1<<20)-1)
 	e.File = &events.File{
 		Inode:       strconv.FormatUint(o.inode, 10),

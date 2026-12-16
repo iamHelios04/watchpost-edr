@@ -33,14 +33,14 @@ type observed struct {
 
 // Run uses an already checked executable descriptor. The verification runner
 // validates and counts local event lines without storing their contents.
-func Run(ctx context.Context, executable *os.File, endpoint string, duration time.Duration, attempts int) (Result, error) {
+func Run(ctx context.Context, executable *os.File, endpoint string, duration time.Duration, attempts int, dropCapabilities bool) (Result, error) {
 	if !events.ValidUUID(endpoint) || duration < 2*time.Second || duration > 20*time.Second || attempts < 1 || attempts > 2 {
 		return Result{}, errors.New("invalid supervision budget")
 	}
 	var last Result
 	var err error
 	for attempt := 1; attempt <= attempts; attempt++ {
-		last, err = once(ctx, executable, endpoint, duration)
+		last, err = once(ctx, executable, endpoint, duration, dropCapabilities)
 		last.Attempts = attempt
 		if err == nil || ctx.Err() != nil || attempt == attempts {
 			return last, err
@@ -54,10 +54,14 @@ func Run(ctx context.Context, executable *os.File, endpoint string, duration tim
 	return last, err
 }
 
-func once(ctx context.Context, executable *os.File, endpoint string, duration time.Duration) (Result, error) {
+func once(ctx context.Context, executable *os.File, endpoint string, duration time.Duration, dropCapabilities bool) (Result, error) {
 	runCtx, cancel := context.WithTimeout(ctx, duration+6*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(runCtx, "/proc/self/fd/3", "-endpoint-id", endpoint, "-duration", duration.String(), "-health-interval", "1s")
+	args := []string{"-endpoint-id", endpoint, "-duration", duration.String(), "-health-interval", "1s"}
+	if dropCapabilities {
+		args = append(args, "-drop-capabilities")
+	}
+	cmd := exec.CommandContext(runCtx, "/proc/self/fd/3", args...)
 	cmd.ExtraFiles = []*os.File{executable}
 	cmd.Env = []string{"GOMAXPROCS=1"}
 	cmd.Cancel = func() error { return cmd.Process.Signal(syscall.SIGTERM) }

@@ -4,10 +4,11 @@
 #include <bpf/bpf_core_read.h>
 #include "process_record.h"
 
-enum { IPC_PAIR = 1, UTS_CREATED, MODULE_FORMED, MODULE_TEARDOWN };
+enum { IPC_PAIR = 1, UTS_CREATED, MODULE_FORMED, MODULE_TEARDOWN, NETNS_CREATED };
 struct ns_common { unsigned int inum; } __attribute__((preserve_access_index));
 struct uts_namespace { struct ns_common ns; } __attribute__((preserve_access_index));
-struct nsproxy { struct uts_namespace *uts_ns; } __attribute__((preserve_access_index));
+struct net { struct ns_common ns; } __attribute__((preserve_access_index));
+struct nsproxy { struct uts_namespace *uts_ns; struct net *net_ns; } __attribute__((preserve_access_index));
 struct task_struct___uts { struct nsproxy *nsproxy; } __attribute__((preserve_access_index));
 struct module { char name[56]; } __attribute__((preserve_access_index));
 
@@ -21,7 +22,7 @@ struct activity_record {
 _Static_assert(sizeof(struct activity_record) == 88, "activity record size");
 _Static_assert(__builtin_offsetof(struct activity_record, name) == 40, "activity name offset");
 
-const volatile __u64 ipc_scope = 0, namespace_scope = 0, module_scope = 0;
+const volatile __u64 ipc_scope = 0, namespace_scope = 0, module_scope = 0, netns_scope = 0;
 
 static __always_inline struct exec_counters *activity_stats(void)
 {
@@ -104,6 +105,30 @@ int observe_uts_unshare(const __u64 *ctx)
 		return 0;
 	}
 	return activity(scope, UTS_CREATED, inode, 0);
+}
+
+SEC("fexit/ksys_unshare")
+int observe_netns_unshare(const __u64 *ctx)
+{
+	__u64 scope = bpf_get_current_cgroup_id();
+	/* UAPI CLONE_NEWNET. */
+	if (!netns_scope || scope != netns_scope || (__s32)ctx[1] || !(ctx[0] & 0x40000000))
+		return 0;
+	const struct task_struct___uts *task = (const void *)bpf_get_current_task();
+	const struct nsproxy *proxy = 0;
+	const struct net *net = 0;
+	__u32 inode = 0;
+	if (BPF_CORE_READ_INTO(&proxy, task, nsproxy) || !proxy ||
+	    BPF_CORE_READ_INTO(&net, proxy, net_ns) || !net ||
+	    BPF_CORE_READ_INTO(&inode, net, ns.inum) || !inode) {
+		struct exec_counters *stats = activity_stats();
+		if (stats) {
+			__sync_fetch_and_add(&stats->hits, 1);
+			__sync_fetch_and_add(&stats->discarded, 1);
+		}
+		return 0;
+	}
+	return activity(scope, NETNS_CREATED, inode, 0);
 }
 
 SEC("raw_tp/module_load")

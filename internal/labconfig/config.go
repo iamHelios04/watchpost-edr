@@ -33,12 +33,14 @@ type Settings struct {
 	Details         bool   `json:"details,omitempty"`
 	Lifecycle       bool   `json:"lifecycle,omitempty"`
 	File            string `json:"file,omitempty"`
+	FileIO          bool   `json:"file_io,omitempty"`
 	Network         string `json:"network,omitempty"`
 	Credential      string `json:"credential,omitempty"`
 	Memory          string `json:"memory,omitempty"`
 	IPC             string `json:"ipc,omitempty"`
 	Namespace       string `json:"namespace,omitempty"`
 	Module          string `json:"module,omitempty"`
+	NetNS           string `json:"netns,omitempty"`
 }
 
 func canonical(data []byte, target any) bool {

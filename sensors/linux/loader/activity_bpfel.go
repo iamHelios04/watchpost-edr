@@ -29,11 +29,13 @@ const (
 	activityMapEvents                 = "events"
 	activityProgObserveModuleFormed   = "observe_module_formed"
 	activityProgObserveModuleTeardown = "observe_module_teardown"
+	activityProgObserveNetnsUnshare   = "observe_netns_unshare"
 	activityProgObserveSocketpair     = "observe_socketpair"
 	activityProgObserveUtsUnshare     = "observe_uts_unshare"
 	activityVarIpcScope               = "ipc_scope"
 	activityVarModuleScope            = "module_scope"
 	activityVarNamespaceScope         = "namespace_scope"
+	activityVarNetnsScope             = "netns_scope"
 )
 
 // loadActivity returns the embedded CollectionSpec for activity.
@@ -80,6 +82,7 @@ type activitySpecs struct {
 type activityProgramSpecs struct {
 	ObserveModuleFormed   *ebpf.ProgramSpec `ebpf:"observe_module_formed"`
 	ObserveModuleTeardown *ebpf.ProgramSpec `ebpf:"observe_module_teardown"`
+	ObserveNetnsUnshare   *ebpf.ProgramSpec `ebpf:"observe_netns_unshare"`
 	ObserveSocketpair     *ebpf.ProgramSpec `ebpf:"observe_socketpair"`
 	ObserveUtsUnshare     *ebpf.ProgramSpec `ebpf:"observe_uts_unshare"`
 }
@@ -99,6 +102,7 @@ type activityVariableSpecs struct {
 	IpcScope       *ebpf.VariableSpec `ebpf:"ipc_scope"`
 	ModuleScope    *ebpf.VariableSpec `ebpf:"module_scope"`
 	NamespaceScope *ebpf.VariableSpec `ebpf:"namespace_scope"`
+	NetnsScope     *ebpf.VariableSpec `ebpf:"netns_scope"`
 }
 
 // activityObjects contains all objects after they have been loaded into the kernel.
@@ -139,6 +143,7 @@ type activityVariables struct {
 	IpcScope       *ebpf.Variable `ebpf:"ipc_scope"`
 	ModuleScope    *ebpf.Variable `ebpf:"module_scope"`
 	NamespaceScope *ebpf.Variable `ebpf:"namespace_scope"`
+	NetnsScope     *ebpf.Variable `ebpf:"netns_scope"`
 }
 
 // activityPrograms contains all programs after they have been loaded into the kernel.
@@ -147,6 +152,7 @@ type activityVariables struct {
 type activityPrograms struct {
 	ObserveModuleFormed   *ebpf.Program `ebpf:"observe_module_formed"`
 	ObserveModuleTeardown *ebpf.Program `ebpf:"observe_module_teardown"`
+	ObserveNetnsUnshare   *ebpf.Program `ebpf:"observe_netns_unshare"`
 	ObserveSocketpair     *ebpf.Program `ebpf:"observe_socketpair"`
 	ObserveUtsUnshare     *ebpf.Program `ebpf:"observe_uts_unshare"`
 }
@@ -155,6 +161,7 @@ func (p *activityPrograms) Close() error {
 	return _ActivityClose(
 		p.ObserveModuleFormed,
 		p.ObserveModuleTeardown,
+		p.ObserveNetnsUnshare,
 		p.ObserveSocketpair,
 		p.ObserveUtsUnshare,
 	)

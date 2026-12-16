@@ -19,7 +19,7 @@ import (
 	"helios.local/edr/schema/events"
 )
 
-const activitySHA256 = "95e3b64ea1e6df665125ec9099d97faffb535b0569bcd9b241d98d4f7428a15a"
+const activitySHA256 = "f7af6a9a98269f59ef97c2551574b8e34f2fe54bb6bb7cb642dce9195c48076a"
 const activityRecordSize = 88
 
 const (
@@ -27,10 +27,11 @@ const (
 	utsCreated
 	moduleFormed
 	moduleTeardown
+	netnsCreated
 )
 
 type activityScopes struct {
-	ipc, namespace, module uint64
+	ipc, namespace, module, netns uint64
 }
 
 func attachActivity(types *btf.Spec, obj *execObjects, ring uint32, scopes activityScopes) (func() error, error) {
@@ -47,6 +48,7 @@ func attachActivity(types *btf.Spec, obj *execObjects, ring uint32, scopes activ
 	spec.Maps[activityMapEvents].MaxEntries = ring
 	for name, scope := range map[string]uint64{
 		activityVarIpcScope: scopes.ipc, activityVarNamespaceScope: scopes.namespace, activityVarModuleScope: scopes.module,
+		activityVarNetnsScope: scopes.netns,
 	} {
 		if err := spec.Variables[name].Set(scope); err != nil {
 			return nil, &StageError{"activity_scope", err}
@@ -61,6 +63,7 @@ func attachActivity(types *btf.Spec, obj *execObjects, ring uint32, scopes activ
 	}{
 		{activityProgObserveSocketpair, scopes.ipc, "", 4, 4},
 		{activityProgObserveUtsUnshare, scopes.namespace, "", 1, 8},
+		{activityProgObserveNetnsUnshare, scopes.netns, "", 1, 8},
 		{activityProgObserveModuleFormed, scopes.module, "module_load", 0, 0},
 		{activityProgObserveModuleTeardown, scopes.module, "module_free", 0, 0},
 	}
@@ -154,6 +157,8 @@ func decodeActivity(b []byte, scopes activityScopes) (activityObservation, error
 		scope, valid = scopes.ipc, o.value == 1 || o.value == 2 || o.value == 5
 	case utsCreated:
 		scope, valid = scopes.namespace, o.value > 0
+	case netnsCreated:
+		scope, valid = scopes.netns, o.value > 0
 	case moduleFormed, moduleTeardown:
 		scope, valid = scopes.module, o.value == 0
 		o.name = boundedText(b[40:])
@@ -163,7 +168,7 @@ func decodeActivity(b []byte, scopes activityScopes) (activityObservation, error
 	}
 	var empty [48]byte
 	if !valid || scope == 0 || o.scope != scope || o.pid == 0 || o.pid > math.MaxInt32 ||
-		(o.kind <= utsCreated && !bytes.Equal(b[40:], empty[:])) {
+		(o.kind != moduleFormed && o.kind != moduleTeardown && !bytes.Equal(b[40:], empty[:])) {
 		return activityObservation{}, errors.New("invalid or out-of-scope activity")
 	}
 	return o, nil
@@ -183,6 +188,10 @@ func (p profile) normalizeActivity(o activityObservation, received time.Time, ra
 		e.IPC = &events.IPC{SocketType: map[uint32]string{1: "stream", 2: "datagram", 5: "seqpacket"}[o.value]}
 	case utsCreated:
 		e.Category, e.Type, e.Action, e.Source = "namespace", "namespace.uts_create", "create", events.NamespaceSource
+		e.Namespace = &events.Namespace{Inode: o.value}
+	case netnsCreated:
+		e.SchemaVersion = events.NetNSVersion
+		e.Category, e.Type, e.Action, e.Source = "namespace", "namespace.net_create", "create", events.NamespaceSource
 		e.Namespace = &events.Namespace{Inode: o.value}
 	case moduleFormed, moduleTeardown:
 		e.Category, e.Type, e.Outcome = "kernel", "kernel.module_lifecycle", "observed"

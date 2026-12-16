@@ -16,3 +16,5 @@ Pinned module checksums are in [go.sum](go.sum). An entry in the sums or the ful
 HELIOS ownership and distribution terms for user-space and the combined artifact require release review. Before distribution, produce a versioned SBOM, applicable license texts and notices, source offers where required, an updated vulnerability assessment and component-level legal signoff. Keep the repository and lab evidence private.
 
 The managed loopback peer policy, signed release verifier and supervisor reuse Go standard-library primitives and the existing pinned x/sys module. The native release fixture uses the host OpenSSL and systemd tools in the lab. Distribution and packaging retain their review requirements.
+
+Endpoint CSR enrollment, capability clearing and the telemetry additions reuse the pinned Go standard library, x/sys and cilium/ebpf. OpenSSL, systemd, util-linux and tmpfs appear only in local fixtures and existing host setup. No new runtime library was added.

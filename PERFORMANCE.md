@@ -90,3 +90,13 @@ One Go build job, Ubuntu 24.04.5 amd64, Linux 6.8.0-151-generic, default minimiz
 | 3 | Off then on | 7.897% / 8.148% | 9.355% / 14.361% | +5.006 | 26,423,296 | 61 |
 
 The mean workload delta was +1.800 percentage points. Collector CPU was 0.2% of one core in each workload arm. All 60 witnessed launches matched and all 107 submitted records were written, with no observed ring, decoding or output loss. Worst capture-to-reader latency was 2.160 ms and worst reader-to-write duration was 1.390 ms. Maximum observed temperature was 48 °C. Minimum available memory was 6,850,584 KiB. The third active arm had 41 ambient events and a CPU difference above the provisional mean budget. Idle deltas were noisy. The short result leaves current full-duration verification, mixed profiles, transport, offline spool and sustained workloads open. The prior M1 trials remain the evidence for the original M1 budget. [Completion audit](docs/development/linux-layer1-completion-audit.md)
+
+## Exec and lifecycle paired run · 2026-12-16
+
+One synthetic baseline and one active arm ran for 90 seconds each at one successful exec per second on the existing Ubuntu amd64 host. Active collection included exec details, create and exit, a 256 KiB ring, an eight-line delivery queue and one-second health sampling. SHA-256 `64737917c2d4ace2dd87a3a7922c744f99f407bd46a925114b2ad02d38c5e760`. All 90 independent launches matched all three expected records. The agent accounted for 364 records including ambient activity, with no observed reservation, decode or output loss.
+
+| Host CPU baseline | Host CPU active | Delta | Collector CPU, one core | Collector peak RSS |
+| ---: | ---: | ---: | ---: | ---: |
+| 16.339% | 17.690% | +1.351 pp | 0.367% | 40,624,128 bytes |
+
+Active peak temperature was 48 °C. The active minimum available memory was 6,871,008 KiB. Capture-to-reader p95 upper bound was 2.097 ms and the maximum was 148.217 ms. Reader-to-write maximum was 41.244 ms with batching enabled. Shutdown took 0.186 seconds. This single pair covers the stated synthetic workload. Repeated mixed-file, network, spool and representative-load trials remain open.

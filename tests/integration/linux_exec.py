@@ -28,9 +28,11 @@ def check(condition, reason):
 
 
 class Session:
-    def __init__(self, binary, *, details=False, ring=262144, duration=30, small_pipe=False, measure=False, lifecycle=False, file_cgroup="", network_cgroup="", credential_cgroup="", memory_cgroup="", activity_group="", delivery=False):
+    def __init__(self, binary, *, details=False, ring=262144, duration=30, small_pipe=False, measure=False, lifecycle=False, file_cgroup="", network_cgroup="", credential_cgroup="", memory_cgroup="", activity_group="", delivery=False, drop_capabilities=False, file_io=False, netns_cgroup=""):
         args = ["/usr/bin/setpriv", "--no-new-privs", "--bounding-set=" + CAPS, binary,
                 "-endpoint-id", ENDPOINT, "-duration", f"{duration}s", "-ring-bytes", str(ring)]
+        if drop_capabilities:
+            args.append("-drop-capabilities")
         if details:
             args.append("-process-details")
         if measure:
@@ -39,6 +41,8 @@ class Session:
             args.append("-process-lifecycle")
         if file_cgroup:
             args.extend(["-file-cgroup", file_cgroup])
+        if file_io:
+            args.append("-file-io")
         if network_cgroup:
             args.extend(["-network-cgroup", network_cgroup])
         if credential_cgroup:
@@ -50,6 +54,8 @@ class Session:
         if activity_group:
             for source in ("ipc", "namespace", "module"):
                 args.extend(["-" + source + "-cgroup", activity_group])
+        if netns_cgroup:
+            args.extend(["-netns-cgroup", netns_cgroup])
         self.proc = subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         self.selector = selectors.DefaultSelector()
         self.buffers = {"out": b"", "err": b""}
