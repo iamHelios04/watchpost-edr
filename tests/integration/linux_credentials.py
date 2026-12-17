@@ -9,9 +9,12 @@ from linux_exec import Session, check, resource_sample
 
 def snapshot():
     status = dict(line.split(":", 1) for line in Path("/proc/self/status").read_text().splitlines())
-    uid, euid, _ = os.getresuid()
-    gid, egid, _ = os.getresgid()
+    uid, euid, suid = os.getresuid()
+    gid, egid, sgid = os.getresgid()
     return dict(uid=uid, gid=gid, effective_uid=euid, effective_gid=egid,
+                details=dict(saved_uid=suid, saved_gid=sgid, filesystem_uid=int(status["Uid"].split()[3]),
+                             filesystem_gid=int(status["Gid"].split()[3]), ambient_caps=str(int(status["CapAmb"], 16)),
+                             inheritable_caps=str(int(status["CapInh"], 16)), bounding_caps=str(int(status["CapBnd"], 16))),
                 effective_caps=str(int(status["CapEff"], 16)), permitted_caps=str(int(status["CapPrm"], 16)))
 
 

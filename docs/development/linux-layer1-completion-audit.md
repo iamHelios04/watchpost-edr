@@ -160,3 +160,7 @@ TestEndpointIdentityEnrollmentAndRotation exercised a live loopback client with 
 ### M17 · signed configuration restart checks
 
 TestPersistentConfigFloor passed with repeated opens, an identical retry, an older revision, a conflicting same revision, a backward clock, an interrupted staging write, a corrupt checkpoint, unsafe directory permissions and a symlink. External protection, independent clock recovery, signing key rotation and native crash tests remain pending.
+
+### M6 and M12 · credential coverage
+
+Extended capture, schema 0.14, offline relocations, layout and legacy decoding passed local checks. The earlier native evidence covers the old credential profile. The updated guest witness, remaining credential categories, broader compatibility and fuzzing are pending. Estimate unchanged.

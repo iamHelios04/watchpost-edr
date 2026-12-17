@@ -95,3 +95,7 @@ The durable lab launcher supports opt-in client revocation alongside managed rec
 ## Signed configuration checkpoint · local Linux
 
 An optional -config-state-dir on signed foreground runs records the highest verified sequence, payload digest, scope and last accepted Unix second in a dedicated owned 0700 directory. The agent takes an exclusive lock and synchronizes the staged file and directory before attachment. A signed revision can advance the local floor even if subsequent attachment fails. Identical current retries remain allowed. Configuration and agent race tests passed. This is local rollback detection only. An operator must retain a trusted external minimum and protect the directory from deletion or restoration.
+
+## Extended credential telemetry · local Linux
+
+Added saved and filesystem IDs and three capability masks to scoped credential transitions. Repeated generation produced the same eBPF object. Offline CO-RE checks applied relocations across 15 programs with the local 6.8.0-151-generic BTF. The extended ABI test and legacy JSON round trip passed. make verify build-lab passed. The 15-second single-worker decoder fuzz smoke test reported only eight executions, insufficient for broad assurance. No native attachment performed.

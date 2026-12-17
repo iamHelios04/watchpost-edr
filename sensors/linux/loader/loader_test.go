@@ -412,11 +412,11 @@ func TestCredentialRecord(t *testing.T) {
 	b := make([]byte, credentialRecordSize)
 	binary.LittleEndian.PutUint64(b[8:16], 42)
 	binary.LittleEndian.PutUint32(b[24:28], 51)
-	binary.LittleEndian.PutUint16(b[28:30], 1)
+	binary.LittleEndian.PutUint16(b[28:30], 2)
 	binary.LittleEndian.PutUint16(b[30:32], credentialRecordSize)
 	binary.LittleEndian.PutUint64(b[48:56], 3)
 	binary.LittleEndian.PutUint64(b[56:64], 3)
-	binary.LittleEndian.PutUint32(b[64:68], 1000)
+	binary.LittleEndian.PutUint32(b[104:108], 1000)
 	o, err := decodeCredentials(b, 42)
 	if err != nil {
 		t.Fatal(err)
@@ -437,7 +437,17 @@ func TestCredentialRecord(t *testing.T) {
 	if _, err := decodeCredentials(b, 43); err == nil {
 		t.Fatal("accepted wrong cgroup")
 	}
-	copy(b[64:], b[32:64])
+	e.Credentials.Before.Details = nil
+	e.Credentials.Next.Details = nil
+	e.SchemaVersion = events.CredentialVersion
+	legacy, err := e.Line()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := events.ParseLine(legacy); err != nil {
+		t.Fatal(err)
+	}
+	copy(b[104:], b[32:104])
 	if _, err := decodeCredentials(b, 42); err == nil {
 		t.Fatal("accepted unchanged values")
 	}

@@ -17,8 +17,8 @@ import (
 	"helios.local/edr/schema/events"
 )
 
-const credentialObjectSHA256 = "f32276fc59fffc3d7732396a9f7b0c5afb8f12f3b4fa711d96da4f91336a8378"
-const credentialRecordSize = 96
+const credentialObjectSHA256 = "985bbb0e64c2eaa82b57865808bfcd728449134e4cdafffbbe884a368d96f4a0"
+const credentialRecordSize = 176
 
 func attachCredentials(types *btf.Spec, obj *execObjects, ring uint32, cgroup uint64) (func() error, error) {
 	var hook *btf.Func
@@ -68,12 +68,17 @@ type credentialObservation struct {
 }
 
 type credentialValues struct {
-	uid, gid, euid, egid uint32
-	effective, permitted uint64
+	uid, gid, euid, egid           uint32
+	effective, permitted           uint64
+	suid, sgid, fsuid, fsgid       uint32
+	ambient, inheritable, bounding uint64
 }
 
 func decodeCredentialValues(b []byte) credentialValues {
 	return credentialValues{
+		suid: binary.LittleEndian.Uint32(b[32:36]), sgid: binary.LittleEndian.Uint32(b[36:40]),
+		fsuid: binary.LittleEndian.Uint32(b[40:44]), fsgid: binary.LittleEndian.Uint32(b[44:48]),
+		ambient: binary.LittleEndian.Uint64(b[48:56]), inheritable: binary.LittleEndian.Uint64(b[56:64]), bounding: binary.LittleEndian.Uint64(b[64:72]),
 		uid: binary.LittleEndian.Uint32(b[:4]), gid: binary.LittleEndian.Uint32(b[4:8]),
 		euid: binary.LittleEndian.Uint32(b[8:12]), egid: binary.LittleEndian.Uint32(b[12:16]),
 		effective: binary.LittleEndian.Uint64(b[16:24]), permitted: binary.LittleEndian.Uint64(b[24:32]),
@@ -81,7 +86,7 @@ func decodeCredentialValues(b []byte) credentialValues {
 }
 
 func decodeCredentials(b []byte, cgroup uint64) (credentialObservation, error) {
-	if len(b) != credentialRecordSize || binary.LittleEndian.Uint16(b[28:30]) != 1 ||
+	if len(b) != credentialRecordSize || binary.LittleEndian.Uint16(b[28:30]) != 2 ||
 		binary.LittleEndian.Uint16(b[30:32]) != credentialRecordSize {
 		return credentialObservation{}, errors.New("invalid credential record header")
 	}
@@ -90,10 +95,11 @@ func decodeCredentials(b []byte, cgroup uint64) (credentialObservation, error) {
 		cgroup:    binary.LittleEndian.Uint64(b[8:16]),
 		start:     binary.LittleEndian.Uint64(b[16:24]),
 		pid:       binary.LittleEndian.Uint32(b[24:28]),
-		before:    decodeCredentialValues(b[32:64]),
-		next:      decodeCredentialValues(b[64:96]),
+		before:    decodeCredentialValues(b[32:104]),
+		next:      decodeCredentialValues(b[104:176]),
 	}
 	if cgroup == 0 || o.cgroup != cgroup || o.pid == 0 || o.pid > math.MaxInt32 || o.before == o.next ||
+		o.before.ambient & ^(o.before.permitted&o.before.inheritable) != 0 || o.next.ambient & ^(o.next.permitted&o.next.inheritable) != 0 ||
 		o.before.effective & ^o.before.permitted != 0 || o.next.effective & ^o.next.permitted != 0 {
 		return credentialObservation{}, errors.New("invalid or out-of-scope credential change")
 	}
@@ -102,7 +108,8 @@ func decodeCredentials(b []byte, cgroup uint64) (credentialObservation, error) {
 
 func (v credentialValues) schema() events.CredentialValues {
 	return events.CredentialValues{
-		UID: &v.uid, GID: &v.gid, EffectiveUID: &v.euid, EffectiveGID: &v.egid,
+		Details: &events.CredentialDetails{SavedUID: &v.suid, SavedGID: &v.sgid, FilesystemUID: &v.fsuid, FilesystemGID: &v.fsgid, Ambient: strconv.FormatUint(v.ambient, 10), Inheritable: strconv.FormatUint(v.inheritable, 10), Bounding: strconv.FormatUint(v.bounding, 10)},
+		UID:     &v.uid, GID: &v.gid, EffectiveUID: &v.euid, EffectiveGID: &v.egid,
 		EffectiveCaps: strconv.FormatUint(v.effective, 10), PermittedCaps: strconv.FormatUint(v.permitted, 10),
 	}
 }
@@ -112,7 +119,7 @@ func (p profile) normalizeCredentials(o credentialObservation, received time.Tim
 	if err != nil {
 		return events.Event{}, 0, err
 	}
-	e.SchemaVersion = events.CredentialVersion
+	e.SchemaVersion = events.ExtendedCredentialVersion
 	e.Type, e.Action, e.Outcome, e.Source = "process.credential_commit", "commit_credentials", "observed", events.CredentialSource
 	e.Credentials = &events.CredentialTransition{Before: o.before.schema(), Next: o.next.schema()}
 	e.Extensions.Linux.CgroupID = strconv.FormatUint(o.cgroup, 10)

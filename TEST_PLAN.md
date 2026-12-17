@@ -109,3 +109,5 @@ For the disposable guest's opt-in timing profile, pause only the verified test u
 Run `python3 -B -m unittest discover -s tests/integration -p test_guest_delivery_timing.py` without privileges. A 39-second synthetic gap must trigger a service check before another launch and avoid an immediate burst. The separate 250 ms sampler must report the gap. Follow with the one-hour guest diagnostic and retain the original two-hour acceptance gate.
 
 Check the optional guest `--limited-cpu` profile against the same continuity, watchdog, duplicate and 10-second live catch-up gates. Verify the observed CPU mask. Report any additional recovery interval separately as a failed test.
+
+Use HELIOS_TEST_BTF=/sys/kernel/btf/vmlinux go test -count=1 -run TestOfflineCORE -v ./sensors/linux/loader for offline CO-RE checks. Run linux_credentials.py on the authorized guest for schema 0.14 and compare both snapshots. Recheck the managed service with a dedicated endpoint CA and successive CRLs. The unprivileged TestPersistentConfigFloor and TestEndpointIdentityEnrollmentAndRotation tests cover local configuration and revocation.

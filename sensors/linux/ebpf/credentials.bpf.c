@@ -19,6 +19,9 @@ struct cred {
 	struct kgid_t gid;
 	struct kuid_t euid;
 	struct kgid_t egid;
+	struct kuid_t suid, fsuid;
+	struct kgid_t sgid, fsgid;
+	kernel_cap_t cap_ambient, cap_inheritable, cap_bset;
 	kernel_cap_t cap_effective;
 	kernel_cap_t cap_permitted;
 } __attribute__((preserve_access_index));
@@ -26,6 +29,8 @@ struct cred {
 struct credential_values {
 	__u32 uid, gid, euid, egid;
 	__u64 effective, permitted;
+	__u32 suid, sgid, fsuid, fsgid;
+	__u64 ambient, inheritable, bounding;
 };
 struct credential_record {
 	__u64 monotonic_ns, cgroup, start_boottime_ns;
@@ -33,8 +38,8 @@ struct credential_record {
 	__u16 version, size;
 	struct credential_values before, next;
 };
-_Static_assert(sizeof(struct credential_record) == 96, "credential record size");
-_Static_assert(__builtin_offsetof(struct credential_record, next) == 64, "credential value sets");
+_Static_assert(sizeof(struct credential_record) == 176, "credential record size");
+_Static_assert(__builtin_offsetof(struct credential_record, next) == 104, "credential value sets");
 
 const volatile __u64 credential_cgroup = 0;
 
@@ -44,6 +49,13 @@ static __always_inline int read_credentials(struct credential_values *out, const
 		BPF_CORE_READ_INTO(&out->gid, cred, gid.val) ||
 		BPF_CORE_READ_INTO(&out->euid, cred, euid.val) ||
 		BPF_CORE_READ_INTO(&out->egid, cred, egid.val) ||
+		BPF_CORE_READ_INTO(&out->suid, cred, suid.val) ||
+		BPF_CORE_READ_INTO(&out->sgid, cred, sgid.val) ||
+		BPF_CORE_READ_INTO(&out->fsuid, cred, fsuid.val) ||
+		BPF_CORE_READ_INTO(&out->fsgid, cred, fsgid.val) ||
+		BPF_CORE_READ_INTO(&out->ambient, cred, cap_ambient.val) ||
+		BPF_CORE_READ_INTO(&out->inheritable, cred, cap_inheritable.val) ||
+		BPF_CORE_READ_INTO(&out->bounding, cred, cap_bset.val) ||
 		BPF_CORE_READ_INTO(&out->effective, cred, cap_effective.val) ||
 		BPF_CORE_READ_INTO(&out->permitted, cred, cap_permitted.val);
 }
@@ -68,6 +80,13 @@ int observe_credential_commit(const __u64 *ctx)
 		goto unavailable;
 	if (before.uid == updated.uid && before.gid == updated.gid &&
 	    before.euid == updated.euid && before.egid == updated.egid &&
+	    before.suid == updated.suid &&
+	    before.sgid == updated.sgid &&
+	    before.fsuid == updated.fsuid &&
+	    before.fsgid == updated.fsgid &&
+	    before.ambient == updated.ambient &&
+	    before.inheritable == updated.inheritable &&
+	    before.bounding == updated.bounding &&
 	    before.effective == updated.effective && before.permitted == updated.permitted)
 		return 0;
 	__u32 tgid = bpf_get_current_pid_tgid() >> 32;
@@ -82,7 +101,7 @@ int observe_credential_commit(const __u64 *ctx)
 		return 0;
 	}
 	__builtin_memset(record, 0, sizeof(*record));
-	record->version = 1;
+	record->version = 2;
 	record->size = sizeof(*record);
 	record->monotonic_ns = timestamp;
 	record->cgroup = scope;

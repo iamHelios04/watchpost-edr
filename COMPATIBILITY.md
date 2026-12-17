@@ -40,3 +40,5 @@ Signed release activation and bounded service supervision were exercised on the 
 The optional scalar VFS I/O profile requires x86-64 signed long return values and the verified four-argument file prototypes. Group termination reads use CO-RE and preserve an unavailable result if the fields cannot be read. Runtime capability clearing requires a pure Go Linux amd64 build. Further kernels, service identities and secure-boot configurations require native verification.
 
 The signed durable exec unit passed native verification on an Ubuntu 24.04.5 amd64 VirtualBox guest with Linux 6.8.0-151-generic, systemd 255 and ext4 state. Both the supervisor and collector ran as the dedicated user and cleared runtime capabilities on every sampled thread. The evidence is specific to that guest kernel, service manager and filesystem. [Guest evidence](docs/development/linux-virtualbox-acceptance.md)
+
+Credential 0.14 compiled on amd64 with Clang 18. Offline relocation succeeded against Linux 6.8.0-151-generic. The kernel verifier and guest field tests remain pending. Previous 0.7 JSON can still be read. Use an updated receiver for extended-only transitions.

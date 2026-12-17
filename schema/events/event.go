@@ -17,33 +17,34 @@ import (
 )
 
 const (
-	Version              = "0.2"
-	LifecycleVersion     = "0.3"
-	AncestryVersion      = "0.4"
-	FileVersion          = "0.5"
-	NetworkVersion       = "0.6"
-	CredentialVersion    = "0.7"
-	MemoryVersion        = "0.8"
-	ActivityVersion      = "0.9"
-	ExitStatusVersion    = "0.10"
-	FileIOVersion        = "0.11"
-	NetNSVersion         = "0.12"
-	PipeVersion          = "0.13"
-	MaxLine              = 4096
-	ExecSource           = "linux.sched.sched_process_exec"
-	CreationSource       = "linux.sched.sched_process_fork"
-	TerminationSource    = "linux.taskstats_exit"
-	FileSource           = "linux.vfs.do_filp_open"
-	FileReadSource       = "linux.vfs.vfs_read"
-	FileWriteSource      = "linux.vfs.vfs_write"
-	NetworkSource        = "linux.inet_stream_connect"
-	CredentialSource     = "linux.credentials.commit_creds"
-	MemorySource         = "linux.memory.do_mprotect_pkey"
-	IPCSource            = "linux.socket.__sys_socketpair"
-	PipeSource           = "linux.pipe.do_pipe2"
-	NamespaceSource      = "linux.namespace.ksys_unshare"
-	ModuleFormedSource   = "linux.module.module_load"
-	ModuleTeardownSource = "linux.module.module_free"
+	Version                   = "0.2"
+	LifecycleVersion          = "0.3"
+	AncestryVersion           = "0.4"
+	FileVersion               = "0.5"
+	NetworkVersion            = "0.6"
+	CredentialVersion         = "0.7"
+	MemoryVersion             = "0.8"
+	ActivityVersion           = "0.9"
+	ExitStatusVersion         = "0.10"
+	FileIOVersion             = "0.11"
+	NetNSVersion              = "0.12"
+	PipeVersion               = "0.13"
+	ExtendedCredentialVersion = "0.14"
+	MaxLine                   = 4096
+	ExecSource                = "linux.sched.sched_process_exec"
+	CreationSource            = "linux.sched.sched_process_fork"
+	TerminationSource         = "linux.taskstats_exit"
+	FileSource                = "linux.vfs.do_filp_open"
+	FileReadSource            = "linux.vfs.vfs_read"
+	FileWriteSource           = "linux.vfs.vfs_write"
+	NetworkSource             = "linux.inet_stream_connect"
+	CredentialSource          = "linux.credentials.commit_creds"
+	MemorySource              = "linux.memory.do_mprotect_pkey"
+	IPCSource                 = "linux.socket.__sys_socketpair"
+	PipeSource                = "linux.pipe.do_pipe2"
+	NamespaceSource           = "linux.namespace.ksys_unshare"
+	ModuleFormedSource        = "linux.module.module_load"
+	ModuleTeardownSource      = "linux.module.module_free"
 )
 
 type Event struct {
@@ -140,13 +141,46 @@ type CredentialTransition struct {
 	Next   CredentialValues `json:"next"`
 }
 
+type CredentialDetails struct {
+	SavedUID      *uint32 `json:"saved_uid"`
+	SavedGID      *uint32 `json:"saved_gid"`
+	FilesystemUID *uint32 `json:"filesystem_uid"`
+	FilesystemGID *uint32 `json:"filesystem_gid"`
+	Ambient       string  `json:"ambient_caps"`
+	Inheritable   string  `json:"inheritable_caps"`
+	Bounding      string  `json:"bounding_caps"`
+}
+
+func (d *CredentialDetails) valid(permitted uint64) bool {
+	if d.SavedUID == nil || d.SavedGID == nil || d.FilesystemUID == nil || d.FilesystemGID == nil {
+		return false
+	}
+	var masks [3]uint64
+	for i, str := range []string{d.Ambient, d.Inheritable, d.Bounding} {
+		n, err := strconv.ParseUint(str, 10, 64)
+		if err != nil || strconv.FormatUint(n, 10) != str {
+			return false
+		}
+		masks[i] = n
+	}
+	return masks[0] & ^(permitted&masks[1]) == 0
+}
+
+func (d *CredentialDetails) equal(other *CredentialDetails) bool {
+	if d == nil || other == nil {
+		return d == other
+	}
+	return *d.SavedUID == *other.SavedUID && *d.SavedGID == *other.SavedGID && *d.FilesystemUID == *other.FilesystemUID && *d.FilesystemGID == *other.FilesystemGID && d.Ambient == other.Ambient && d.Inheritable == other.Inheritable && d.Bounding == other.Bounding
+}
+
 type CredentialValues struct {
-	UID           *uint32 `json:"uid"`
-	GID           *uint32 `json:"gid"`
-	EffectiveUID  *uint32 `json:"effective_uid"`
-	EffectiveGID  *uint32 `json:"effective_gid"`
-	EffectiveCaps string  `json:"effective_caps"`
-	PermittedCaps string  `json:"permitted_caps"`
+	Details       *CredentialDetails `json:"details,omitempty"`
+	UID           *uint32            `json:"uid"`
+	GID           *uint32            `json:"gid"`
+	EffectiveUID  *uint32            `json:"effective_uid"`
+	EffectiveGID  *uint32            `json:"effective_gid"`
+	EffectiveCaps string             `json:"effective_caps"`
+	PermittedCaps string             `json:"permitted_caps"`
 }
 
 func (v CredentialValues) valid() bool {
@@ -158,7 +192,7 @@ func (v CredentialValues) valid() bool {
 		return false
 	}
 	permitted, err := strconv.ParseUint(v.PermittedCaps, 10, 64)
-	return err == nil && strconv.FormatUint(permitted, 10) == v.PermittedCaps && effective & ^permitted == 0
+	return err == nil && strconv.FormatUint(permitted, 10) == v.PermittedCaps && effective & ^permitted == 0 && (v.Details == nil || v.Details.valid(permitted))
 }
 
 type Network struct {
@@ -296,10 +330,10 @@ func (e Event) Validate() error {
 	}
 	if credentials := e.Credentials; credentials != nil {
 		before, next := credentials.Before, credentials.Next
-		if !before.valid() || !next.valid() ||
+		if !before.valid() || !next.valid() || (before.Details != nil) != (v >= 14) || (next.Details != nil) != (v >= 14) ||
 			(*before.UID == *next.UID && *before.GID == *next.GID &&
 				*before.EffectiveUID == *next.EffectiveUID && *before.EffectiveGID == *next.EffectiveGID &&
-				before.EffectiveCaps == next.EffectiveCaps && before.PermittedCaps == next.PermittedCaps) {
+				before.EffectiveCaps == next.EffectiveCaps && before.PermittedCaps == next.PermittedCaps && before.Details.equal(next.Details)) {
 			return errors.New("invalid credential transition")
 		}
 	}
@@ -457,7 +491,7 @@ func (e Event) availability(path string, present bool) error {
 }
 
 func (e Event) Line() ([]byte, error) {
-	if e.SchemaVersion != Version && e.SchemaVersion != LifecycleVersion && e.SchemaVersion != AncestryVersion && e.SchemaVersion != FileVersion && e.SchemaVersion != NetworkVersion && e.SchemaVersion != CredentialVersion && e.SchemaVersion != MemoryVersion && e.SchemaVersion != ActivityVersion && e.SchemaVersion != ExitStatusVersion && e.SchemaVersion != FileIOVersion && e.SchemaVersion != NetNSVersion && e.SchemaVersion != PipeVersion {
+	if e.SchemaVersion != Version && e.SchemaVersion != LifecycleVersion && e.SchemaVersion != AncestryVersion && e.SchemaVersion != FileVersion && e.SchemaVersion != NetworkVersion && e.SchemaVersion != CredentialVersion && e.SchemaVersion != MemoryVersion && e.SchemaVersion != ActivityVersion && e.SchemaVersion != ExitStatusVersion && e.SchemaVersion != FileIOVersion && e.SchemaVersion != NetNSVersion && e.SchemaVersion != PipeVersion && e.SchemaVersion != ExtendedCredentialVersion {
 		return nil, errors.New("cannot emit another schema version")
 	}
 	if err := e.Validate(); err != nil {

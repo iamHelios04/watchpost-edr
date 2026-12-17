@@ -55,3 +55,5 @@
 - Added a one-hour diagnostic to the guest delivery test, recorded scheduling gaps and prevented catch-up bursts after long guest delays.
 
 - Added per-send client revocation checks for managed Linux lab delivery and verified same-client revocation with local mutual TLS.
+
+- Added optional signed configuration checkpoints, extended Linux credential records and a no-attach CO-RE relocation test.
