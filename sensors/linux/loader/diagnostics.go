@@ -33,7 +33,7 @@ func Inspect() Diagnostics {
 		object []byte
 		digest string
 	}{
-		{"exec", _ExecBytes, ObjectSHA256}, {"lifecycle", _LifeBytes, lifecycleSHA256},
+		{"syscalls", _SyscallsBytes, syscallSHA256}, {"exec", _ExecBytes, ObjectSHA256}, {"lifecycle", _LifeBytes, lifecycleSHA256},
 		{"files", _FilesBytes, fileObjectSHA256}, {"network", _NetworkBytes, networkObjectSHA256},
 		{"credentials", _CredentialsBytes, credentialObjectSHA256}, {"memory", _MemoryBytes, memoryObjectSHA256},
 		{"activity", _ActivityBytes, activitySHA256},

@@ -67,3 +67,5 @@
 - Added optional capture-to-sync and append-to-sync latency histograms to durable supervision.
 
 - Added offline authenticated recovery into a separate spool and retained ancestry queries.
+
+- Added opt-in scoped Linux syscall return observations (0.16), including signed configuration, durable supervision and a guest smoke fixture.

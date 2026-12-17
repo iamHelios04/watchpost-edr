@@ -127,3 +127,7 @@ Open gates include expansion beyond the current scoped sensors, native verifier 
 ### M3 and M15 · retained ancestry and offline recovery
 
 Unprivileged race tests passed for reconstruction after encrypted spool reopen, out-of-order timestamps, simulated PID reuse and missing parent records. Recovery copied one authenticated record from a five-entry damaged fixture, preserved age and source contents, rejected two entries and reported one expired and one staged entry. Cancellation, active-writer refusal and nonempty destination denial passed. Permanent post-ack history, native PID reuse, real filesystem damage and power interruption remain pending. No score change.
+
+### 2026-12-17 · M4–10, M12 and M15 · syscall results
+
+Read-only NUC check found 49/49 named exit formats with the expected signed ret layout. Regeneration matched SHA-256 46448c210158f1ff962206445b6476088f0108239b2a51fcdba71214ae9ef8cf. Local BTF-enabled make verify and build-lab passed, along with targeted race tests (loader, schema, agent, supervisor), 147 synthetic outcome round trips, scope and malformed input checks. Unprivileged diagnostics verified all eight objects and reported tracefs access denied as expected. Artifact-only signed installation, upgrade, rollback, interruption, tamper and replay cases and offline identity regressions passed. Guest fixture syntax checked only. Native verifier, cookie association, workload coverage, overhead and durable replay still pending. No guest access or module changes. Estimate remains 67.50%.

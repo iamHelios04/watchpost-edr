@@ -79,7 +79,7 @@ func signedConfig(configFD, keyFD int, endpoint string, sequence uint64, now tim
 	if expiry := time.Unix(s.Expires, 0); expiry.Before(deadline) {
 		deadline = expiry
 	}
-	return loader.Config{EndpointID: s.Endpoint, Details: s.Details, Lifecycle: s.Lifecycle,
+	return loader.Config{EndpointID: s.Endpoint, SyscallCgroup: s.Syscalls, Details: s.Details, Lifecycle: s.Lifecycle,
 		RingBytes: s.RingBytes, QueueDepth: s.QueueDepth, HealthInterval: time.Duration(s.HealthSeconds) * time.Second,
 		FileCgroup: s.File, FileIO: s.FileIO, NetworkCgroup: s.Network, NetworkResults: s.NetworkResults, CredentialCgroup: s.Credential, MemoryCgroup: s.Memory,
 		IPCCgroup: s.IPC, NamespaceCgroup: s.Namespace, ModuleCgroup: s.Module, NetNSCgroup: s.NetNS, PipeCgroup: s.Pipe}, deadline, nil

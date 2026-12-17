@@ -20,6 +20,7 @@ type Envelope struct {
 }
 
 type Settings struct {
+	Syscalls        string `json:"syscalls,omitempty"`
 	Version         int    `json:"version"`
 	Endpoint        string `json:"endpoint"`
 	Audience        string `json:"audience"`

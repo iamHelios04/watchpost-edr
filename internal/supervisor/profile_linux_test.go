@@ -131,3 +131,24 @@ func TestMixedDurability(t *testing.T) {
 	}
 	t.Logf("persisted=%d bytes=%d elapsed=%s replayed=%d", count, usage.Bytes, elapsed, count)
 }
+
+func TestDurableSyscallScope(t *testing.T) {
+	if _, err := (DurableProfile{Syscalls: true}).resolve(); err == nil {
+		t.Fatal("missing group accepted")
+	}
+	p := DurableProfile{MixedCgroup: "synthetic", Syscalls: true, Lifecycle: true}
+	s := p.scope("42")
+	e := events.Event{Type: "system.syscall_result"}
+	e.Extensions.Linux.CgroupID = "42"
+	if s.types[1] != e.Type || s.args[0] != "-syscall-cgroup" || !s.allows(e) {
+		t.Fatal("missing syscall profile")
+	}
+	p.Syscalls = false
+	if p.scope("42").allows(e) {
+		t.Fatal("unexpected opt-in")
+	}
+	e.Extensions.Linux.CgroupID = "43"
+	if s.allows(e) {
+		t.Fatal("scope escape")
+	}
+}

@@ -14,6 +14,7 @@ import (
 )
 
 type profile struct {
+	syscallCgroup                                             uint64
 	activityScopes                                            activityScopes
 	details, lifecycle                                        bool
 	fileIO                                                    bool
@@ -145,6 +146,10 @@ func (p profile) setParent(e *events.Event, o observation) uint64 {
 var errInvalidRecord = errors.New("invalid native record")
 
 func (p profile) decodeAndNormalize(b []byte, received time.Time, random io.Reader) (events.Event, uint64, bool, error) {
+	if len(b) == syscallSize {
+		e, missing, err := p.normalizeSyscall(b, received, random)
+		return e, missing, false, err
+	}
 	if len(b) == fileRecordSize {
 		o, err := decodeFile(b, p.fileCgroup)
 		if err != nil || o.operation != 0 && !p.fileIO {

@@ -17,6 +17,7 @@ import (
 // DurableProfile is configured by the local service owner. Lifecycle observes
 // process events host-wide. All non-process activity requires an exact scope.
 type DurableProfile struct {
+	Syscalls       bool
 	Lifecycle      bool
 	MeasureLatency bool
 	MixedCgroup    string
@@ -30,6 +31,9 @@ type captureScope struct {
 }
 
 func (p DurableProfile) resolve() (captureScope, error) {
+	if p.Syscalls && p.MixedCgroup == "" {
+		return captureScope{}, errors.New("syscall results require a mixed cgroup")
+	}
 	var id string
 	if p.MixedCgroup != "" {
 		suffix, ok := strings.CutPrefix(p.MixedCgroup, "helios-lab-")
@@ -59,6 +63,10 @@ func (p DurableProfile) scope(id string) captureScope {
 	if p.MeasureLatency {
 		s.measure = true
 		s.args = append(s.args, "-measure-latency")
+	}
+	if p.Syscalls && id != "" {
+		s.args = append(s.args, "-syscall-cgroup", p.MixedCgroup)
+		s.types = append(s.types, "system.syscall_result")
 	}
 	if p.Lifecycle {
 		s.args = append(s.args, "-process-lifecycle")

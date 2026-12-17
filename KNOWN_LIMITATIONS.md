@@ -24,3 +24,5 @@ The disposable VirtualBox soak uses an opt-in bounded recovery policy for delaye
 A second interruption on December 17 exceeded the guest watchdog. The kernel identified a 39-second soft lockup. Neither the affected task name nor guest-only timing establishes a VirtualBox host fault. A restarted session can recover durable records while events from the monitoring gap remain unknown.
 
 Extended credential records, scoped network return values and durable mixed profiles have offline tests only. Do not infer verifier acceptance from successful relocation. Signed configuration checkpoints and CRL imports rely on protected local state. The Debian lab test uses an alternate root with a host status hook denied access to /run/needrestart. It does not demonstrate a supported live system upgrade. Prior guest outage and scheduling failures remain unresolved.
+
+The syscall profile is all-or-nothing and can add host hook overhead even when the chosen cgroup is idle. Return observations cannot attribute target files, sockets, namespaces or effective changes. The aggregate counters cannot attribute losses per hook.

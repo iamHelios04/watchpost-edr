@@ -68,6 +68,7 @@ func run(args []string) (err error) {
 	spoolReserve := flags.Int64("spool-reserve-bytes", 0, "minimum free filesystem space before appending")
 	var profile supervisor.DurableProfile
 	flags.BoolVar(&profile.MeasureLatency, "durable-latency", false, "measure capture through encrypted spool synchronization")
+	flags.BoolVar(&profile.Syscalls, "durable-syscall-results", false, "add syscall results in the durable mixed cgroup")
 	flags.BoolVar(&profile.Lifecycle, "durable-lifecycle", false, "include host process creation and termination")
 	flags.StringVar(&profile.MixedCgroup, "durable-mixed-cgroup", "", "include scoped lab file, network, credential, memory and IPC activity")
 	pauseRecovery := flags.Bool("lab-pause-recovery", false, "allow fresh-health recovery after a bounded guest scheduling delay")
@@ -96,7 +97,7 @@ func run(args []string) (err error) {
 		}
 		trust.URI = "spiffe://helios.lab/" + *endpoint
 	}
-	if ((*target != "" || profile.MeasureLatency || profile.Lifecycle || profile.MixedCgroup != "" || customSpoolLimits || *pauseRecovery) && (*spoolDir == "" || flags.Arg(0) != "supervise")) ||
+	if ((*target != "" || profile.Syscalls || profile.MeasureLatency || profile.Lifecycle || profile.MixedCgroup != "" || customSpoolLimits || *pauseRecovery) && (*spoolDir == "" || flags.Arg(0) != "supervise")) ||
 		((*peerURI != "" || *crlFloor != 0) && (*target == "" || *peerURI == "" || *crlFloor == 0)) {
 		return errors.New("invalid delivery options")
 	}

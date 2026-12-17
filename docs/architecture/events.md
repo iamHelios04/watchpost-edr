@@ -76,3 +76,9 @@ Schema 0.13 defines ipc.pipe for a successful do_pipe2 return in an explicitly s
 Credential schema 0.14 requires both snapshots to include details with numeric saved_uid, saved_gid, filesystem_uid and filesystem_gid and canonical decimal ambient_caps, inheritable_caps and bounding_caps. A transition can affect only these fields. Older credential JSON retains the 0.7 shape. See [credential evidence](../development/linux-credentials.md).
 
 Schema 0.15 adds network.connect_result in the optional network results profile. See [network evidence](../development/linux-network.md) for the return-code mapping and scope.
+
+### Linux syscall results, schema 0.16
+
+Opt in with `-syscall-cgroup helios-lab-UUID`, signed settings field `syscalls`, or `-durable-syscall-results` alongside `-durable-mixed-cgroup`. This option adds scoped events to the existing process feed. The 49 named [operations](../../schema/events/syscall.go) use [Linux exit tracepoints](https://github.com/torvalds/linux/blob/v6.8/kernel/trace/trace_syscalls.c) with distinct [attachment cookies](https://pkg.go.dev/github.com/cilium/ebpf/link#TracepointOptions). On partial attach failure the loader closes all attached links and fails startup. The shared ring and counters retain aggregate loss semantics.
+
+`system.syscall_result` carries the operation in `syscall.name` and in `action`. A negative return in [-4095,-1] is encoded as its magnitude in `syscall.negative_return`. Other return values are suppressed. Negative magnitudes from 512 onward and setfsuid/setfsgid yield observed because of kernel restart codes and previous-ID semantics. Success denotes a nonnegative syscall return. Partial I/O, asynchronous completion and effective state changes require separate evidence. Never derive protocol, object identity, privilege change, module lifecycle or container ownership from a syscall name alone. No syscall arguments are captured.
