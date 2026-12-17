@@ -102,8 +102,13 @@ func TestMixedDurability(t *testing.T) {
 	ready <- session
 	store := open()
 	began := time.Now()
-	result := observe(context.Background(), &input, endpoint, ready, &durableSession{sink: store, scope: DurableProfile{MixedCgroup: "synthetic"}.scope("42")}, new(atomic.Pointer[time.Time]))
+	result := observe(context.Background(), &input, endpoint, ready, &durableSession{sink: store, scope: DurableProfile{MixedCgroup: "synthetic", MeasureLatency: true}.scope("42")}, new(atomic.Pointer[time.Time]))
 	elapsed := time.Since(began)
+	stats := result.durability.Latency
+	if stats == nil || stats.ClockErrors != 0 || stats.AppendToSync.Samples != uint64(count) || stats.CaptureToSync.Samples != uint64(count) {
+		t.Fatalf("latency accounting: %+v", stats)
+	}
+	t.Logf("append-to-sync ns %+v", stats.AppendToSync)
 	usage := store.Usage()
 	if err := store.Close(); err != nil {
 		t.Fatal(err)

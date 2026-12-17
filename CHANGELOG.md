@@ -63,3 +63,5 @@
 - Added the opt-in network return profile and local due-renewal command.
 
 - Added mixed durable collection options with readiness, endpoint, session, type and cgroup checks. Added the local replay test and prepared the guest mixed delivery fixture.
+
+- Added optional capture-to-sync and append-to-sync latency histograms to durable supervision.

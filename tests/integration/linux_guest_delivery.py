@@ -308,7 +308,7 @@ def exercise(endpoint, total, watchdog_regression, limited_cpu, mixed):
                 scope.mkdir()
                 created_scope = True
                 sample.write_bytes(b"xx")
-                extra = f"-durable-lifecycle -durable-mixed-cgroup {scope.name} "
+                extra = f"-durable-latency -durable-lifecycle -durable-mixed-cgroup {scope.name} "
             fixture.install(endpoint, stage, True, release_seconds=4 * 3600, state_dir=private)
             service = unit
             fixture.run("systemctl", "stop", unit)
@@ -426,6 +426,11 @@ def exercise(endpoint, total, watchdog_regression, limited_cpu, mixed):
             assert terminal["reconciled"] and delivery["reconciled"]
             assert delivery["unconfirmed_attempts"] >= 2 and delivery["durably_retired"] == len(records)
             assert durability["kernel"]["reservation_failures"] == durability["kernel"]["discarded"] == 0
+            if mixed:
+                latency = durability["latency"]
+                assert latency["clock_errors"] == latency["sensor"]["clock_errors"] == 0
+                for section in ("capture_to_sync", "append_to_sync"):
+                    assert latency[section]["samples"] == durability["persisted"]
             if watchdog_regression:
                 assert durability["health_gaps"] == 1
             print(json.dumps({"mixed_children": len(mixed_pids), "offline_controlled_execs": total, "recovery_controlled_execs": len(recovery_pids),

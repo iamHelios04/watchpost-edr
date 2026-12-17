@@ -115,3 +115,11 @@ The scoped profile can now preserve negative hook results, including refused and
 ### M13–M16 · durable mixed handoff
 
 Added opt-in lifecycle and mixed cgroup delivery with an explicit type allowlist and service readiness checks. The local synthetic exercise matched 1,500 of 1,500 records after encrypted storage and reopen. Profile, race and Python witness tests passed. Full local build, test and vet passed. The guest mixed and sustained outage runs are deferred. No guest access or score increase for this change.
+
+## Local regression checkpoint · 2026-12-17
+
+The shared histogram now supports opt-in durable append and capture timing. A second synthetic mixed run persisted and matched all 1,500 records. See PERFORMANCE.md. The 30-second single-worker event decoder fuzz run completed 84,966 executions after limiting minimization time. The full Go suite, vet, lab builds, targeted race suite, three guest fixture unit tests, identity CLI test and artifact-only release regression passed. The release regression used distinct agent binaries and passed interrupted staging, signature validation, tamper denial, replay denial and signed rollback. The shared collector, configuration, transport and schema packages cross-built for Windows amd64 and Darwin arm64. No native cross-platform claim.
+
+The local diagnostic reported seven matching embedded objects and readable BTF. Unprivileged tracepoint metadata access was denied as expected. No native program load, VM access or system installation was performed in this increment. Current SHA-256 digests are 89f8649a32d98c4fd26b88cd224671aa11a843f085da9ad7d0bf7688ea005f4a (agent), a20abb9fe2b8b749fe14dbb5a92ab2fcc039cf6590c0843e4236a71b324cd672 (spool) and 7f67d36db24ba3fc9a4af2770d919afd531269b338ba59f420a3dba13c892f4e (release helper).
+
+Open gates include expansion beyond the current scoped sensors, native verifier and field checks, durable service integration, independently protected trust state, service credential replacement, package signing operations, representative sustained measurements and isolated outage, crash and power-loss acceptance. The owner deferred VM testing until final validation. The audited estimate remains 67.50%.

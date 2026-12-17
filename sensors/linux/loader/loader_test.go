@@ -191,10 +191,10 @@ func TestLatencyBounds(t *testing.T) {
 	stats.recordCapture(1000, unix.Timespec{Nsec: 999}, nil)
 	stats.recordCapture(1000, unix.Timespec{}, unix.EINVAL)
 	stats.recordCapture(1100, unix.Timespec{Nsec: 1120}, nil)
-	if stats.startup.samples != 1 || stats.startup.max != 500 || stats.running.samples != 1 || stats.running.max != 20 {
+	if stats.startup.Summary().Samples != 1 || stats.startup.Summary().MaxNS != 500 || stats.running.Summary().Samples != 1 || stats.running.Summary().MaxNS != 20 {
 		t.Fatalf("readiness boundary lost an observation: %+v", stats)
 	}
-	got := stats.captureToReader.summary()
+	got := stats.captureToReader.Summary()
 	if got.Samples != 2 || got.MaxNS != 500 || got.P95UpperNS != 500 || stats.clockErrors != 2 {
 		t.Fatalf("incorrect latency accounting: %+v, errors %d", got, stats.clockErrors)
 	}

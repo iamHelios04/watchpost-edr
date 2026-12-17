@@ -302,8 +302,8 @@ func (cfg Config) Run(ctx context.Context, output collector.Output, health colle
 	runErr = cleanup(runErr, "cgroup_scope_close", closeScopes())
 	h := Health{State: "stopped", SessionID: session, Platform: ready.Platform, Profiles: profiles, Kernel: kernel, Counts: &counts, Reconciled: reconciled}
 	if latency != nil {
-		h.Latency = &latencySummary{CaptureToReader: latency.captureToReader.summary(), ReaderToWrite: latency.readerToWrite.summary(), ClockErrors: latency.clockErrors,
-			StartupCaptureToReader: latency.startup.summary(), RunningCaptureToReader: latency.running.summary()}
+		h.Latency = &latencySummary{CaptureToReader: latency.captureToReader.Summary(), ReaderToWrite: latency.readerToWrite.Summary(), ClockErrors: latency.clockErrors,
+			StartupCaptureToReader: latency.startup.Summary(), RunningCaptureToReader: latency.running.Summary()}
 	}
 	if runErr != nil {
 		h.State = "failed"
@@ -360,7 +360,7 @@ func consumeWithDelivery(ctx context.Context, reader recordReader, p profile, ou
 		}
 		c.Written++
 		if latency != nil {
-			latency.readerToWrite.record(uint64(time.Since(item.Received)))
+			latency.readerToWrite.Record(uint64(time.Since(item.Received)))
 		}
 		return nil
 	}

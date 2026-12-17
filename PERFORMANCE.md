@@ -155,3 +155,9 @@ The December 17 one-hour guest diagnostic completed the 18,000 offline stimuli. 
 ## Local synthetic durable handoff
 
 On the development NUC, HELIOS_LOCAL_MIXED=1 TestMixedDurability supplied a 1,500-record stream with equal counts of exec, anonymous pipe and stream connection events. The supervised parser and encrypted spool persisted 1,230,000 ciphertext bytes in 4.2174 s, then reopened the spool and matched every record by UUID and bytes. Test binary elapsed time was 5.3398 s, user CPU 1.7867 s, system CPU 1.0204 s and peak RSS 14,720 KiB including the expected fixtures. One Go execution slot. This measures a short synthetic local write and readback path. Native hooks, durable network receipt, sustained overhead, loss under overload and outage recovery require separate measurement.
+
+### Durable latency instrumentation
+
+The opt-in -durable-latency switch adds fixed-size histograms for append-to-sync and capture-to-sync, plus the sensor's existing capture-to-reader and reader-to-write summary. Only successful appends contribute latency samples. Failed clock reads and future monotonic timestamps count separately. These summaries do not include receiver acknowledgment time.
+
+A repeat of the 1,500-record local test with timing enabled took 4.5625 s for the write path and 5.67 s through replay. The 1,500 successful append-to-sync samples had a median upper bound of 4.194303 ms, p95 upper bound of 8.388607 ms and measured maximum of 20.910371 ms. Synthetic capture timestamps are placeholders, so capture-to-sync values from this run are unusable for native latency claims. The VM mixed fixture requires complete sample counts and zero clock errors.

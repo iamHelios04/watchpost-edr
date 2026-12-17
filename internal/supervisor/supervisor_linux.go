@@ -18,6 +18,7 @@ import (
 	"syscall"
 	"time"
 
+	"golang.org/x/sys/unix"
 	"helios.local/edr/internal/collector"
 	"helios.local/edr/internal/linuxcaps"
 	"helios.local/edr/internal/spool"
@@ -42,7 +43,15 @@ type Result struct {
 	Durable    *Durability `json:"durability,omitempty"`
 }
 
+type PersistenceLatency struct {
+	CaptureToSync collector.Distribution    `json:"capture_to_sync"`
+	AppendToSync  collector.Distribution    `json:"append_to_sync"`
+	ClockErrors   uint64                    `json:"clock_errors"`
+	Sensor        *collector.LatencySummary `json:"sensor,omitempty"`
+}
+
 type Durability struct {
+	Latency     *PersistenceLatency     `json:"latency,omitempty"`
 	Persisted   uint64                  `json:"persisted"`
 	Unconfirmed uint64                  `json:"unconfirmed"`
 	Failure     string                  `json:"failure,omitempty"`
@@ -190,6 +199,9 @@ func once(ctx context.Context, executable *os.File, endpoint string, duration ti
 			if result.Durable != nil {
 				receipt.durability.Kernel = result.Durable.Kernel
 				receipt.durability.Collector = result.Durable.Collector
+				if receipt.durability.Latency != nil && result.Durable.Latency != nil {
+					receipt.durability.Latency.Sensor = result.Durable.Latency.Sensor
+				}
 			}
 			result.Durable = &receipt.durability
 		}
@@ -370,6 +382,9 @@ func once(ctx context.Context, executable *os.File, endpoint string, duration ti
 				terminal = &h
 				if durable != nil {
 					result.Durable = &Durability{Kernel: h.Kernel, Collector: h.Counts}
+					if durable.scope.measure {
+						result.Durable.Latency = &PersistenceLatency{Sensor: h.Latency}
+					}
 				}
 			default:
 				cancel()
@@ -401,6 +416,14 @@ func observe(ctx context.Context, pipe io.Reader, endpoint string, ready <-chan 
 			result.err = ctx.Err()
 			return result
 		}
+	}
+	var capture, appends collector.Histogram
+	if durable != nil && durable.scope.measure {
+		result.durability.Latency = &PersistenceLatency{}
+		defer func() {
+			result.durability.Latency.CaptureToSync = capture.Summary()
+			result.durability.Latency.AppendToSync = appends.Summary()
+		}()
 	}
 	reader := bufio.NewReaderSize(pipe, events.MaxLine+1)
 	used := 0
@@ -436,6 +459,17 @@ func observe(ctx context.Context, pipe io.Reader, endpoint string, ready <-chan 
 				return result
 			}
 			result.durability.Persisted++
+			if stats := result.durability.Latency; stats != nil {
+				appends.Record(uint64(time.Since(now)))
+				var ts unix.Timespec
+				clockErr := unix.ClockGettime(unix.CLOCK_MONOTONIC, &ts)
+				start, parseErr := strconv.ParseUint(e.Time.MonotonicNS, 10, 64)
+				if clockErr != nil || parseErr != nil || ts.Nano() < 0 || uint64(ts.Nano()) < start {
+					stats.ClockErrors++
+				} else {
+					capture.Record(uint64(ts.Nano()) - start)
+				}
+			}
 		}
 	}
 }

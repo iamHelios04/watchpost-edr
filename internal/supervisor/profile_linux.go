@@ -17,14 +17,16 @@ import (
 // DurableProfile is configured by the local service owner. Lifecycle observes
 // process events host-wide. All non-process activity requires an exact scope.
 type DurableProfile struct {
-	Lifecycle   bool
-	MixedCgroup string
+	Lifecycle      bool
+	MeasureLatency bool
+	MixedCgroup    string
 }
 
 type captureScope struct {
 	args     []string
 	types    []string
 	cgroupID string
+	measure  bool
 }
 
 func (p DurableProfile) resolve() (captureScope, error) {
@@ -54,6 +56,10 @@ func (p DurableProfile) resolve() (captureScope, error) {
 
 func (p DurableProfile) scope(id string) captureScope {
 	s := captureScope{types: []string{"process.exec"}, cgroupID: id}
+	if p.MeasureLatency {
+		s.measure = true
+		s.args = append(s.args, "-measure-latency")
+	}
 	if p.Lifecycle {
 		s.args = append(s.args, "-process-lifecycle")
 		s.types = append(s.types, "process.create", "process.exit")

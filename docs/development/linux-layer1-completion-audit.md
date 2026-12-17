@@ -180,3 +180,7 @@ The scoped profile can now preserve negative hook results, including refused and
 ### M13–M16 · durable mixed handoff
 
 Added opt-in lifecycle and mixed cgroup delivery with an explicit type allowlist and service readiness checks. The local synthetic exercise matched 1,500 of 1,500 records after encrypted storage and reopen. Profile, race and Python witness tests passed. Full local build, test and vet passed. The guest mixed and sustained outage runs are deferred. No guest access or score increase for this change.
+
+### Local regression evidence · 2026-12-17
+
+M12 decoder fuzzing passed 84,966 executions in a 30-second bounded run. M13–M16 gained separate sensor and persistence timing with 1,500 measured synthetic appends and exact replay. M17–M18 identity checks and M20 artifact-only signed distinct-binary upgrade and rollback passed on the current build. Shared packages cross-compiled without native validation. These are local checks. No VM outage acceptance, production performance, fleet trust or package lifecycle credit was awarded. See PROGRESS.md and PERFORMANCE.md for details. The historical 20-row baseline remains at 13.50/20.
