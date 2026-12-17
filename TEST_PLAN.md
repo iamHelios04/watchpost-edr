@@ -119,3 +119,5 @@ On the isolated Ubuntu guest, run `sudo python3 -B tests/integration/linux_sysca
 ### Independent service health
 
 Run `build/helios-labrelease check-service ENDPOINT_UUID` as an unprivileged account. The VM-only linux_guest_delivery.py watchdog regression requires down after stop and running before the pause and after the stalled collector restarts. Separately enable the matching helios-health@UUID.timer in the isolated guest and verify journal output at 15-second intervals after a 30-second initial delay, including across a guest reboot. Disable the timer during removal. Confirm the checker has no access to spool credentials. No endpoint state is changed by check-service.
+
+Run `go test -race ./internal/labconfig ./cmd/agent` and `python3 -B tests/integration/linux_authority.py build/helios-agent` as an ordinary user. Require denial of stale and conflicting authorization, wrong signer, suspended trust, invalid time and command-line overrides. The offline CLI fixture creates temporary Ed25519 keys and never requests valid capture. Positive delegated attachment and interruption during actual filesystem synchronization are guest gates.

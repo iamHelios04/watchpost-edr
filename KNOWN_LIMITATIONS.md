@@ -28,3 +28,5 @@ Extended credential records, scoped network return values and durable mixed prof
 The syscall profile is all-or-nothing and can add host hook overhead even when the chosen cgroup is idle. Return observations cannot attribute target files, sockets, namespaces or effective changes. The aggregate counters cannot attribute losses per hook.
 
 The optional health timer samples every 15 seconds. A short restart may occur between checks. Journal retention depends on the host. A VM-wide stall needs an independent external observer. Live timer and reboot validation remain open.
+
+Configuration delegation applies to signed foreground sessions with protected launcher inputs and state. Local checkpoint deletion, restoration, operator root replacement, active-session revocation, trusted clock recovery and automatic distribution need separate protection and tests.

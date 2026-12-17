@@ -135,3 +135,7 @@ Read-only NUC check found 49/49 named exit formats with the expected signed ret 
 ### 2026-12-17 · M16, M19 and M20 · external service check
 
 The independent check reported down and exited 1 for a missing local unit. Race tests covered fresh, stale, prior activation, future timestamp, watchdog failure, missing and duplicate properties, invalid UUID and oversized responses. Vet and systemd-analyze verify passed with the executable path redirected to the local build. Inert signed package reproducibility, wrong-key and tamper rejection, temporary dpkg installation, upgrade and purge passed. The unprivileged host needrestart marker was denied on both unpack operations. No NUC service installed. Guest watchdog fixture updated and syntax checked. Positive live heartbeat, restart and timer persistence still require guest validation. No change to 67.50%.
+
+### 2026-12-17 · M17 · configuration signer rotation
+
+Offline signed foreground delegation, replacement, suspension and sequence bounds implemented. Agent and configuration race tests passed including staged interruption, substituted root, clock rollback and resumption. Independent OpenSSL fixture exercised the built agent through inherited pipes and passed retry, conflict, replacement, retired signer, suspension rollback and override checks. BTF-enabled verify, vet and lab builds passed. Managed launcher enforcement, externally protected floors, positive guest attachment, live revocation, clock recovery and abrupt interruption remain open. No score change.

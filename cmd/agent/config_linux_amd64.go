@@ -47,7 +47,7 @@ func readConfigurationPipe(fd, limit int) ([]byte, error) {
 	return b, nil
 }
 
-func signedConfig(configFD, keyFD int, endpoint string, sequence uint64, now time.Time, stateDir string) (loader.Config, time.Time, error) {
+func signedConfig(configFD, keyFD int, endpoint string, sequence uint64, now time.Time, stateDir string, revision uint64, install bool) (loader.Config, time.Time, error) {
 	if configFD == keyFD {
 		return loader.Config{}, time.Time{}, errors.New("configuration and trust pipes must be distinct")
 	}
@@ -66,9 +66,18 @@ func signedConfig(configFD, keyFD int, endpoint string, sequence uint64, now tim
 	if err != nil {
 		return loader.Config{}, time.Time{}, err
 	}
+	if install {
+		if stateDir == "" || sequence != 0 || revision != 0 {
+			return loader.Config{}, time.Time{}, errors.New("invalid authority update options")
+		}
+		return loader.Config{}, time.Time{}, labconfig.InstallAuthority(stateDir, envelope, key, endpoint, "linux/amd64", now)
+	}
+	if revision > 0 && stateDir == "" {
+		return loader.Config{}, time.Time{}, errors.New("authority state required")
+	}
 	var s labconfig.Settings
 	if stateDir != "" {
-		s, err = labconfig.VerifyAndRemember(stateDir, envelope, key, endpoint, "linux/amd64", sequence, now)
+		s, err = labconfig.VerifySession(stateDir, envelope, key, endpoint, "linux/amd64", sequence, revision, now)
 	} else {
 		s, err = labconfig.Verify(envelope, key, endpoint, "linux/amd64", sequence, now)
 	}

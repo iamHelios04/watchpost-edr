@@ -68,6 +68,8 @@ func run(args []string) int {
 	signedFD := flags.Int("signed-config-fd", -1, "inherited signed configuration pipe")
 	keyFD := flags.Int("config-key-fd", -1, "inherited trusted Ed25519 public key pipe")
 	stateDir := flags.String("config-state-dir", "", "private persistent signed configuration state")
+	installAuthority := flags.Bool("install-config-authority", false, "apply signed configuration authority and exit")
+	revision := flags.Uint64("config-min-authority", 0, "minimum trusted configuration authority revision")
 	minSequence := flags.Uint64("config-min-sequence", 0, "operator-provided minimum sequence")
 	measure := flags.Bool("measure-latency", false, "report bounded lab latency summaries")
 	ring := flags.Uint("ring-bytes", loader.DefaultRing, "power-of-two ring capacity")
@@ -88,18 +90,26 @@ func run(args []string) int {
 			return 2
 		}
 	}
-	if *signedFD != -1 || *keyFD != -1 || *minSequence != 0 || *stateDir != "" {
-		overridden := false
-		flags.Visit(func(f *flag.Flag) {
-			switch f.Name {
-			case "signed-config-fd", "config-key-fd", "config-min-sequence", "config-state-dir", "endpoint-id", "drop-capabilities":
-			default:
+	signedMode, overridden := false, false
+	flags.Visit(func(f *flag.Flag) {
+		switch f.Name {
+		case "install-config-authority", "config-min-authority", "signed-config-fd", "config-key-fd", "config-min-sequence", "config-state-dir":
+			signedMode = true
+			if (f.Name == "config-min-authority" && *revision == 0) || (f.Name == "config-min-sequence" && *minSequence == 0) {
 				overridden = true
 			}
-		})
+		case "endpoint-id", "drop-capabilities":
+		default:
+			overridden = true
+		}
+	})
+	if signedMode {
 		var err error
 		if !overridden {
-			cfg, deadline, err = signedConfig(*signedFD, *keyFD, *endpoint, *minSequence, now, *stateDir)
+			cfg, deadline, err = signedConfig(*signedFD, *keyFD, *endpoint, *minSequence, now, *stateDir, *revision, *installAuthority)
+		}
+		if *installAuthority && !overridden && err == nil {
+			return 0
 		}
 		if overridden || err != nil {
 			_ = health(loader.Health{State: "failed", Stage: "signed_configuration", ErrorClass: "invalid"})

@@ -3,7 +3,6 @@
 package labconfig
 
 import (
-	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"io"
@@ -16,33 +15,25 @@ import (
 )
 
 type checkpoint struct {
-	Endpoint string
-	Audience string
-	Sequence uint64
-	Observed int64
-	Digest   [32]byte
+	Endpoint      string
+	Audience      string
+	Sequence      uint64
+	Observed      int64
+	Digest        [32]byte
+	Authorization []byte `json:"authorization,omitempty"`
 }
 
 // VerifyAndRemember records the newest authorized configuration before attach.
 // A retry of the identical signed configuration is safe within its lifetime.
 // Use one operator-provisioned private directory per endpoint and audience.
 func VerifyAndRemember(path string, data, public []byte, endpoint, audience string, minimum uint64, now time.Time) (Settings, error) {
-	s, err := Verify(data, public, endpoint, audience, minimum, now)
-	if err != nil {
-		return Settings{}, err
-	}
-	payload, err := json.Marshal(s)
-	if err != nil {
-		return Settings{}, err
-	}
-	next := checkpoint{endpoint, audience, s.Sequence, now.Unix(), sha256.Sum256(payload)}
-	if err := remember(path, next); err != nil {
-		return Settings{}, err
-	}
-	return s, nil
+	return VerifySession(path, data, public, endpoint, audience, minimum, 0, now)
 }
 
-func remember(path string, next checkpoint) (err error) {
+func changeState(path, endpoint, audience string, now time.Time, update func(checkpoint) (checkpoint, error)) (err error) {
+	if now.Unix() <= 0 {
+		return errors.New("invalid configuration clock")
+	}
 	if !filepath.IsAbs(path) {
 		return errors.New("absolute configuration state path required")
 	}
@@ -62,20 +53,27 @@ func remember(path string, next checkpoint) (err error) {
 	if err := unix.Flock(fd, unix.LOCK_EX|unix.LOCK_NB); err != nil {
 		return err
 	}
+	old := checkpoint{Endpoint: endpoint, Audience: audience}
 	const name = "config-floor.json"
 	current, err := unix.Openat(fd, name, unix.O_RDONLY|unix.O_NONBLOCK|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
 	if err == nil {
 		f := os.NewFile(uintptr(current), name)
-		old, readErr := readCheckpoint(f)
+		var readErr error
+		old, readErr = readCheckpoint(f)
 		if err := errors.Join(readErr, f.Close()); err != nil {
 			return err
 		}
-		if old.Endpoint != next.Endpoint || old.Audience != next.Audience || next.Sequence < old.Sequence || next.Observed < old.Observed || (next.Sequence == old.Sequence && next.Digest != old.Digest) {
-			return errors.New("configuration rollback, clock regression or scope conflict")
+		if old.Endpoint != endpoint || old.Audience != audience || now.Unix() < old.Observed {
+			return errors.New("configuration clock regression or scope conflict")
 		}
 	} else if !errors.Is(err, unix.ENOENT) {
 		return err
 	}
+	next, err := update(old)
+	if err != nil {
+		return err
+	}
+	next.Observed = now.Unix()
 	raw, err := json.Marshal(next)
 	if err != nil {
 		return err
@@ -117,11 +115,11 @@ func readCheckpoint(f *os.File) (checkpoint, error) {
 		return state, err
 	}
 	st, ok := info.Sys().(*syscall.Stat_t)
-	if !ok || st.Uid != uint32(os.Geteuid()) || st.Nlink != 1 || !info.Mode().IsRegular() || info.Mode().Perm() != 0600 || info.Size() > 1024 {
+	if !ok || st.Uid != uint32(os.Geteuid()) || st.Nlink != 1 || !info.Mode().IsRegular() || info.Mode().Perm() != 0600 || info.Size() > 4096 {
 		return state, errors.New("invalid configuration state")
 	}
-	raw, err := io.ReadAll(io.LimitReader(f, 1025))
-	if err != nil || int64(len(raw)) != info.Size() || !canonical(raw, &state) || state.Sequence == 0 || state.Observed <= 0 {
+	raw, err := io.ReadAll(io.LimitReader(f, 4097))
+	if err != nil || int64(len(raw)) != info.Size() || !canonical(raw, &state) || (state.Sequence == 0 && len(state.Authorization) == 0) || state.Observed <= 0 {
 		return state, errors.New("corrupt configuration state")
 	}
 	return state, nil

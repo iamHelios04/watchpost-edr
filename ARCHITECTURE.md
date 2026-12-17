@@ -67,3 +67,5 @@ Durable supervision defaults to execution only. The operator may separately sele
 ### Independent service health
 
 An optional systemd timer starts a separate dynamic user with an empty capability set. The checker polls a fixed set of [systemd properties](https://man7.org/linux/man-pages/man5/org.freedesktop.systemd1.5.html), limits the query to two seconds and 4096 bytes, and checks CLOCK_MONOTONIC against watchdog and activation timestamps. Only running returns success. Down, stale and unknown return failure and a structured journal message without unit inputs, paths or telemetry. Only the reviewed 5s and 25s watchdog budgets are recognized. A healthy service heartbeat alone cannot prove durable delivery. A paused VM also pauses this local observer. Future remote monitoring needs an independent receipt deadline and missing-host alert.
+
+The [configuration authority](docs/development/lab-trust.md) and configuration sequence share a locked checkpoint. A separate operator root limits the delegated signing key by endpoint, platform, sequence and time. Managed launches require independently protected minimum revisions.
