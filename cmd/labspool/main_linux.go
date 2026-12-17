@@ -62,6 +62,7 @@ func run(args []string) (err error) {
 	identityFloor := flags.Uint64("identity-min-crl", 0, "minimum acceptable local endpoint CRL number")
 	request := flags.String("identity-request", "", "path to the CSR approved for issuance")
 	issuerState := flags.String("issuer-state", "", "private directory for automatic CRL publication")
+	renewBefore := flags.Duration("renew-before", 15*time.Minute, "lead time for an authorized endpoint renewal")
 	identityLife := flags.Duration("identity-life", time.Hour, "issued endpoint certificate validity")
 	identityCA := flags.String("identity-ca", "", "trusted endpoint certificate issuer roots")
 	if err := flags.Parse(args); err != nil || flags.NArg() < 1 || flags.NArg() > 2 {
@@ -88,6 +89,12 @@ func run(args []string) (err error) {
 			return errors.New("issuer requires explicit CA and key")
 		}
 		return signIdentity(command, *identityCA, *private, *request, *identityURI, *crl, *cert, *issuerState, *identityLife)
+	}
+	if command == "renew-identity" {
+		if flags.NArg() != 1 || *identityDir == "" || *identityURI == "" || *identityCA == "" || *identityCRL == "" || *identityFloor == 0 || *private != "" || *issuerState != "" || *request != "" {
+			return errors.New("renewal requires endpoint trust and no signing material")
+		}
+		return renew(*identityDir, *identityURI, *identityCA, *identityCRL, *identityFloor, *renewBefore, *cert)
 	}
 	if command == "request-identity" || command == "activate-identity" {
 		if flags.NArg() != 1 || *identityDir == "" || *identityURI == "" {
@@ -234,6 +241,55 @@ func reportSpool(count, recovered int) error {
 		Records   int    `json:"records"`
 		Recovered int    `json:"recovered_partial_writes"`
 	}{"complete", count, recovered})
+}
+
+// renew emits only a public CSR when due, or authenticates a pending reply.
+// The authority is a separate operator process and never shares its key here.
+func renew(directory, uri, caPath, crlPath string, floor uint64, lead time.Duration, reply string) (err error) {
+	if lead <= 0 || lead > 24*time.Hour {
+		return errors.New("invalid renewal window")
+	}
+	roots, err := trustRoots(caPath)
+	if err != nil {
+		return err
+	}
+	store, err := transport.OpenIdentity(directory, uri)
+	if err != nil {
+		return err
+	}
+	defer func() { err = errors.Join(err, store.Close()) }()
+	raw, err := readPEM(crlPath, false)
+	if err != nil {
+		return err
+	}
+	policy, err := transport.NewPeerPolicy(uri, floor, raw)
+	if err != nil {
+		return err
+	}
+	now := time.Now()
+	active, err := store.Certificate(roots, now)
+	if err != nil {
+		return err
+	}
+	if err = policy.VerifyClient(active, roots, now); err != nil {
+		return err
+	}
+	if reply != "" {
+		issued, err := readPEM(reply, false)
+		if err != nil {
+			return err
+		}
+		return store.ActivateRenewal(issued, roots, policy, now)
+	}
+	if active.Leaf.NotAfter.After(now.Add(lead)) {
+		return nil
+	}
+	csr, err := store.Request()
+	if err != nil {
+		return err
+	}
+	_, err = os.Stdout.Write(csr)
+	return err
 }
 
 func enroll(command, directory, uri, caPath, certPath string) (err error) {

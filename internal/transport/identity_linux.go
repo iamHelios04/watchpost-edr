@@ -241,6 +241,23 @@ func (s *IdentityStore) verify(pair tls.Certificate, roots *x509.CertPool, now t
 // Activate validates an issued certificate against the pending key and explicit
 // client CA roots before atomically activating the new private identity.
 func (s *IdentityStore) Activate(certificates []byte, roots *x509.CertPool, now time.Time) error {
+	return s.activate(certificates, roots, nil, now)
+}
+
+// ActivateRenewal requires both the active and replacement credentials to be
+// currently authorized. Recovery of expired identities needs explicit enrollment.
+func (s *IdentityStore) ActivateRenewal(certificates []byte, roots *x509.CertPool, policy *PeerPolicy, now time.Time) error {
+	active, err := s.Certificate(roots, now)
+	if err != nil {
+		return err
+	}
+	if err := policy.VerifyClient(active, roots, now); err != nil {
+		return err
+	}
+	return s.activate(certificates, roots, policy, now)
+}
+
+func (s *IdentityStore) activate(certificates []byte, roots *x509.CertPool, policy *PeerPolicy, now time.Time) error {
 	if len(certificates) > maxIdentitySize || !bytes.HasSuffix(bytes.TrimSpace(certificates), []byte("-----END CERTIFICATE-----")) {
 		return errors.New("invalid issued certificate PEM")
 	}
@@ -267,6 +284,11 @@ func (s *IdentityStore) Activate(certificates []byte, roots *x509.CertPool, now 
 	}
 	if err := s.verify(pair, roots, now); err != nil {
 		return err
+	}
+	if policy != nil {
+		if err := policy.VerifyClient(pair, roots, now); err != nil {
+			return err
+		}
 	}
 	current, err := s.active()
 	if err != nil && !errors.Is(err, os.ErrNotExist) {

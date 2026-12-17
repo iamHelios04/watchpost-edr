@@ -168,3 +168,7 @@ Extended capture, schema 0.14, offline relocations, layout and legacy decoding p
 ### M19–M20 · lab package transactions
 
 The alternate-root Debian test passed reproducibility, detached signature, wrong-key and tamper checks plus version upgrade and purge. The system marker denial and limits are recorded in PROGRESS.md. No running systemd integration or signed repository claim. No score change.
+
+### M18 · local renewal workflow
+
+The Linux identity CLI integration passed initial enrollment, suppression of premature requests, due CSR generation, separate lab issuance, renewal and idempotent activation. Revoked renewal, wrong trust domain and CRL rollback were denied. The issuer and client remain separate. A trusted remote authorization service and delivery mechanism, scheduling and live credential replacement remain open.

@@ -103,3 +103,7 @@ Added saved and filesystem IDs and three capability masks to scoped credential t
 ## Debian package testing · local Linux
 
 Two independent builds each of lab versions 0.0.1 and 0.0.2 produced matching digests. Temporary Ed25519 keys authenticated manifests. Wrong keys and modified archives were denied. Non-root dpkg installed, upgraded and purged in a disposable alternate root. The host needrestart status logger tried to touch /run/needrestart/unpacked and was denied. No permissions were changed and the dpkg log was redirected to the temporary root's parent. Package versions used the same binaries. Native installed service upgrades, real release keys and interrupted upgrades await separate validation.
+
+### M18 · local renewal workflow
+
+The Linux identity CLI integration passed initial enrollment, suppression of premature requests, due CSR generation, separate lab issuance, renewal and idempotent activation. Revoked renewal, wrong trust domain and CRL rollback were denied. The issuer and client remain separate. A trusted remote authorization service and delivery mechanism, scheduling and live credential replacement remain open.
