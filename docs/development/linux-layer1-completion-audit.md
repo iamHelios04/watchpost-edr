@@ -200,3 +200,7 @@ The independent check reported down and exited 1 for a missing local unit. Race 
 ### 2026-12-17 · M17 · configuration signer rotation
 
 Offline signed foreground delegation, replacement, suspension and sequence bounds implemented. Agent and configuration race tests passed including staged interruption, substituted root, clock rollback and resumption. Independent OpenSSL fixture exercised the built agent through inherited pipes and passed retry, conflict, replacement, retired signer, suspension rollback and override checks. BTF-enabled verify, vet and lab builds passed. Managed launcher enforcement, externally protected floors, positive guest attachment, live revocation, clock recovery and abrupt interruption remain open. No score change.
+
+### M2 · additional lifecycle controls
+
+The unprivileged C fixture compiled with warnings as errors. clone3, CLONE_VFORK and shared file table and filesystem context children each agreed with the independently waited PID, parent and exit code 19. Controlled exits 127 and 255 and SIGALRM and SIGUSR2 matched wait results. Guest linux_lifecycle.py --extended-only must still compare these results with captured identities, ordering, duplicates, loss and exit status. No new sensor acceptance credit.

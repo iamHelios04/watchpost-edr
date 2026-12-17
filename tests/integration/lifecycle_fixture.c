@@ -1,4 +1,6 @@
 #define _GNU_SOURCE
+#include <linux/sched.h>
+#include <sys/syscall.h>
 #include <pthread.h>
 #include <sched.h>
 #include <signal.h>
@@ -43,11 +45,29 @@ static int clone_case(int flags)
 	return printf("%ld %d\n", (long)pid, WEXITSTATUS(status)) < 0 ? 4 : 0;
 }
 
+static int clone3_case(void)
+{
+	const struct clone_args args = {.exit_signal = SIGCHLD};
+	long pid = syscall(SYS_clone3, &args, sizeof(args));
+	if (pid == 0)
+		_exit(child_view(NULL));
+	int status;
+	if (pid < 0 || waitpid((pid_t)pid, &status, 0) != pid || !WIFEXITED(status))
+		return 3;
+	return printf("%ld %d\n", pid, WEXITSTATUS(status)) < 0 ? 4 : 0;
+}
+
 int main(int argc, char **argv)
 {
 	pthread_t thread;
 	if (argc != 2)
 		return 2;
+	if (!strcmp(argv[1], "clone3"))
+		return clone3_case();
+	if (!strcmp(argv[1], "clone-vfork"))
+		return clone_case(CLONE_VFORK);
+	if (!strcmp(argv[1], "clone-files"))
+		return clone_case(CLONE_FILES | CLONE_FS);
 	if (!strcmp(argv[1], "clone"))
 		return clone_case(0);
 	if (!strcmp(argv[1], "clone-pidns"))

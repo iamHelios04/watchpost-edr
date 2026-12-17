@@ -94,7 +94,8 @@ def extended(binary, fixture):
     with Session(binary, details=True, lifecycle=True) as session:
         session.ready()
         expected = {}
-        for mode in ("clone", "clone-pidns"):
+        modes = ("clone", "clone-pidns", "clone3", "clone-vfork", "clone-files")
+        for mode in modes:
             before = time.monotonic_ns()
             proc = subprocess.Popen([fixture, mode], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
             stdout, stderr = proc.communicate(timeout=5)
@@ -115,7 +116,12 @@ def extended(binary, fixture):
             check(all(before <= int(e["time"]["monotonic_ns"]) <= after for e in (created, exited)),
                   f"{mode} capture outside child lifetime")
             expected[pid] = {created["event_id"], exited["event_id"]}
-        for name in ("SIGTERM", "SIGUSR1"):
+        for code in (127, 255):
+            victim = launch("/usr/bin/python3", args=["python3", "-c", f"import os; os._exit({code})"])
+            check(victim[1] == code and not victim[2], "high exit code did not reach wait")
+            expected[victim[0]] = expect(session, victim, ["process.create", "process.exec", "process.exit"])
+        signals = ("SIGTERM", "SIGUSR1", "SIGUSR2", "SIGALRM")
+        for name in signals:
             victim = launch("/usr/bin/python3", args=["python3", "-c",
                                                        f"import os, signal; os.kill(os.getpid(), signal.{name})"])
             check(victim[1] == -getattr(signal, name), f"{name} wait result disagreed")
@@ -127,7 +133,7 @@ def extended(binary, fixture):
         check(final["state"] == "stopped" and final["reconciled"] and
               final["kernel"]["reservation_failures"] == final["kernel"]["discarded"] == 0,
               "extended lifecycle session lost events")
-        print(json.dumps({"clone_cases": 2, "restricted_pid_namespace": True, "verified_signals": ["SIGTERM", "SIGUSR1"],
+        print(json.dumps({"clone_cases": len(modes), "restricted_pid_namespace": True, "verified_signals": signals, "high_exit_codes": [127, 255],
                           "controlled_events": sum(map(len, expected.values())), "terminal_counts": final["counts"]}))
 
 
