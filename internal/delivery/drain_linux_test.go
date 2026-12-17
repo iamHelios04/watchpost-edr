@@ -134,3 +134,90 @@ func TestDrainRetriesHeadAndAllowsAppendsWhileWaitingForReceipt(t *testing.T) {
 		t.Fatal("permanent rejection did not stop delivery")
 	}
 }
+
+func TestDrainRetainsRecordAcrossInterruptedSendAndSpoolReopen(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "spool")
+	if err := os.Mkdir(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	var key [32]byte
+	limits := spool.Limits{Records: 2, Bytes: 8192, Age: time.Hour}
+	store, err := spool.Open(dir, key[:], limits)
+	if err != nil {
+		t.Fatal(err)
+	}
+	line := testLine(t, "32008dbf-08f7-4b92-b10e-b783513a8ddf", testEndpoint)
+	sent := make(chan struct{})
+	drain := New(store, senderFunc(func(ctx context.Context, _ []byte) error {
+		close(sent)
+		<-ctx.Done()
+		return ctx.Err()
+	}), testEndpoint)
+	if err := drain.Append(line, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	done := make(chan Receipt, 1)
+	go func() { done <- drain.Run(ctx) }()
+	select {
+	case <-sent:
+		cancel()
+	case <-ctx.Done():
+		t.Fatal("sender never attempted the pending record")
+	}
+	first := <-done
+	if first.Attempts != 1 || first.Unconfirmed != 1 || first.Retired != 0 || store.Usage().Records != 1 {
+		t.Fatalf("interrupted send changed durable state: %+v", first)
+	}
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	store, err = spool.Open(dir, key[:], limits)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+
+	ctx, cancel = context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	drain = New(store, senderFunc(func(_ context.Context, got []byte) error {
+		if !bytes.Equal(line, got) {
+			t.Error("recovered record changed across restart")
+		}
+		cancel()
+		return nil
+	}), testEndpoint)
+	second := drain.Run(ctx)
+	if second.Attempts != 1 || second.Unconfirmed != 0 || second.Retired != 1 || store.Usage().Records != 0 {
+		t.Fatalf("delivery did not finish the pending entry: %+v", second)
+	}
+}
+
+func TestDrainDoesNotSendExpiredOrMismatchedBacklog(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		endpoint string
+		age      time.Duration
+		blocked  string
+	}{
+		{"expired", testEndpoint, 2 * time.Hour, "retention_expired"},
+		{"mismatched", "32008dbf-08f7-4b92-b10e-b783513a8ddf", 0, "endpoint_mismatch"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			store := openTestSpool(t, 2)
+			drain := New(store, senderFunc(func(context.Context, []byte) error {
+				t.Fatal("unexpected transmission")
+				return nil
+			}), testEndpoint)
+			line := testLine(t, "a63b38ff-219e-46cb-b3c7-18954d9cf625", tc.endpoint)
+			if err := drain.Append(line, time.Now().Add(-tc.age)); err != nil {
+				t.Fatal(err)
+			}
+			result := drain.Run(context.Background())
+			if result.Blocked != tc.blocked || result.Attempts != 0 || store.Usage().Records != 1 {
+				t.Fatalf("backlog was mishandled: %+v", result)
+			}
+		})
+	}
+}
