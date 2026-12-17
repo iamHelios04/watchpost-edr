@@ -130,6 +130,19 @@ def wait_for(test, seconds, message):
     raise RuntimeError(message)
 
 
+
+def allocated_spool_bytes(path):
+    # The writer may rename a staging file while the filesystem is scanned.
+    # Count the directory and published records, then allow one staging file.
+    blocks = path.stat().st_blocks
+    with os.scandir(path) as entries:
+        for entry in entries:
+            if entry.name.endswith(".evt") and not entry.name.startswith(".pending-"):
+                blocks += entry.stat(follow_symlinks=False).st_blocks
+    block_size = os.statvfs(path).f_frsize
+    stage_allowance = ((MAX_LINE + 28 + block_size - 1) // block_size) * block_size
+    return blocks * 512 + stage_allowance
+
 def launches(total, interval):
     pids = set()
     start = time.monotonic()
@@ -229,7 +242,7 @@ def exercise(endpoint, long_run):
             offline_seconds = time.monotonic() - started
             wait_for(lambda: len(queued()) >= total, 15, "events were not persisted during outage")
             backlog = queued()
-            allocated = int(fixture.run("du", "-s", "-B1", spool, capture=True).split()[0])
+            allocated = allocated_spool_bytes(spool)
             assert allocated <= 256 * 1024 * 1024
 
             probe.close()
