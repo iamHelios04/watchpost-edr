@@ -53,7 +53,7 @@ func TestSignedConfigPipesAndRollback(t *testing.T) {
 		return fd
 	}
 	run := func(data []byte, min uint64, when time.Time) error {
-		cfg, deadline, err := signedConfig(readPipe(data), readPipe(pub), endpoint, min, when)
+		cfg, deadline, err := signedConfig(readPipe(data), readPipe(pub), endpoint, min, when, "")
 		if err == nil && (cfg.IPCCgroup != "lab-ipc" || !deadline.Equal(now.Add(6*time.Second))) {
 			t.Fatalf("incorrect scope or deadline: %+v %v", cfg, deadline)
 		}

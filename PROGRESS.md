@@ -91,3 +91,7 @@ The owner deferred the limited CPU test before the receiver started. Cleanup ver
 ## Live endpoint revocation · local Linux
 
 The durable lab launcher supports opt-in client revocation alongside managed receiver checks. A loopback TLS regression verified missing data denial, valid delivery, signed revocation during the same client lifetime, rollback denial, malformed input and symlink denial. Transport and drain race tests passed. Client verification parses the presented DER rather than trusting a cached leaf. Systemd integration remains deferred with the VM. Remote distribution and independent revision protection remain open.
+
+## Signed configuration checkpoint · local Linux
+
+An optional -config-state-dir on signed foreground runs records the highest verified sequence, payload digest, scope and last accepted Unix second in a dedicated owned 0700 directory. The agent takes an exclusive lock and synchronizes the staged file and directory before attachment. A signed revision can advance the local floor even if subsequent attachment fails. Identical current retries remain allowed. Configuration and agent race tests passed. This is local rollback detection only. An operator must retain a trusted external minimum and protect the directory from deletion or restoration.

@@ -156,3 +156,7 @@ Guest run 048b2685 passed 12,000 and completed 18,000 stimuli offline. Replay fa
 ### M18 · local revocation during replay
 
 TestEndpointIdentityEnrollmentAndRotation exercised a live loopback client with imported endpoint CRLs. A request counter verified no HTTP request on denial. The durable launcher now exposes this optional profile. Native service validation, automated trust distribution, external rollback protection and CA rollover remain open. No score change.
+
+### M17 · signed configuration restart checks
+
+TestPersistentConfigFloor passed with repeated opens, an identical retry, an older revision, a conflicting same revision, a backward clock, an interrupted staging write, a corrupt checkpoint, unsafe directory permissions and a symlink. External protection, independent clock recovery, signing key rotation and native crash tests remain pending.

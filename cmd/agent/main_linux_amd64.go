@@ -65,6 +65,7 @@ func run(args []string) int {
 	dropCapabilities := flags.Bool("drop-capabilities", false, "clear Linux capabilities before reporting readiness")
 	signedFD := flags.Int("signed-config-fd", -1, "inherited signed configuration pipe")
 	keyFD := flags.Int("config-key-fd", -1, "inherited trusted Ed25519 public key pipe")
+	stateDir := flags.String("config-state-dir", "", "private persistent signed configuration state")
 	minSequence := flags.Uint64("config-min-sequence", 0, "operator-provided minimum sequence")
 	measure := flags.Bool("measure-latency", false, "report bounded lab latency summaries")
 	ring := flags.Uint("ring-bytes", loader.DefaultRing, "power-of-two ring capacity")
@@ -85,18 +86,18 @@ func run(args []string) int {
 			return 2
 		}
 	}
-	if *signedFD != -1 || *keyFD != -1 || *minSequence != 0 {
+	if *signedFD != -1 || *keyFD != -1 || *minSequence != 0 || *stateDir != "" {
 		overridden := false
 		flags.Visit(func(f *flag.Flag) {
 			switch f.Name {
-			case "signed-config-fd", "config-key-fd", "config-min-sequence", "endpoint-id", "drop-capabilities":
+			case "signed-config-fd", "config-key-fd", "config-min-sequence", "config-state-dir", "endpoint-id", "drop-capabilities":
 			default:
 				overridden = true
 			}
 		})
 		var err error
 		if !overridden {
-			cfg, deadline, err = signedConfig(*signedFD, *keyFD, *endpoint, *minSequence, now)
+			cfg, deadline, err = signedConfig(*signedFD, *keyFD, *endpoint, *minSequence, now, *stateDir)
 		}
 		if overridden || err != nil {
 			_ = health(loader.Health{State: "failed", Stage: "signed_configuration", ErrorClass: "invalid"})
