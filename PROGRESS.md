@@ -58,3 +58,9 @@ The guest also verified offline key replacement through the installed unit, pres
 The guest capacity test authenticated all 4,096 records, preserved 351 existing event IDs, confirmed the final available append and reported three unconfirmed writes with unknown tails. The manager stopped restarting at its configured limit. The guest fixture and its dedicated account were removed.
 
 The extended native lifecycle fixture matched ten controlled events covering ordinary clone, a child with PID 1 in its own namespace, SIGTERM and SIGUSR1. The session reconciled all 16 writes. Decoder mutation testing covered 4,096 deterministic inputs. The full audit estimate remains 67.50% because the outstanding criteria still apply.
+
+## Concurrent durable delivery · 2026-12-17
+
+The signed supervisor can now send events to an explicitly configured local mutual TLS receiver while the scanner keeps writing to the encrypted spool. After a connection failure or wrong receipt, the sender retains the record and retries with bounded backoff. A verified matching receipt is counted separately from a synced spool removal. A permanent rejection retains the record and stops that sender. The test receiver runs only on the disposable guest.
+
+The short guest run persisted 25 controlled execs during an outage and verified 20 more while recovering. It reconciled 59 receiver records, including one already pending at startup, and all 59 durable removals. The receiver committed an event and exited before sending its acknowledgment. HELIOS retried the same event, the receiver stored one copy, and a conflicting duplicate received HTTP 409. Six send attempts were unconfirmed, no records were missing, the queue drained to zero, and the collector remained in one invocation. See the [completion audit](docs/development/linux-layer1-completion-audit.md).

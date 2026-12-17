@@ -19,6 +19,10 @@ import (
 	"helios.local/edr/schema/events"
 )
 
+// ErrRejected is a permanent protocol refusal for the current event. Keep the
+// encrypted record for operator inspection rather than discarding it.
+var ErrRejected = errors.New("peer rejected event")
+
 type Sender interface {
 	Send(context.Context, []byte) error
 }
@@ -56,10 +60,12 @@ func newLoopbackClient(target string, identity *tls.Config, verify func(tls.Conn
 	cfg.MinVersion = tls.VersionTLS13
 	cfg.ServerName = addr.String()
 	cfg.ClientSessionCache = nil
+	// Verify identity and expiry on every delivery, including backlog replay.
+	cfg.SessionTicketsDisabled = true
 	cfg.VerifyConnection = verify
 	dial := &net.Dialer{Timeout: time.Second}
 	wire := &http.Transport{
-		DialContext: dial.DialContext, TLSClientConfig: cfg, DisableCompression: true, DisableKeepAlives: verify != nil,
+		DialContext: dial.DialContext, TLSClientConfig: cfg, DisableCompression: true, DisableKeepAlives: true,
 		MaxIdleConns: 1, MaxIdleConnsPerHost: 1, MaxConnsPerHost: 1, IdleConnTimeout: 3 * time.Second,
 		TLSHandshakeTimeout: time.Second, ResponseHeaderTimeout: time.Second, MaxResponseHeaderBytes: 8192,
 	}
@@ -87,6 +93,10 @@ func (c *Client) Send(ctx context.Context, line []byte) error {
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
+		if resp.StatusCode >= 400 && resp.StatusCode < 500 &&
+			resp.StatusCode != http.StatusRequestTimeout && resp.StatusCode != http.StatusTooManyRequests {
+			return ErrRejected
+		}
 		return errors.New("peer did not acknowledge event")
 	}
 	payload, err := io.ReadAll(io.LimitReader(resp.Body, 1025))

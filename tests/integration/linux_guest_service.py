@@ -39,7 +39,7 @@ def unit(endpoint):
     return UNIT_FILE.name.replace("@.", f"@{endpoint}.")
 
 
-def install(endpoint, stage, durable):
+def install(endpoint, stage, durable, release_seconds=7200):
     paths = (UNIT_FILE, EXECUTABLE, TRUST, INSTANCE_ROOT)
     if durable:
         paths += (SPOOL_PROGRAM, SPOOL_KEYS, SPOOL_ROOT)
@@ -98,7 +98,7 @@ def install(endpoint, stage, durable):
             artifact.chmod(0o644)
             sha[name] = hashlib.sha256(artifact.read_bytes()).hexdigest()
         payload = {"audience": "linux/amd64/lab", "release": "guest-one", "sequence": 1,
-                   "expires": int(time.time()) + 7200, "sha256": sha}
+                   "expires": int(time.time()) + release_seconds, "sha256": sha}
         signed = directory / "release.json"
         signed.write_bytes(envelope(secret, key, b"HELIOS lab release v1", payload))
         signed.chmod(0o644)

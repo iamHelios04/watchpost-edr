@@ -49,3 +49,5 @@
 - Aligned performance units, terminal accounting, privacy and cancellation checks with the [revised test plan](TEST_PLAN.md).
 - Recorded the [owner's tracepoint format](docs/development/environment.md#owner-verified-tracepoint), offline BTF and ring evidence, cached dependency estimates and a separate [sandbox investigation](docs/development/codex-sandbox.md). Clarified runtime lookup, dynamic filename handling, parent semantics and the [M1 review sequence](ROADMAP.md#m1-implementation-sequence-for-review).
 - Documentation only. No installable artifact or supported platform.
+
+- Added optional concurrent mutually authenticated loopback delivery, durable receipt accounting and configurable spool limits. Verified receiver outage, lost acknowledgment, deduplication and continued exec collection in a disposable guest.

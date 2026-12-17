@@ -186,3 +186,46 @@ func TestCorruptCiphertextPreventsReplayAndRotation(t *testing.T) {
 		t.Fatalf("failed rotation modified an unrelated record: %v", err)
 	}
 }
+
+func TestHeadOrderingAfterReopenAndOutOfOrderAcknowledgment(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "queue")
+	if err := os.Mkdir(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	var key [32]byte
+	limits := Limits{Records: 3, Bytes: 16384, Age: time.Hour}
+	ids := []string{"dbb7d79b-bc66-4594-8478-200ea25fac09", "a63b38ff-219e-46cb-b3c7-18954d9cf625", "32008dbf-08f7-4b92-b10e-b783513a8ddf"}
+	now := time.Now().Add(-time.Minute)
+	store, err := Open(dir, key[:], limits)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, index := range []int{2, 0, 1} {
+		if err := store.Append(fixture(t, ids[index]), now.Add(time.Duration(index)*time.Second)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	store, err = Open(dir, key[:], limits)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	if err := store.Ack(ids[1]); err != nil {
+		t.Fatal(err)
+	}
+	for _, i := range []int{0, 2} {
+		id, line, err := store.Head()
+		if id != ids[i] || err != nil || !bytes.Equal(line, fixture(t, id)) {
+			t.Fatalf("incorrect backlog order: %q, %v", id, err)
+		}
+		if err := store.Ack(id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if id, line, err := store.Head(); id != "" || line != nil || err != nil || store.Usage() != (Usage{}) {
+		t.Fatalf("queue retained a stale entry: %q, %v", id, err)
+	}
+}

@@ -4,6 +4,8 @@ package main
 
 import (
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -15,9 +17,11 @@ import (
 	"time"
 
 	"golang.org/x/sys/unix"
+	"helios.local/edr/internal/delivery"
 	"helios.local/edr/internal/labrelease"
 	"helios.local/edr/internal/spool"
 	"helios.local/edr/internal/supervisor"
+	"helios.local/edr/internal/transport"
 )
 
 func main() {
@@ -58,11 +62,28 @@ func run(args []string) (err error) {
 	endpoint := flags.String("endpoint-id", "", "approved lab endpoint UUID")
 	duration := flags.Duration("duration", 5*time.Second, "bounded collector session")
 	spoolDir := flags.String("spool-dir", "", "private persistent spool for systemd supervision")
+	spoolRecords := flags.Int("spool-max-records", spool.DefaultRecords, "maximum queued durable events")
+	spoolBytes := flags.Int64("spool-max-bytes", spool.DefaultBytes, "maximum queued encrypted payload bytes")
+	spoolReserve := flags.Int64("spool-reserve-bytes", 0, "minimum free filesystem space before appending")
+	target := flags.String("deliver-to", "", "opt-in loopback HTTPS delivery for the durable service")
+	peerURI := flags.String("delivery-peer-uri", "", "managed loopback receiver URI")
+	crlFloor := flags.Uint64("delivery-crl-floor", 0, "minimum receiver CRL revision")
 	attempts := flags.Int("attempts", 1, "maximum supervised starts")
 	systemdNotify := flags.Bool("systemd-notify", false, "report verified readiness and watchdog heartbeats to systemd")
 	dropCapabilities := flags.Bool("drop-collector-capabilities", false, "require the active release to drop collector capabilities after attachment")
 	if err := flags.Parse(args); err != nil || flags.NArg() != 1 {
 		return errors.New("invalid command")
+	}
+	customSpoolLimits := false
+	flags.Visit(func(f *flag.Flag) {
+		switch f.Name {
+		case "spool-max-records", "spool-max-bytes", "spool-reserve-bytes":
+			customSpoolLimits = true
+		}
+	})
+	if ((*target != "" || customSpoolLimits) && (*spoolDir == "" || flags.Arg(0) != "supervise")) ||
+		((*peerURI != "" || *crlFloor != 0) && (*target == "" || *peerURI == "" || *crlFloor == 0)) {
+		return errors.New("invalid delivery options")
 	}
 	key, err := input(*keyPath, 32)
 	if err != nil {
@@ -102,7 +123,8 @@ func run(args []string) (err error) {
 			if !*dropCapabilities || notify == nil || *attempts != 1 || *duration != 5*time.Second {
 				return errors.New("invalid durable service options")
 			}
-			return superviseDurably(ctx, execFile, *endpoint, expiry, *spoolDir, notify)
+			limits := spool.Limits{Records: *spoolRecords, Bytes: *spoolBytes, ReserveBytes: *spoolReserve, Age: 7 * 24 * time.Hour}
+			return superviseDurably(ctx, execFile, *endpoint, expiry, *spoolDir, limits, *target, *peerURI, *crlFloor, notify)
 		}
 		result, err := supervisor.Run(ctx, execFile, *endpoint, *duration, *attempts, *dropCapabilities, notify)
 		return errors.Join(err, json.NewEncoder(os.Stdout).Encode(result))
@@ -120,7 +142,7 @@ func run(args []string) (err error) {
 	return json.NewEncoder(os.Stdout).Encode(state)
 }
 
-func superviseDurably(ctx context.Context, executable *os.File, endpoint string, expiry time.Time, path string, notify func(string) error) (err error) {
+func superviseDurably(ctx context.Context, executable *os.File, endpoint string, expiry time.Time, path string, limits spool.Limits, target, peerURI string, crlFloor uint64, notify func(string) error) (err error) {
 	credentials := os.Getenv("CREDENTIALS_DIRECTORY")
 	if !filepath.IsAbs(credentials) {
 		return errors.New("systemd credential directory missing")
@@ -129,12 +151,95 @@ func superviseDurably(ctx context.Context, executable *os.File, endpoint string,
 	if err != nil {
 		return err
 	}
-	store, err := spool.Open(path, key, spool.Limits{Records: spool.MaxRecords, Bytes: spool.MaxBytes, Age: 7 * 24 * time.Hour})
+	store, err := spool.Open(path, key, limits)
 	clear(key)
 	if err != nil {
 		return err
 	}
 	defer func() { err = errors.Join(err, store.Close()) }()
-	result, err := supervisor.RunDurable(ctx, executable, endpoint, expiry, store, store.Recovered, notify)
-	return errors.Join(err, json.NewEncoder(os.Stdout).Encode(result))
+	if target == "" {
+		result, err := supervisor.RunDurable(ctx, executable, endpoint, expiry, store, store.Recovered, notify)
+		return errors.Join(err, json.NewEncoder(os.Stdout).Encode(result))
+	}
+	client, err := deliveryClient(credentials, target, peerURI, crlFloor)
+	if err != nil {
+		return err
+	}
+	defer client.Close()
+	drain := delivery.New(store, client, endpoint)
+	initial := store.Usage()
+	sendCtx, stopSending := context.WithCancel(context.WithoutCancel(ctx))
+	defer stopSending()
+	var finished chan delivery.Receipt
+	notifyAndStart := func(state string) error {
+		if err := notify(state); err != nil {
+			return err
+		}
+		if state == "READY=1" {
+			finished = make(chan delivery.Receipt, 1)
+			go func() {
+				r := drain.Run(sendCtx)
+				if r.Blocked != "" {
+					fmt.Fprintf(os.Stderr, "{\"delivery_blocked\":%q}\n", r.Blocked)
+				}
+				finished <- r
+			}()
+		}
+		return nil
+	}
+	result, err := supervisor.RunDurable(ctx, executable, endpoint, expiry, drain, store.Recovered, notifyAndStart)
+	stopSending()
+	var receipt delivery.Receipt
+	if finished != nil {
+		receipt = <-finished
+	}
+	receipt.Initial = initial
+	receipt.Pending = store.Usage()
+	receipt.Reconciled = result.Reconciled && result.Durable != nil &&
+		receipt.Accepted == receipt.Retired && receipt.Attempts == receipt.Accepted+receipt.Unconfirmed &&
+		uint64(initial.Records)+result.Durable.Persisted == receipt.Retired+uint64(receipt.Pending.Records)
+	return errors.Join(err, json.NewEncoder(os.Stdout).Encode(struct {
+		supervisor.Result
+		Delivery delivery.Receipt `json:"delivery"`
+	}{result, receipt}))
+}
+
+// Only systemd-provisioned credentials are visible to the launcher. The
+// collector receives neither the credential path nor private descriptors.
+func deliveryClient(credentials, target, peerURI string, crlFloor uint64) (*transport.Client, error) {
+	const limit = 65536
+	ca, err := input(filepath.Join(credentials, "delivery-ca.pem"), limit)
+	if err != nil {
+		return nil, err
+	}
+	pool := x509.NewCertPool()
+	if !pool.AppendCertsFromPEM(ca) {
+		return nil, errors.New("invalid delivery trust roots")
+	}
+	cert, err := input(filepath.Join(credentials, "delivery-cert.pem"), limit)
+	if err != nil {
+		return nil, err
+	}
+	key, err := input(filepath.Join(credentials, "delivery-key.pem"), limit)
+	if err != nil {
+		return nil, err
+	}
+	pair, err := tls.X509KeyPair(cert, key)
+	clear(key)
+	if err != nil {
+		return nil, err
+	}
+	cfg := &tls.Config{RootCAs: pool, Certificates: []tls.Certificate{pair}}
+	if peerURI == "" {
+		return transport.NewLoopbackClient(target, cfg)
+	}
+	raw, err := input(filepath.Join(credentials, "delivery-crl.pem"), limit)
+	if err != nil {
+		return nil, err
+	}
+	policy, err := transport.NewPeerPolicy(peerURI, crlFloor, raw)
+	if err != nil {
+		return nil, err
+	}
+	return transport.NewManagedLoopbackClient(target, cfg, policy)
 }

@@ -5,6 +5,7 @@ package spool
 
 import (
 	"bytes"
+	"container/heap"
 	"context"
 	"crypto/aes"
 	"crypto/cipher"
@@ -16,6 +17,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -23,8 +25,10 @@ import (
 	"helios.local/edr/schema/events"
 )
 
-const MaxRecords = 4096
-const MaxBytes = 16 << 20
+const DefaultRecords = 4096
+const DefaultBytes = 16 << 20
+const MaxRecords = 50000
+const MaxBytes = 1 << 30
 const recordSuffix = ".evt"
 const pendingPrefix = ".pending-"
 const maxEncrypted = events.MaxLine + 28
@@ -33,20 +37,51 @@ var ErrFull = errors.New("spool capacity reached")
 var ErrExpired = errors.New("spool entry expired")
 
 type Limits struct {
-	Records int
-	Bytes   int64
-	Age     time.Duration
+	Records      int
+	Bytes        int64
+	Age          time.Duration
+	ReserveBytes int64
 }
 
+// Append, Head, Ack and Usage support a concurrent collector and delivery
+// worker. Replay, SendPending, Expire and Close require exclusive caller use.
 type Spool struct {
+	mu        sync.Mutex
 	root      *os.Root
 	dir       *os.File
 	sealer    cipher.AEAD
 	previous  cipher.AEAD
 	limits    Limits
 	entries   map[string]entry
+	order     recordOrder
 	used      int64
 	Recovered int
+}
+
+type recordOrder struct {
+	ids       []string
+	positions map[string]int
+	entries   map[string]entry
+}
+
+func (o recordOrder) Len() int           { return len(o.ids) }
+func (o recordOrder) Less(i, j int) bool { return o.entries[o.ids[i]].name < o.entries[o.ids[j]].name }
+func (o recordOrder) Swap(i, j int) {
+	o.ids[i], o.ids[j] = o.ids[j], o.ids[i]
+	o.positions[o.ids[i]], o.positions[o.ids[j]] = i, j
+}
+func (o *recordOrder) Push(value any) {
+	id := value.(string)
+	o.positions[id] = len(o.ids)
+	o.ids = append(o.ids, id)
+}
+func (o *recordOrder) Pop() any {
+	i := len(o.ids) - 1
+	id := o.ids[i]
+	o.ids[i] = ""
+	o.ids = o.ids[:i]
+	delete(o.positions, id)
+	return id
 }
 
 type entry struct {
@@ -72,7 +107,7 @@ func newSealer(key []byte) (cipher.AEAD, error) {
 
 func open(path string, key []byte, limits Limits, previous cipher.AEAD) (_ *Spool, err error) {
 	if limits.Records < 1 || limits.Records > MaxRecords ||
-		limits.Bytes < maxEncrypted || limits.Bytes > MaxBytes || limits.Age <= 0 || limits.Age > 7*24*time.Hour {
+		limits.Bytes < maxEncrypted || limits.Bytes > MaxBytes || limits.Age <= 0 || limits.Age > 7*24*time.Hour || limits.ReserveBytes < 0 || limits.ReserveBytes > MaxBytes {
 		return nil, errors.New("invalid spool limits")
 	}
 	sealer, err := newSealer(key)
@@ -84,6 +119,7 @@ func open(path string, key []byte, limits Limits, previous cipher.AEAD) (_ *Spoo
 		return nil, err
 	}
 	s := &Spool{root: root, sealer: sealer, previous: previous, limits: limits, entries: make(map[string]entry)}
+	s.order = recordOrder{positions: make(map[string]int), entries: s.entries}
 	defer func() {
 		if err != nil {
 			err = errors.Join(err, s.Close())
@@ -148,6 +184,7 @@ func (s *Spool) inventory() error {
 			return err
 		}
 		s.entries[id] = e
+		heap.Push(&s.order, id)
 		s.used += e.size
 	}
 	if pending != "" {
@@ -216,6 +253,8 @@ func (s *Spool) readRecord(id string, e entry) ([]byte, bool, error) {
 
 // Append returns after syncing both the record and its directory entry.
 func (s *Spool) Append(line []byte, now time.Time) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	return s.append(line, now, nil)
 }
 
@@ -242,9 +281,25 @@ func (s *Spool) append(line []byte, now time.Time, checkpoint func(string)) (err
 	if len(s.entries) >= s.limits.Records || size > s.limits.Bytes-s.used {
 		return ErrFull
 	}
+	if s.limits.ReserveBytes > 0 {
+		var fs unix.Statfs_t
+		if err := unix.Fstatfs(int(s.dir.Fd()), &fs); err != nil {
+			return err
+		}
+		if fs.Bsize <= 0 {
+			return errors.New("invalid spool filesystem block size")
+		}
+		// Leave room for the requested reserve and the new payload. Other
+		// writers still share the filesystem and may consume free space.
+		blocks := uint64((s.limits.ReserveBytes+size-1)/fs.Bsize + 2)
+		if fs.Bavail < blocks {
+			return ErrFull
+		}
+	}
 	published, err := s.writeRecord(name, line, checkpoint)
 	if published {
 		s.entries[event.EventID] = entry{name: name, when: now, size: size}
+		heap.Push(&s.order, event.EventID)
 		s.used += size
 	}
 	return err
@@ -331,6 +386,38 @@ func rotate(ctx context.Context, path string, previous, next []byte, limits Limi
 	return count, s.dir.Sync()
 }
 
+type Usage struct {
+	Records int   `json:"records"`
+	Bytes   int64 `json:"bytes"`
+}
+
+func (s *Spool) Usage() Usage {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return Usage{Records: len(s.entries), Bytes: s.used}
+}
+
+// Head returns a copy of the oldest durable record. The single online sender
+// releases it through Ack after its authenticated peer accepts the payload.
+func (s *Spool) Head() (id string, line []byte, err error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.order.Len() == 0 {
+		return "", nil, nil
+	}
+	id = s.order.ids[0]
+	head := s.entries[id]
+	now := time.Now()
+	if head.when.After(now) {
+		return "", nil, errors.New("spool clock moved backward")
+	}
+	if now.Sub(head.when) >= s.limits.Age {
+		return "", nil, ErrExpired
+	}
+	line, err = s.read(id, head)
+	return id, line, err
+}
+
 func (s *Spool) ordered() []string {
 	ids := make([]string, 0, len(s.entries))
 	for id := range s.entries {
@@ -386,6 +473,8 @@ func (s *Spool) SendPending(now time.Time, send func([]byte) error) (int, error)
 }
 
 func (s *Spool) Ack(id string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	e, exists := s.entries[id]
 	if !exists {
 		return nil
@@ -397,6 +486,7 @@ func (s *Spool) Ack(id string) error {
 		return err
 	}
 	s.used -= e.size
+	heap.Remove(&s.order, s.order.positions[id])
 	delete(s.entries, id)
 	return s.dir.Sync()
 }

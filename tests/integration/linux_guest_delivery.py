@@ -1,0 +1,311 @@
+#!/usr/bin/env python3
+"""Exercise authenticated live spool delivery on the disposable Linux guest."""
+import argparse
+from collections import Counter
+from contextlib import closing
+import hashlib
+import http.client
+import http.server
+import json
+import os
+from pathlib import Path
+import pwd
+import shutil
+import signal
+import socket
+import sqlite3
+import ssl
+import subprocess
+import sys
+import tempfile
+import time
+import uuid
+
+MAX_LINE = 4096
+
+
+def receiver(directory, port, endpoint, drop_receipt):
+    database = sqlite3.connect(directory / "accepted.sqlite")
+    database.execute("PRAGMA synchronous=FULL")
+    database.executescript("""
+        CREATE TABLE IF NOT EXISTS events (id TEXT PRIMARY KEY, digest TEXT NOT NULL, body BLOB NOT NULL);
+        CREATE TABLE IF NOT EXISTS duplicates (id TEXT NOT NULL);
+    """)
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.minimum_version = ssl.TLSVersion.TLSv1_3
+    context.load_cert_chain(directory / "server.pem", directory / "server.key")
+    context.load_verify_locations(directory / "ca.pem")
+    context.verify_mode = ssl.CERT_REQUIRED
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def log_message(self, *_args):
+            pass
+
+        def do_POST(self):
+            if self.path != "/events" or ("URI", f"spiffe://helios.lab/{endpoint}") not in self.connection.getpeercert().get("subjectAltName", ()):
+                self.send_error(403)
+                return
+            try:
+                size = int(self.headers["Content-Length"])
+                assert 0 < size <= MAX_LINE
+                body = self.rfile.read(size)
+                assert len(body) == size and body.endswith(b"\n")
+                record = json.loads(body)
+                identifier = record["event_id"]
+                assert uuid.UUID(identifier).version == 4 and record["host"]["endpoint_id"] == endpoint
+            except (AssertionError, TypeError, ValueError, KeyError):
+                self.send_error(400)
+                return
+            digest = hashlib.sha256(body).hexdigest()
+            with database:
+                known = database.execute("SELECT digest, body FROM events WHERE id = ?", (identifier,)).fetchone()
+                if known is None:
+                    database.execute("INSERT INTO events VALUES (?, ?, ?)", (identifier, digest, body))
+                elif known != (digest, body):
+                    self.send_error(409)
+                    return
+                else:
+                    database.execute("INSERT INTO duplicates VALUES (?)", (identifier,))
+            # Also persist the directory entry for the database before the first receipt.
+            fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY)
+            try:
+                os.fsync(fd)
+            finally:
+                os.close(fd)
+            if drop_receipt:
+                os._exit(91)
+            data = json.dumps({"event_id": identifier, "sha256": digest}, separators=(",", ":")).encode()
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            try:
+                self.wfile.write(data)
+            except OSError:
+                pass
+
+    class Server(http.server.HTTPServer):
+        def get_request(self):
+            sock, addr = self.socket.accept()
+            sock.settimeout(2)
+            try:
+                return context.wrap_socket(sock, server_side=True), addr
+            except OSError:
+                sock.close()
+                raise
+
+    with Server(("127.0.0.1", port), Handler) as server:
+        print("ready", flush=True)
+        server.serve_forever()
+
+
+def make_identity(root, receiver_dir, endpoint, gid):
+    def ssl_command(*args):
+        subprocess.run(["openssl", *args], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                       check=True, timeout=8, cwd=root)
+
+    ssl_command("req", "-x509", "-newkey", "ed25519", "-nodes", "-keyout", "ca.key", "-out", "ca.pem",
+                "-subj", "/CN=HELIOS delivery lab", "-days", "1", "-addext", "basicConstraints=critical,CA:TRUE")
+    for name, usage, san in (
+        ("server", "serverAuth", "IP:127.0.0.1"),
+        ("client", "clientAuth", f"URI:spiffe://helios.lab/{endpoint}"),
+    ):
+        (root / "extensions").write_text(f"extendedKeyUsage={usage}\nsubjectAltName={san}\n")
+        ssl_command("req", "-new", "-newkey", "ed25519", "-nodes", "-keyout", name + ".key",
+                    "-out", name + ".csr", "-subj", "/CN=HELIOS fixture")
+        ssl_command("x509", "-req", "-in", name + ".csr", "-CA", "ca.pem", "-CAkey", "ca.key",
+                    "-CAcreateserial", "-out", name + ".pem", "-days", "1", "-extfile", "extensions")
+    for name in ("ca.pem", "server.pem", "server.key"):
+        target = receiver_dir / name
+        shutil.copyfile(root / name, target)
+        os.chown(target, 0, gid)
+        target.chmod(0o440)
+
+
+def wait_for(test, seconds, message):
+    end = time.monotonic() + seconds
+    while time.monotonic() < end:
+        if test():
+            return
+        time.sleep(0.1)
+    raise RuntimeError(message)
+
+
+def launches(total, interval):
+    pids = set()
+    start = time.monotonic()
+    for index in range(total):
+        if total >= 36000 and index % 1500 == 0:
+            from linux_exec import resource_sample
+            resource_sample()
+            disk = os.statvfs("/var/lib")
+            assert disk.f_bavail * disk.f_frsize >= 768 * 1024 * 1024
+            print(json.dumps({"offline_launches": index, "elapsed_seconds": round(time.monotonic() - start)}, sort_keys=True), flush=True)
+        start_slot = start + index * interval
+        time.sleep(max(0, start_slot - time.monotonic()))
+        with subprocess.Popen(["/usr/bin/true"]) as proc:
+            assert proc.wait(timeout=3) == 0 and proc.pid not in pids
+            pids.add(proc.pid)
+    time.sleep(max(0, start + total * interval - time.monotonic()))
+    return pids
+
+
+def exercise(endpoint, long_run):
+    import linux_guest_service as fixture
+
+    assert os.geteuid() == 0
+    assert fixture.run("systemd-detect-virt", capture=True).strip() == "oracle"
+    assert fixture.run("uname", "-r", capture=True).strip() == "6.8.0-151-generic"
+    assert uuid.UUID(endpoint).version == 4
+    fixture.UNIT_FILE = fixture.UNIT_FILE.with_name("helios-durable@.service")
+    unit = fixture.unit(endpoint)
+    stage = Path.cwd()
+    probe = socket.socket()
+    probe.bind(("127.0.0.1", 0))
+    port = probe.getsockname()[1]
+    spool = fixture.SPOOL_ROOT / endpoint
+    receiver_user = pwd.getpwnam("nobody")
+
+    with tempfile.TemporaryDirectory(prefix="helios-receive-", dir="/var/tmp") as tmp:
+        root = Path(tmp)
+        root.chmod(0o711)
+        private = root / "private"
+        private.mkdir(mode=0o700)
+        dbdir = root / "receiver"
+        dbdir.mkdir(mode=0o700)
+        os.chown(dbdir, receiver_user.pw_uid, receiver_user.pw_gid)
+        server_program = root / "fixture.py"
+        shutil.copyfile(__file__, server_program)
+        server_program.chmod(0o755)
+        make_identity(private, dbdir, endpoint, receiver_user.pw_gid)
+        service = None
+        child = None
+        dropin = Path("/etc/systemd/system") / (unit + ".d")
+        config = dropin / "lab-delivery.conf"
+
+        def start_receiver(mode):
+            import select
+            proc = subprocess.Popen(
+                [sys.executable, server_program, "receiver", str(dbdir), str(port), endpoint, mode],
+                stdout=subprocess.PIPE, user=receiver_user.pw_uid, group=receiver_user.pw_gid, extra_groups=(),
+            )
+            try:
+                if not select.select([proc.stdout], [], [], 5)[0] or proc.stdout.readline() != b"ready\n":
+                    raise RuntimeError("test receiver failed to become ready")
+            except BaseException:
+                proc.kill()
+                proc.wait(timeout=5)
+                raise
+            return proc
+
+        def queued():
+            return {entry.stem.split("-", 1)[1] for entry in spool.glob("*.evt")}
+
+        def read_db(sql):
+            with closing(sqlite3.connect(f"file:{dbdir / 'accepted.sqlite'}?mode=ro", uri=True)) as reader:
+                return reader.execute(sql).fetchall()
+
+        try:
+            fixture.install(endpoint, stage, True, release_seconds=4 * 3600)
+            service = unit
+            fixture.run("systemctl", "stop", unit)
+            dropin.mkdir(mode=0o755)
+            base = next(line for line in fixture.UNIT_FILE.read_text().splitlines() if line.startswith("ExecStart="))
+            command, operation = base.rsplit(" ", 1)
+            config.write_text(
+                "[Service]\nRestrictAddressFamilies=AF_INET\nIPAddressDeny=any\nIPAddressAllow=localhost\n"
+                "TimeoutStartSec=120s\nExecStart=\n"
+                f"{command} -spool-max-records 50000 -spool-max-bytes 268435456 -spool-reserve-bytes 536870912"
+                f" -deliver-to https://127.0.0.1:{port}/events {operation}\n"
+                + "".join(f"LoadCredential=delivery-{label}.pem:{private / source}\n"
+                          for label, source in (("ca", "ca.pem"), ("cert", "client.pem"), ("key", "client.key")))
+            )
+            fixture.run("systemctl", "daemon-reload")
+            fixture.run("systemctl", "start", unit)
+            threads = fixture.live_check(endpoint)
+            original_invocation = fixture.service_property(endpoint, "InvocationID")
+            total = 36000 if long_run else 25
+            started = time.monotonic()
+            pids = launches(total, 0.2)
+            offline_seconds = time.monotonic() - started
+            wait_for(lambda: len(queued()) >= total, 15, "events were not persisted during outage")
+            backlog = queued()
+            allocated = int(fixture.run("du", "-s", "-B1", spool, capture=True).split()[0])
+            assert allocated <= 256 * 1024 * 1024
+
+            probe.close()
+            child = start_receiver("drop")
+            assert child.wait(timeout=15) == 91
+            [(interrupted,)] = read_db("SELECT id FROM events")
+            assert interrupted in backlog and interrupted in queued()
+            child = start_receiver("normal")
+            recovery_pids = launches(20, 0.15)
+            wait_for(lambda: not (backlog & queued()), 5400 if long_run else 25, "offline backlog did not drain")
+            wait_for(lambda: len(queued()) <= 1, 10, "live backlog did not catch up")
+            assert fixture.service_property(endpoint, "InvocationID") == original_invocation
+            owned = fixture.service_bpf_ids(endpoint)
+            assert owned["map"] and owned["prog"]
+            fixture.run("systemctl", "stop", unit)
+            fixture.check_bpf_cleanup(owned)
+            records = dict(read_db("SELECT id, body FROM events"))
+            stored_pids = Counter(json.loads(body)["process"]["pid"] for body in records.values())
+            assert all(stored_pids[pid] == 1 for pid in pids | recovery_pids)
+            assert backlog <= records.keys()
+            duplicate_ids = {row[0] for row in read_db("SELECT id FROM duplicates")}
+            assert interrupted in duplicate_ids
+            conflict = json.loads(records[interrupted])
+            conflict["process"]["pid"] = (conflict["process"]["pid"] % 1000) + 1
+            body = json.dumps(conflict, separators=(",", ":")).encode() + b"\n"
+            ctx = ssl.create_default_context(cafile=private / "ca.pem")
+            ctx.load_cert_chain(private / "client.pem", private / "client.key")
+            connection = http.client.HTTPSConnection("127.0.0.1", port, context=ctx, timeout=3)
+            try:
+                connection.request("POST", "/events", body)
+                assert connection.getresponse().status == 409
+            finally:
+                connection.close()
+            assert dict(read_db("SELECT id, body FROM events")) == records
+            journal = fixture.run("journalctl", "-b", "-u", unit, "-o", "cat", "--no-pager", capture=True)
+            terminal = [json.loads(line) for line in journal.splitlines() if line.startswith('{"attempts":')][-1]
+            delivery = terminal["delivery"]
+            durability = terminal["durability"]
+            assert terminal["reconciled"] and delivery["reconciled"]
+            assert delivery["unconfirmed_attempts"] >= 2 and delivery["durably_retired"] == len(records)
+            assert durability["kernel"]["reservation_failures"] == durability["kernel"]["discarded"] == 0
+            print(json.dumps({"offline_controlled_execs": total, "recovery_controlled_execs": len(recovery_pids),
+                              "offline_spool_records": len(backlog), "offline_allocated_bytes": allocated,
+                              "offline_seconds": round(offline_seconds, 2),
+                              "receiver_unique_records": len(records), "lost_receipt_retried": True,
+                              "conflicting_duplicate_rejected": True, "same_service_invocation": True,
+                              "capability_free_threads": threads, "terminal": terminal}, sort_keys=True))
+        finally:
+            probe.close()
+            if child is not None:
+                if child.poll() is None:
+                    child.terminate()
+                child.wait(timeout=5)
+                child.stdout.close()
+            if service is not None:
+                config.unlink(missing_ok=True)
+                if dropin.exists():
+                    dropin.rmdir()
+                fixture.remove(endpoint, stage, True)
+
+
+def main():
+    if len(sys.argv) == 6 and sys.argv[1] == "receiver":
+        receiver(Path(sys.argv[2]), int(sys.argv[3]), sys.argv[4], sys.argv[5] == "drop")
+        return
+    parser = argparse.ArgumentParser()
+    parser.add_argument("endpoint")
+    parser.add_argument("--two-hours", action="store_true")
+    args = parser.parse_args()
+    def stop(signum, _frame):
+        raise SystemExit(128 + signum)
+
+    signal.signal(signal.SIGTERM, stop)
+    signal.signal(signal.SIGINT, stop)
+    exercise(args.endpoint, args.two_hours)
+
+
+if __name__ == "__main__":
+    main()
