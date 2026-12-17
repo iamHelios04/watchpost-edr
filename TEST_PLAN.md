@@ -105,3 +105,5 @@ Validate an actual mutually authenticated loopback receiver that durably commits
 
 
 For the disposable guest's opt-in timing profile, pause only the verified test unit's supervisor and collector for 12 seconds. The same invocation must continue after a fresh kernel-counter heartbeat. Then stop only the collector while its supervisor remains scheduled. Require a missing-heartbeat failure, an explicit unknown tail and a new invocation after systemd restarts the unit. Exercise the fixture with an old install manifest left beside the artifacts. New runs must use independent private state. The two-hour test still requires the original invocation and the exact controlled-event delivery checks.
+
+Run `python3 -B -m unittest discover -s tests/integration -p test_guest_delivery_timing.py` without privileges. A 39-second synthetic gap must trigger a service check before another launch and avoid an immediate burst. The separate 250 ms sampler must report the gap. Follow with the one-hour guest diagnostic and retain the original two-hour acceptance gate.

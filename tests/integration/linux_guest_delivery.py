@@ -18,6 +18,7 @@ import ssl
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import uuid
 
@@ -143,28 +144,55 @@ def allocated_spool_bytes(path):
     stage_allowance = ((MAX_LINE + 28 + block_size - 1) // block_size) * block_size
     return blocks * 512 + stage_allowance
 
+def timing_witness(stop):
+    # Independent of the collector, subprocess waits and systemd status probes.
+    previous = time.monotonic()
+    longest = 0
+    gaps = 0
+    while not stop.wait(0.25):
+        now = time.monotonic()
+        elapsed = now - previous
+        previous = now
+        longest = max(longest, elapsed)
+        if elapsed >= 1:
+            gaps += 1
+            print(json.dumps({"guest_sample_gap_ms": round(elapsed * 1000),
+                              "unix_seconds": round(time.time(), 3)}), flush=True)
+    print(json.dumps({"max_guest_sample_interval_ms": round(longest * 1000),
+                      "guest_gaps_over_1s": gaps}), flush=True)
+
+
 def launches(total, interval, check_service=None):
     pids = set()
     start = time.monotonic()
+    next_slot = start
     for index in range(total):
         if check_service is not None and index % 300 == 0:
             check_service()
-        if total >= 36000 and index % 1500 == 0:
+        if total >= 18000 and index % 1500 == 0:
             from linux_exec import resource_sample
             resource_sample()
             disk = os.statvfs("/var/lib")
             assert disk.f_bavail * disk.f_frsize >= 768 * 1024 * 1024
             print(json.dumps({"offline_launches": index, "elapsed_seconds": round(time.monotonic() - start)}, sort_keys=True), flush=True)
-        start_slot = start + index * interval
-        time.sleep(max(0, start_slot - time.monotonic()))
+        # A guest pause must not cause a burst of catch-up launches during restart.
+        time.sleep(max(0, next_slot - time.monotonic()))
+        now = time.monotonic()
+        if now - next_slot >= 1:
+            print(json.dumps({"delayed_launch_ms": round((now - next_slot) * 1000),
+                              "completed_launches": index, "unix_seconds": round(time.time(), 3)}), flush=True)
+            if check_service is not None:
+                check_service()
+        next_slot = max(next_slot + interval, time.monotonic() + interval * 0.95)
         with subprocess.Popen(["/usr/bin/true"]) as proc:
             assert proc.wait(timeout=3) == 0 and proc.pid not in pids
             pids.add(proc.pid)
-    time.sleep(max(0, start + total * interval - time.monotonic()))
+    time.sleep(max(0, next_slot - time.monotonic()))
     return pids
 
 
-def exercise(endpoint, long_run, watchdog_regression):
+def exercise(endpoint, total, watchdog_regression):
+    long_run = total >= 18000
     import linux_guest_service as fixture
 
     assert os.geteuid() == 0
@@ -252,7 +280,6 @@ def exercise(endpoint, long_run, watchdog_regression):
                 time.sleep(4)
                 same_invocation()
 
-            total = 36000 if long_run else 25
             started = time.monotonic()
             pids = launches(total, 0.2, same_invocation if long_run else None)
             offline_seconds = time.monotonic() - started
@@ -352,7 +379,9 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("endpoint")
     mode = parser.add_mutually_exclusive_group()
-    mode.add_argument("--two-hours", action="store_true")
+    mode.add_argument("--one-hour", dest="total", action="store_const", const=18000)
+    mode.add_argument("--two-hours", dest="total", action="store_const", const=36000)
+    parser.set_defaults(total=25)
     mode.add_argument("--watchdog-regression", action="store_true")
     args = parser.parse_args()
     def stop(signum, _frame):
@@ -360,7 +389,14 @@ def main():
 
     signal.signal(signal.SIGTERM, stop)
     signal.signal(signal.SIGINT, stop)
-    exercise(args.endpoint, args.two_hours, args.watchdog_regression)
+    stop_sampling = threading.Event()
+    witness = threading.Thread(target=timing_witness, args=(stop_sampling,))
+    witness.start()
+    try:
+        exercise(args.endpoint, args.total, args.watchdog_regression)
+    finally:
+        stop_sampling.set()
+        witness.join()
 
 
 if __name__ == "__main__":

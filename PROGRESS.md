@@ -73,3 +73,9 @@ The two-hour profile was started on the disposable VM. A disk-use probe showed t
 The prior soak ended before reconnecting the receiver. The last checkpoint recorded 12,000 controlled launches. A watchdog timeout coincided with an 11.9-second guest clock-readout interval. A later invocation failed on the prior manifest. The loopback fixture now has per-run private state and an explicitly scoped pause-recovery policy that requires fresh health.
 
 The native regression kept the same collector through a 12-second unit pause and drained 57 unique records to an empty queue. The separate stopped-child control triggered systemd restart and reported an unknown tail. The baseline unit retains its existing watchdog configuration. A corrected two-hour trial was started, and its final result remains pending.
+
+## Guest scheduling investigation · 2026-12-17
+
+The second two-hour attempt failed. At 08:21:35 UTC the guest reported a CPU 3 soft lockup lasting 39 seconds and a 38.823-second clock-readout interval. The service missed its 25-second watchdog. On restart it opened 12,403 records and added 129 before fixture teardown. Zero records were acknowledged because the receiver was still offline. This run cannot establish uninterrupted capture or delivery. The last five-minute report of 12,000 launches was a checkpoint. Host logs are unavailable here.
+
+Added a one-hour diagnostic, guest timing samples and paced recovery after a launch delay. Both simulated timing regressions passed. The new diagnostic started at 09:03 UTC with a separate SSH timing observer. No watchdog limits changed.

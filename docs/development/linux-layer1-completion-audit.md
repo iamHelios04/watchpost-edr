@@ -144,3 +144,7 @@ The soak now isolates install state for each invocation and checks collector ide
 
 
 The checksum-verified Ubuntu VM regression ran from the same artifact directory while the old manifest remained there. It paused the test supervisor and collector for 12 seconds, observed the original invocation recover with one recorded health gap, and delivered 57 unique records with zero pending. It separately stopped just the collector, verified systemd created a new invocation, and observed a `heartbeat_missing` receipt with an explicit unknown tail. All four owned BPF IDs were cleaned up. Unprivileged tests, vet, one-job builds and focused race tests passed. The corrected two-hour outage trial is pending. The Layer 1 estimate remains **67.50%**.
+
+### Second interrupted outage · 2026-12-17
+
+Failed on guest unit `helios-delivery-soak-e06904af`. The guest kernel and service journal recorded a 39-second soft lockup and a 25-second watchdog timeout at 08:21:35 UTC. The restarted invocation reported 12,403 initial records, 129 persisted and 12,532 pending with zero receipts. This reconciles only the second invocation. There is no proof of complete capture across the interruption. The owner of the interrupted thread cannot establish the source of the delay. No credit added. The uninterrupted two-hour gate remains open at **67.50%** overall.

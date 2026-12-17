@@ -51,3 +51,5 @@
 - Documentation only. No installable artifact or supported platform.
 
 - Added optional concurrent mutually authenticated loopback delivery, durable receipt accounting and configurable spool limits. Verified receiver outage, lost acknowledgment, deduplication and continued exec collection in a disposable guest.
+
+- Added a one-hour diagnostic to the guest delivery test, recorded scheduling gaps and prevented catch-up bursts after long guest delays.

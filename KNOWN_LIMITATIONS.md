@@ -20,3 +20,5 @@ Optional file I/O adds positive scalar read and write observations inside the fi
 
 
 The disposable VirtualBox soak uses an opt-in bounded recovery policy for delayed heartbeat timers. It still requires a fresh kernel-counter sample after a pause and leaves a genuinely stalled collector to the restart policy. The original 11.9-second guest clock-readout gap has no confirmed host-level cause. A full two-hour outage and catch-up result remains pending.
+
+A second interruption on December 17 exceeded the guest watchdog. The kernel identified a 39-second soft lockup. Neither the affected task name nor guest-only timing establishes a VirtualBox host fault. A restarted session can recover durable records while events from the monitoring gap remain unknown.
