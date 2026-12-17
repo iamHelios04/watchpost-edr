@@ -148,3 +148,7 @@ The checksum-verified Ubuntu VM regression ran from the same artifact directory 
 ### Second interrupted outage · 2026-12-17
 
 Failed on guest unit `helios-delivery-soak-e06904af`. The guest kernel and service journal recorded a 39-second soft lockup and a 25-second watchdog timeout at 08:21:35 UTC. The restarted invocation reported 12,403 initial records, 129 persisted and 12,532 pending with zero receipts. This reconciles only the second invocation. There is no proof of complete capture across the interruption. The owner of the interrupted thread cannot establish the source of the delay. No credit added. The uninterrupted two-hour gate remains open at **67.50%** overall.
+
+### One-hour diagnostic · 2026-12-17
+
+Guest run 048b2685 passed 12,000 and completed 18,000 stimuli offline. Replay failed continuity and the live deadline. Three restarts coincided with 52.335, 61.766 and 35.873 second timing gaps. The final session left 310 records pending at teardown. The receiver was sampled at 18,706 unique records across three sessions before teardown, without full PID or offline ID reconciliation. The run included owner interaction with the VM. The earlier stalls cannot be attributed to a specific host action. No milestone credit.

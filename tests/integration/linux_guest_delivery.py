@@ -191,7 +191,7 @@ def launches(total, interval, check_service=None):
     return pids
 
 
-def exercise(endpoint, total, watchdog_regression):
+def exercise(endpoint, total, watchdog_regression, limited_cpu):
     long_run = total >= 18000
     import linux_guest_service as fixture
 
@@ -254,9 +254,10 @@ def exercise(endpoint, total, watchdog_regression):
             dropin.mkdir(mode=0o755)
             base = next(line for line in fixture.UNIT_FILE.read_text().splitlines() if line.startswith("ExecStart="))
             command, operation = base.rsplit(" ", 1)
+            cpu_settings = "CPUAffinity=0 1\nEnvironment=GOMAXPROCS=1\n" if limited_cpu else ""
             config.write_text(
                 "[Service]\nRestrictAddressFamilies=AF_INET\nIPAddressDeny=any\nIPAddressAllow=localhost\n"
-                "TimeoutStartSec=120s\nWatchdogSec=25s\nExecStart=\n"
+                f"{cpu_settings}TimeoutStartSec=120s\nWatchdogSec=25s\nExecStart=\n"
                 f"{command} -spool-max-records 50000 -spool-max-bytes 268435456 -spool-reserve-bytes 536870912"
                 f" -lab-pause-recovery -deliver-to https://127.0.0.1:{port}/events {operation}\n"
                 + "".join(f"LoadCredential=delivery-{label}.pem:{private / source}\n"
@@ -265,6 +266,10 @@ def exercise(endpoint, total, watchdog_regression):
             fixture.run("systemctl", "daemon-reload")
             fixture.run("systemctl", "start", unit, timeout=125)
             threads = fixture.live_check(endpoint)
+            if limited_cpu:
+                main = int(fixture.service_property(endpoint, "MainPID"))
+                assert main > 1 and os.sched_getaffinity(main) == {0, 1}
+                print(json.dumps({"service_cpus": [0, 1], "supervisor_gomaxprocs": 1}), flush=True)
             original_invocation = fixture.service_property(endpoint, "InvocationID")
             def same_invocation():
                 if fixture.service_property(endpoint, "InvocationID") != original_invocation:
@@ -289,6 +294,8 @@ def exercise(endpoint, total, watchdog_regression):
             allocated = allocated_spool_bytes(spool)
             assert allocated <= 256 * 1024 * 1024
 
+            print(json.dumps({"offline_complete": total, "backlog": len(backlog),
+                              "allocated_bytes": allocated}), flush=True)
             probe.close()
             child = start_receiver("drop")
             assert child.wait(timeout=15) == 91
@@ -296,9 +303,33 @@ def exercise(endpoint, total, watchdog_regression):
             assert interrupted in backlog and interrupted in queued()
             child = start_receiver("normal")
             recovery_pids = launches(20, 0.15)
-            wait_for(lambda: not (backlog & queued()), 5400 if long_run else 25, "offline backlog did not drain")
-            wait_for(lambda: len(queued()) <= 1, 10, "live backlog did not catch up")
-            same_invocation()
+            def drained():
+                # Avoid materializing the whole queue on every poll during replay.
+                with os.scandir(spool) as entries:
+                    for entry in entries:
+                        if entry.name.endswith(".evt") and entry.name[:-4].partition("-")[2] in backlog:
+                            return False
+                return True
+
+            wait_for(drained, 5400 if long_run else 25, "offline backlog did not drain")
+            late = False
+            try:
+                wait_for(lambda: len(queued()) <= 1, 10, "live backlog did not catch up")
+            except RuntimeError:
+                late = True
+                print(json.dumps({"live_deadline_missed": True, "pending": len(queued())}), flush=True)
+                # Allow bounded diagnostic recovery while preserving the failed gate.
+                wait_for(lambda: len(queued()) <= 1, 120, "diagnostic drain failed")
+            unchanged = fixture.service_property(endpoint, "InvocationID") == original_invocation
+            if late or not unchanged:
+                # Preserve aggregate evidence before cleanup. Always fail the continuity gate.
+                received = dict(read_db("SELECT id, body FROM events"))
+                counts = Counter(json.loads(body)["process"]["pid"] for body in received.values())
+                print(json.dumps({"same_service_invocation": unchanged, "receiver_unique_records": len(received),
+                                  "missing_offline_ids": len(backlog - received.keys()),
+                                  "controlled_pid_mismatches": sum(counts[pid] != 1 for pid in pids | recovery_pids)}),
+                      flush=True)
+                raise RuntimeError("delivery continuity or live catch-up deadline failed")
             owned = fixture.service_bpf_ids(endpoint)
             assert owned["map"] and owned["prog"]
             fixture.run("systemctl", "stop", unit)
@@ -383,6 +414,8 @@ def main():
     mode.add_argument("--two-hours", dest="total", action="store_const", const=36000)
     parser.set_defaults(total=25)
     mode.add_argument("--watchdog-regression", action="store_true")
+    parser.add_argument("--limited-cpu", action="store_true",
+                        help="restrict the guest service to CPUs 0 and 1 with one Go execution slot per process")
     args = parser.parse_args()
     def stop(signum, _frame):
         raise SystemExit(128 + signum)
@@ -393,7 +426,7 @@ def main():
     witness = threading.Thread(target=timing_witness, args=(stop_sampling,))
     witness.start()
     try:
-        exercise(args.endpoint, args.total, args.watchdog_regression)
+        exercise(args.endpoint, args.total, args.watchdog_regression, args.limited_cpu)
     finally:
         stop_sampling.set()
         witness.join()

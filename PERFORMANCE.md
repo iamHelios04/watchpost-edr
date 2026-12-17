@@ -149,3 +149,5 @@ On the Ubuntu 24.04.5 guest running Linux 6.8.0-151-generic, the fixture issued 
 | Service cgroup peak memory, bytes | 54,550,528 |
 
 Two earlier fixed-rate attempts exceeded the pacing bounds. The measured pair used fixed wall time and still completed unequal workloads. The raw guest CPU difference includes that workload difference and guest scheduling effects. This single pair confirms continuous durable operation and gives a resource observation. Representative mixed-sensor throughput, matched-pair CPU overhead and capture-to-fsync latency remain open. [Native fixture](tests/integration/linux_guest_service.py)
+
+The December 17 one-hour guest diagnostic completed the 18,000 offline stimuli. The fixture itself consumed 337.016 CPU seconds and peaked at 121.9 MiB across the run including replay. This includes repeated directory scans and the receiver. Guest stalls and restarts invalidate uninterrupted throughput claims. The next comparison limits service CPU placement and reduces repeated directory scanning. Multiple changed variables preclude single-cause attribution.

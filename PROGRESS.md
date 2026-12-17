@@ -79,3 +79,11 @@ The native regression kept the same collector through a 12-second unit pause and
 The second two-hour attempt failed. At 08:21:35 UTC the guest reported a CPU 3 soft lockup lasting 39 seconds and a 38.823-second clock-readout interval. The service missed its 25-second watchdog. On restart it opened 12,403 records and added 129 before fixture teardown. Zero records were acknowledged because the receiver was still offline. This run cannot establish uninterrupted capture or delivery. The last five-minute report of 12,000 launches was a checkpoint. Host logs are unavailable here.
 
 Added a one-hour diagnostic, guest timing samples and paced recovery after a launch delay. Both simulated timing regressions passed. The new diagnostic started at 09:03 UTC with a separate SSH timing observer. No watchdog limits changed.
+
+## One-hour guest diagnostic · 2026-12-17
+
+The 09:03 UTC run completed the 18,000-launch outage. During replay two independent guest observers measured long scheduling gaps. The kernel reported CPU 3 soft lockups at 10:07:49, 10:13:02 and 10:14:45 UTC. The owner also closed and resumed the guest during this investigation. This confounds attribution. The last read-only sample counted 18,706 unique receiver records, including background activity. The final invocation reopened 1,623 records, added 95, retired 1,408 and had 310 pending at fixture cleanup. The live deadline failed. Cleanup checked four owned BPF IDs. Exact controlled PID coverage was not established.
+
+The test now records the initial backlog, short-circuits repeated scans during replay and allows a separate diagnostic drain after a failed live deadline. It still fails on a missed deadline or changed invocation. A limited CPU run began at 10:16 UTC.
+
+The owner deferred the limited CPU test before the receiver started. Cleanup verified four owned BPF IDs and the inactive unit. No completion credit.
