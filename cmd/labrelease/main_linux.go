@@ -69,6 +69,9 @@ func run(args []string) (err error) {
 	pauseRecovery := flags.Bool("lab-pause-recovery", false, "allow fresh-health recovery after a bounded guest scheduling delay")
 	target := flags.String("deliver-to", "", "opt-in loopback HTTPS delivery for the durable service")
 	peerURI := flags.String("delivery-peer-uri", "", "managed loopback receiver URI")
+	var trust transport.EndpointTrust
+	flags.StringVar(&trust.Directory, "delivery-client-crl-dir", "", "private imported endpoint CRL directory")
+	flags.Uint64Var(&trust.Minimum, "delivery-client-crl-floor", 0, "minimum endpoint CRL revision")
 	crlFloor := flags.Uint64("delivery-crl-floor", 0, "minimum receiver CRL revision")
 	attempts := flags.Int("attempts", 1, "maximum supervised starts")
 	systemdNotify := flags.Bool("systemd-notify", false, "report verified readiness and watchdog heartbeats to systemd")
@@ -83,6 +86,12 @@ func run(args []string) (err error) {
 			customSpoolLimits = true
 		}
 	})
+	if trust.Directory != "" || trust.Minimum != 0 {
+		if !filepath.IsAbs(trust.Directory) || trust.Minimum == 0 || *peerURI == "" || *endpoint == "" {
+			return errors.New("incomplete endpoint revocation policy")
+		}
+		trust.URI = "spiffe://helios.lab/" + *endpoint
+	}
 	if ((*target != "" || customSpoolLimits || *pauseRecovery) && (*spoolDir == "" || flags.Arg(0) != "supervise")) ||
 		((*peerURI != "" || *crlFloor != 0) && (*target == "" || *peerURI == "" || *crlFloor == 0)) {
 		return errors.New("invalid delivery options")
@@ -127,7 +136,7 @@ func run(args []string) (err error) {
 				return errors.New("invalid durable service options")
 			}
 			limits := spool.Limits{Records: *spoolRecords, Bytes: *spoolBytes, ReserveBytes: *spoolReserve, Age: 7 * 24 * time.Hour}
-			return superviseDurably(ctx, execFile, *endpoint, expiry, *spoolDir, limits, *pauseRecovery, *target, *peerURI, *crlFloor, notify)
+			return superviseDurably(ctx, execFile, *endpoint, expiry, *spoolDir, limits, *pauseRecovery, *target, *peerURI, *crlFloor, trust, notify)
 		}
 		result, err := supervisor.Run(ctx, execFile, *endpoint, *duration, *attempts, *dropCapabilities, notify)
 		return errors.Join(err, json.NewEncoder(os.Stdout).Encode(result))
@@ -150,7 +159,7 @@ func pauseWatchdogConfigured(raw string) bool {
 	return err == nil && micros >= uint64(supervisor.MinimumPauseWatchdog/time.Microsecond)
 }
 
-func superviseDurably(ctx context.Context, executable *os.File, endpoint string, expiry time.Time, path string, limits spool.Limits, pauseRecovery bool, target, peerURI string, crlFloor uint64, notify func(string) error) (err error) {
+func superviseDurably(ctx context.Context, executable *os.File, endpoint string, expiry time.Time, path string, limits spool.Limits, pauseRecovery bool, target, peerURI string, crlFloor uint64, trust transport.EndpointTrust, notify func(string) error) (err error) {
 	credentials := os.Getenv("CREDENTIALS_DIRECTORY")
 	if !filepath.IsAbs(credentials) {
 		return errors.New("systemd credential directory missing")
@@ -169,7 +178,7 @@ func superviseDurably(ctx context.Context, executable *os.File, endpoint string,
 		result, err := supervisor.RunDurable(ctx, executable, endpoint, expiry, store, store.Recovered, pauseRecovery, notify)
 		return errors.Join(err, json.NewEncoder(os.Stdout).Encode(result))
 	}
-	client, err := deliveryClient(credentials, target, peerURI, crlFloor)
+	client, err := deliveryClient(credentials, target, peerURI, crlFloor, trust)
 	if err != nil {
 		return err
 	}
@@ -214,7 +223,7 @@ func superviseDurably(ctx context.Context, executable *os.File, endpoint string,
 
 // Only systemd-provisioned credentials are visible to the launcher. The
 // collector receives neither the credential path nor private descriptors.
-func deliveryClient(credentials, target, peerURI string, crlFloor uint64) (*transport.Client, error) {
+func deliveryClient(credentials, target, peerURI string, crlFloor uint64, trust transport.EndpointTrust) (*transport.Client, error) {
 	const limit = 65536
 	ca, err := input(filepath.Join(credentials, "delivery-ca.pem"), limit)
 	if err != nil {
@@ -248,6 +257,13 @@ func deliveryClient(credentials, target, peerURI string, crlFloor uint64) (*tran
 	policy, err := transport.NewPeerPolicy(peerURI, crlFloor, raw)
 	if err != nil {
 		return nil, err
+	}
+	if trust.Directory != "" {
+		trust.IssuerPEM, err = input(filepath.Join(credentials, "delivery-client-ca.pem"), limit)
+		if err != nil {
+			return nil, err
+		}
+		return transport.NewLiveLoopbackClient(target, cfg, policy, trust)
 	}
 	return transport.NewManagedLoopbackClient(target, cfg, policy)
 }

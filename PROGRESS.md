@@ -87,3 +87,7 @@ The 09:03 UTC run completed the 18,000-launch outage. During replay two independ
 The test now records the initial backlog, short-circuits repeated scans during replay and allows a separate diagnostic drain after a failed live deadline. It still fails on a missed deadline or changed invocation. A limited CPU run began at 10:16 UTC.
 
 The owner deferred the limited CPU test before the receiver started. Cleanup verified four owned BPF IDs and the inactive unit. No completion credit.
+
+## Live endpoint revocation · local Linux
+
+The durable lab launcher supports opt-in client revocation alongside managed receiver checks. A loopback TLS regression verified missing data denial, valid delivery, signed revocation during the same client lifetime, rollback denial, malformed input and symlink denial. Transport and drain race tests passed. Client verification parses the presented DER rather than trusting a cached leaf. Systemd integration remains deferred with the VM. Remote distribution and independent revision protection remain open.

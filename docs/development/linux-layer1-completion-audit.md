@@ -152,3 +152,7 @@ Failed on guest unit `helios-delivery-soak-e06904af`. The guest kernel and servi
 ### One-hour diagnostic · 2026-12-17
 
 Guest run 048b2685 passed 12,000 and completed 18,000 stimuli offline. Replay failed continuity and the live deadline. Three restarts coincided with 52.335, 61.766 and 35.873 second timing gaps. The final session left 310 records pending at teardown. The receiver was sampled at 18,706 unique records across three sessions before teardown, without full PID or offline ID reconciliation. The run included owner interaction with the VM. The earlier stalls cannot be attributed to a specific host action. No milestone credit.
+
+### M18 · local revocation during replay
+
+TestEndpointIdentityEnrollmentAndRotation exercised a live loopback client with imported endpoint CRLs. A request counter verified no HTTP request on denial. The durable launcher now exposes this optional profile. Native service validation, automated trust distribution, external rollback protection and CA rollover remain open. No score change.

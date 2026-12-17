@@ -117,8 +117,13 @@ func NewManagedLoopbackClient(target string, identity *tls.Config, policy *PeerP
 // VerifyClient checks an endpoint's client certificate against explicit
 // issuer roots and the selected revocation snapshot.
 func (p *PeerPolicy) VerifyClient(pair tls.Certificate, roots *x509.CertPool, now time.Time) error {
-	if pair.Leaf == nil || len(pair.Certificate) == 0 || roots == nil {
+	if p == nil || len(pair.Certificate) == 0 || roots == nil || now.IsZero() {
 		return errors.New("missing endpoint certificate or issuer roots")
+	}
+	// Check the actual wire certificate, never a separately cached Leaf.
+	leaf, err := x509.ParseCertificate(pair.Certificate[0])
+	if err != nil {
+		return err
 	}
 	intermediates := x509.NewCertPool()
 	for _, der := range pair.Certificate[1:] {
@@ -128,7 +133,7 @@ func (p *PeerPolicy) VerifyClient(pair tls.Certificate, roots *x509.CertPool, no
 		}
 		intermediates.AddCert(cert)
 	}
-	chains, err := pair.Leaf.Verify(x509.VerifyOptions{
+	chains, err := leaf.Verify(x509.VerifyOptions{
 		Roots: roots, Intermediates: intermediates, CurrentTime: now,
 		KeyUsages: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth},
 	})

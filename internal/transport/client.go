@@ -33,8 +33,9 @@ type Ack struct {
 }
 
 type Client struct {
-	client *http.Client
-	target string
+	authorize func(time.Time) error
+	client    *http.Client
+	target    string
 }
 
 func NewLoopbackClient(target string, identity *tls.Config) (*Client, error) {
@@ -87,6 +88,11 @@ func (c *Client) Send(ctx context.Context, line []byte) error {
 		return err
 	}
 	req.Header.Set("Content-Type", "application/x-ndjson")
+	if c.authorize != nil {
+		if err := c.authorize(time.Now()); err != nil {
+			return err
+		}
+	}
 	resp, err := c.client.Do(req)
 	if err != nil {
 		return err

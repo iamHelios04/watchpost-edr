@@ -20,6 +20,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -150,7 +151,9 @@ func TestEndpointIdentityEnrollmentAndRotation(t *testing.T) {
 		t.Fatal(err)
 	}
 	const eventID = "aa001122-7788-4999-8abc-001122334455"
+	var requests atomic.Int32
 	peer := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests.Add(1)
 		if len(r.TLS.VerifiedChains) == 0 || r.TLS.PeerCertificates[0].SerialNumber.Int64() != 107 {
 			w.WriteHeader(http.StatusUnauthorized)
 			return
@@ -179,4 +182,56 @@ func TestEndpointIdentityEnrollmentAndRotation(t *testing.T) {
 	if err := client.Send(context.Background(), line); err != nil {
 		t.Fatalf("renewed identity could not send over managed mutual TLS: %v", err)
 	}
+	trust := EndpointTrust{Directory: filepath.Join(t.TempDir(), "crls"), URI: identity, Minimum: 1, IssuerPEM: pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: ca.Raw})}
+	if err := os.Mkdir(trust.Directory, 0700); err != nil {
+		t.Fatal(err)
+	}
+	live, err := NewLiveLoopbackClient(peer.URL+"/events", &tls.Config{RootCAs: roots, Certificates: []tls.Certificate{pair}}, policy, trust)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer live.Close()
+	deny := func() {
+		t.Helper()
+		n := requests.Load()
+		if live.Send(context.Background(), line) == nil || requests.Load() != n {
+			t.Fatal("unauthorized delivery reached receiver")
+		}
+	}
+	deny()
+	current := pem.EncodeToMemory(&pem.Block{Type: "X509 CRL", Bytes: crl})
+	if err := ImportRevocations(trust.Directory, trust.IssuerPEM, current, now); err != nil {
+		t.Fatal(err)
+	}
+	if err := live.Send(context.Background(), line); err != nil {
+		t.Fatal(err)
+	}
+	revoked, err := x509.CreateRevocationList(rand.Reader, &x509.RevocationList{
+		Number: big.NewInt(2), ThisUpdate: now.Add(-time.Second), NextUpdate: now.Add(time.Minute),
+		RevokedCertificateEntries: []x509.RevocationListEntry{{SerialNumber: pair.Leaf.SerialNumber, RevocationTime: now.Add(-time.Second)}},
+	}, ca, signer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := ImportRevocations(trust.Directory, trust.IssuerPEM, pem.EncodeToMemory(&pem.Block{Type: "X509 CRL", Bytes: revoked}), now); err != nil {
+		t.Fatal(err)
+	}
+	deny()
+	path := filepath.Join(trust.Directory, "current.crl")
+	if err := os.WriteFile(path, current, 0600); err != nil {
+		t.Fatal(err)
+	}
+	deny()
+	if err := os.WriteFile(path, []byte("broken"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	deny()
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("/dev/null", path); err != nil {
+		t.Fatal(err)
+	}
+	deny()
+
 }
