@@ -72,3 +72,4 @@
 - Added an independent, unprivileged durable-unit heartbeat check and inactive systemd timer to lab packages.
 - Added signed configuration key delegation, rotation and suspension with persistent revision checks and bounded sequence ranges.
 - Extended clone and termination controls and added minimal execution identity to opt-in durable ancestry collection.
+- Added mixed encrypted queue and mutual-TLS outage regression with synchronized receiver storage, incorrect receipt handling and duplicate reconciliation.

@@ -127,3 +127,7 @@ Run `go test -race ./internal/labconfig ./cmd/agent` and `python3 -B tests/integ
 The unprivileged C fixture compiled with warnings as errors. clone3, CLONE_VFORK and shared file table and filesystem context children each agreed with the independently waited PID, parent and exit code 19. Controlled exits 127 and 255 and SIGALRM and SIGUSR2 matched wait results. Guest linux_lifecycle.py --extended-only must still compare these results with captured identities, ordering, duplicates, loss and exit status. No new sensor acceptance credit.
 
 Run the isolated guest mixed delivery fixture on the new exec object. Require one entity per controlled child across all operations, distinct child identities, parent PID matching the launcher and one parent entity across creation and execution. Reject names, paths or credentials in these process records. Repeat the original exec checks on the changed object before accepting it.
+
+### Local mixed TLS delivery
+
+Run `go test -race -count=1 ./internal/delivery` for the short fixture. For the minute exercise build `go test -c -o build/delivery.test ./internal/delivery` and run `GOMAXPROCS=1 HELIOS_MIXED_MINUTE=1 /usr/bin/time -v build/delivery.test -test.timeout=100s -test.v -test.run '^TestMixedLoopbackRecovery$'`. Require the initial third to remain queued through HTTP 503, a retry after lost receipt and after an incorrect digest, exact byte equality for every unique ID on disk, matching verified and retired counts, and zero pending. The test receiver is temporary, loopback only, and accepts synthetic data.
