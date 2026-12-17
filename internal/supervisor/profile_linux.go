@@ -1,0 +1,80 @@
+//go:build linux
+
+package supervisor
+
+import (
+	"errors"
+	"os"
+	"slices"
+	"strconv"
+	"strings"
+	"syscall"
+
+	"golang.org/x/sys/unix"
+	"helios.local/edr/schema/events"
+)
+
+// DurableProfile is configured by the local service owner. Lifecycle observes
+// process events host-wide. All non-process activity requires an exact scope.
+type DurableProfile struct {
+	Lifecycle   bool
+	MixedCgroup string
+}
+
+type captureScope struct {
+	args     []string
+	types    []string
+	cgroupID string
+}
+
+func (p DurableProfile) resolve() (captureScope, error) {
+	var id string
+	if p.MixedCgroup != "" {
+		suffix, ok := strings.CutPrefix(p.MixedCgroup, "helios-lab-")
+		if !ok || !events.ValidUUID(suffix) {
+			return captureScope{}, errors.New("expected dedicated lab cgroup")
+		}
+		file, err := os.Open("/sys/fs/cgroup/" + p.MixedCgroup)
+		if err != nil {
+			return captureScope{}, err
+		}
+		info, err := file.Stat()
+		var fs unix.Statfs_t
+		if err = errors.Join(err, unix.Fstatfs(int(file.Fd()), &fs), file.Close()); err != nil {
+			return captureScope{}, err
+		}
+		st, ok := info.Sys().(*syscall.Stat_t)
+		if !ok || !info.IsDir() || st.Ino == 0 || fs.Type != unix.CGROUP2_SUPER_MAGIC {
+			return captureScope{}, errors.New("invalid durable cgroup")
+		}
+		id = strconv.FormatUint(st.Ino, 10)
+	}
+	return p.scope(id), nil
+}
+
+func (p DurableProfile) scope(id string) captureScope {
+	s := captureScope{types: []string{"process.exec"}, cgroupID: id}
+	if p.Lifecycle {
+		s.args = append(s.args, "-process-lifecycle")
+		s.types = append(s.types, "process.create", "process.exit")
+	}
+	if id != "" {
+		name := p.MixedCgroup
+		s.args = append(s.args, "-file-cgroup", name, "-file-io", "-network-cgroup", name, "-network-results", "-credential-cgroup", name, "-memory-cgroup", name, "-ipc-cgroup", name, "-pipe-cgroup", name)
+		s.types = append(s.types, "file.open", "file.read", "file.write", "network.connect", "network.connect_result", "process.credential_commit", "memory.protect", "ipc.socketpair", "ipc.pipe")
+	}
+	return s
+}
+
+func (s captureScope) allows(e events.Event) bool {
+	if e.Type == "process.exec" {
+		return true
+	}
+	if !slices.Contains(s.types, e.Type) {
+		return false
+	}
+	if e.Type == "process.create" || e.Type == "process.exit" {
+		return true
+	}
+	return s.cgroupID != "" && e.Extensions.Linux.CgroupID == s.cgroupID
+}

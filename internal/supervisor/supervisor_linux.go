@@ -12,6 +12,7 @@ import (
 	"net"
 	"os"
 	"os/exec"
+	"slices"
 	"strconv"
 	"sync/atomic"
 	"syscall"
@@ -58,6 +59,7 @@ type DurableSink interface {
 }
 
 type durableSession struct {
+	scope         captureScope
 	expiry        time.Time
 	sink          DurableSink
 	recovered     int
@@ -96,12 +98,16 @@ func Run(ctx context.Context, executable *os.File, endpoint string, duration tim
 
 // RunDurable runs one signed session without periodic observation gaps.
 // Only complete records synced by the sink count toward the durable receipt.
-func RunDurable(ctx context.Context, executable *os.File, endpoint string, expiry time.Time, sink DurableSink, recovered int, pauseRecovery bool, notify func(string) error) (Result, error) {
+func RunDurable(ctx context.Context, executable *os.File, endpoint string, expiry time.Time, sink DurableSink, recovered int, pauseRecovery bool, profile DurableProfile, notify func(string) error) (Result, error) {
 	if !events.ValidUUID(endpoint) || time.Until(expiry) < 2*time.Second || sink == nil {
 		return Result{}, errors.New("invalid durable supervision configuration")
 	}
+	scope, err := profile.resolve()
+	if err != nil {
+		return Result{}, err
+	}
 	result, err := once(ctx, executable, endpoint, time.Until(expiry), true, true, notify,
-		&durableSession{expiry: expiry, sink: sink, recovered: recovered, pauseRecovery: pauseRecovery})
+		&durableSession{scope: scope, expiry: expiry, sink: sink, recovered: recovered, pauseRecovery: pauseRecovery})
 	result.Attempts = 1
 	return result, err
 }
@@ -119,6 +125,7 @@ func once(ctx context.Context, executable *os.File, endpoint string, duration ti
 	args := []string{"-endpoint-id", endpoint, "-duration", duration.String(), "-health-interval", "1s"}
 	if durable != nil {
 		args = []string{"-endpoint-id", endpoint, "-service-expiry", strconv.FormatInt(deadline.Unix(), 10), "-health-interval", "1s"}
+		args = append(args, durable.scope.args...)
 	}
 	if dropCapabilities {
 		args = append(args, "-drop-capabilities")
@@ -304,6 +311,10 @@ func once(ctx context.Context, executable *os.File, endpoint string, duration ti
 					cancel()
 					return result, errors.New("collector did not reach readiness")
 				}
+				if durable != nil && len(durable.scope.types) > 0 && !slices.Equal(h.Profiles, durable.scope.types) {
+					cancel()
+					return result, errors.New("collector readiness profile mismatch")
+				}
 				session = h.SessionID
 				ready <- session
 				if !stopping {
@@ -406,7 +417,7 @@ func observe(ctx context.Context, pipe io.Reader, endpoint string, ready <-chan 
 			return result
 		}
 		e, err := events.ParseLine(line)
-		if err != nil || e.Host.EndpointID != endpoint || e.Type != "process.exec" ||
+		if err != nil || e.Host.EndpointID != endpoint || (durable == nil && e.Type != "process.exec") || (durable != nil && !durable.scope.allows(e)) ||
 			(result.session != "" && e.SessionID != result.session) {
 			result.err = errors.New("unexpected supervised event")
 			return result

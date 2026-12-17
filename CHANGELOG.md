@@ -61,3 +61,5 @@
 - Added a reproducible private Debian lab package and non-root signature and package transaction regression.
 
 - Added the opt-in network return profile and local due-renewal command.
+
+- Added mixed durable collection options with readiness, endpoint, session, type and cgroup checks. Added the local replay test and prepared the guest mixed delivery fixture.

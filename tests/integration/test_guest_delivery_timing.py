@@ -45,3 +45,18 @@ class DeliveryTiming(TestCase):
         gap, summary = map(json.loads, output.getvalue().splitlines())
         self.assertEqual(gap["guest_sample_gap_ms"], 39000)
         self.assertEqual(summary, {"guest_gaps_over_1s": 1, "max_guest_sample_interval_ms": 39000})
+
+    def test_mixed_witness_requires_both_children_and_scope(self):
+        records = {}
+        for pid in (31, 32):
+            for kind in ("process.create", "process.exec", "process.exit", "file.open", "file.read",
+                         "file.write", "network.connect", "ipc.pipe", "ipc.socketpair"):
+                records[(pid, kind)] = json.dumps({"type": kind, "process": {"pid": pid},
+                                                  "file": {"inode": "81"},
+                                                  "extensions": {"linux": {"cgroup_id": "42"}}})
+        delivery.verify_mixed(records, [31, 32], "81", "42")
+        with self.assertRaises(AssertionError):
+            delivery.verify_mixed(records, [31, 32], "81", "43")
+        del records[(32, "file.write")]
+        with self.assertRaises(AssertionError):
+            delivery.verify_mixed(records, [31, 32], "81", "42")

@@ -111,3 +111,5 @@ Run `python3 -B -m unittest discover -s tests/integration -p test_guest_delivery
 Check the optional guest `--limited-cpu` profile against the same continuity, watchdog, duplicate and 10-second live catch-up gates. Verify the observed CPU mask. Report any additional recovery interval separately as a failed test.
 
 Use HELIOS_TEST_BTF=/sys/kernel/btf/vmlinux go test -count=1 -run TestOfflineCORE -v ./sensors/linux/loader for offline CO-RE checks. Run linux_credentials.py on the authorized guest for schema 0.14 and compare both snapshots. Recheck the managed service with a dedicated endpoint CA and successive CRLs. The unprivileged TestPersistentConfigFloor and TestEndpointIdentityEnrollmentAndRotation tests cover local configuration and revocation.
+
+Run HELIOS_LOCAL_MIXED=1 go test -count=1 -run TestMixedDurability -v ./internal/supervisor for 1,500 synthetic records and encrypted replay. Use the separate guest mixed test before interpreting this as live sensor coverage.

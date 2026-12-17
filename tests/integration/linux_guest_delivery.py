@@ -191,7 +191,58 @@ def launches(total, interval, check_service=None):
     return pids
 
 
-def exercise(endpoint, total, watchdog_regression, limited_cpu):
+def mixed_launch(scope, sample):
+    # Move only the isolated child after Python has loaded its modules.
+    program = """
+import os, socket, sys
+with open(sys.argv[1], "w") as out:
+    out.write(str(os.getpid()))
+fd = os.open(sys.argv[2], os.O_RDWR)
+assert os.read(fd, 1) == b"x" and os.write(fd, b"x") == 1
+os.close(fd)
+a, b = socket.socketpair()
+a.close()
+b.close()
+for fd in os.pipe():
+    os.close(fd)
+with socket.socket() as client:
+    client.connect(("127.0.0.1", int(sys.argv[3])))
+"""
+    with socket.socket() as listener:
+        listener.bind(("127.0.0.1", 0))
+        listener.listen(1)
+        listener.settimeout(3)
+        with subprocess.Popen([sys.executable, "-I", "-S", "-c", program, scope / "cgroup.procs",
+                               sample, str(listener.getsockname()[1])]) as proc:
+            try:
+                assert proc.wait(timeout=6) == 0
+                listener.accept()[0].close()
+                return proc.pid
+            finally:
+                if proc.poll() is None:
+                    proc.kill()
+
+
+def verify_mixed(records, pids, inode, scope_id):
+    expected = Counter({"process.create": 1, "process.exec": 1, "process.exit": 1,
+                        "file.open": 1, "file.read": 1, "file.write": 1,
+                        "network.connect": 1, "ipc.pipe": 1, "ipc.socketpair": 1})
+    counts = {pid: Counter() for pid in pids}
+    for body in records.values():
+        event = json.loads(body)
+        pid = event["process"]["pid"]
+        if pid not in counts:
+            continue
+        kind = event["type"]
+        if kind.startswith("file.") and event["file"]["inode"] != inode:
+            continue
+        if not kind.startswith("process."):
+            assert event["extensions"]["linux"]["cgroup_id"] == scope_id
+        counts[pid][kind] += 1
+    assert len(counts) == 2 and all(count == expected for count in counts.values())
+
+
+def exercise(endpoint, total, watchdog_regression, limited_cpu, mixed):
     long_run = total >= 18000
     import linux_guest_service as fixture
 
@@ -220,6 +271,10 @@ def exercise(endpoint, total, watchdog_regression, limited_cpu):
         shutil.copyfile(__file__, server_program)
         server_program.chmod(0o755)
         make_identity(private, dbdir, endpoint, receiver_user.pw_gid)
+        scope = Path("/sys/fs/cgroup") / ("helios-lab-" + endpoint)
+        created_scope = False
+        sample = private / "sample"
+        mixed_pids = []
         service = None
         child = None
         dropin = Path("/etc/systemd/system") / (unit + ".d")
@@ -248,6 +303,12 @@ def exercise(endpoint, total, watchdog_regression, limited_cpu):
                 return reader.execute(sql).fetchall()
 
         try:
+            extra = ""
+            if mixed:
+                scope.mkdir()
+                created_scope = True
+                sample.write_bytes(b"xx")
+                extra = f"-durable-lifecycle -durable-mixed-cgroup {scope.name} "
             fixture.install(endpoint, stage, True, release_seconds=4 * 3600, state_dir=private)
             service = unit
             fixture.run("systemctl", "stop", unit)
@@ -258,7 +319,7 @@ def exercise(endpoint, total, watchdog_regression, limited_cpu):
             config.write_text(
                 "[Service]\nRestrictAddressFamilies=AF_INET\nIPAddressDeny=any\nIPAddressAllow=localhost\n"
                 f"{cpu_settings}TimeoutStartSec=120s\nWatchdogSec=25s\nExecStart=\n"
-                f"{command} -spool-max-records 50000 -spool-max-bytes 268435456 -spool-reserve-bytes 536870912"
+                f"{command} {extra}-spool-max-records 50000 -spool-max-bytes 268435456 -spool-reserve-bytes 536870912"
                 f" -lab-pause-recovery -deliver-to https://127.0.0.1:{port}/events {operation}\n"
                 + "".join(f"LoadCredential=delivery-{label}.pem:{private / source}\n"
                           for label, source in (("ca", "ca.pem"), ("cert", "client.pem"), ("key", "client.key")))
@@ -286,6 +347,8 @@ def exercise(endpoint, total, watchdog_regression, limited_cpu):
                 same_invocation()
 
             started = time.monotonic()
+            if mixed:
+                mixed_pids.append(mixed_launch(scope, sample))
             pids = launches(total, 0.2, same_invocation if long_run else None)
             offline_seconds = time.monotonic() - started
             same_invocation()
@@ -302,6 +365,8 @@ def exercise(endpoint, total, watchdog_regression, limited_cpu):
             [(interrupted,)] = read_db("SELECT id FROM events")
             assert interrupted in backlog and interrupted in queued()
             child = start_receiver("normal")
+            if mixed:
+                mixed_pids.append(mixed_launch(scope, sample))
             recovery_pids = launches(20, 0.15)
             def drained():
                 # Avoid materializing the whole queue on every poll during replay.
@@ -324,7 +389,7 @@ def exercise(endpoint, total, watchdog_regression, limited_cpu):
             if late or not unchanged:
                 # Preserve aggregate evidence before cleanup. Always fail the continuity gate.
                 received = dict(read_db("SELECT id, body FROM events"))
-                counts = Counter(json.loads(body)["process"]["pid"] for body in received.values())
+                counts = Counter(e["process"]["pid"] for e in map(json.loads, received.values()) if e["type"] == "process.exec")
                 print(json.dumps({"same_service_invocation": unchanged, "receiver_unique_records": len(received),
                                   "missing_offline_ids": len(backlog - received.keys()),
                                   "controlled_pid_mismatches": sum(counts[pid] != 1 for pid in pids | recovery_pids)}),
@@ -335,8 +400,10 @@ def exercise(endpoint, total, watchdog_regression, limited_cpu):
             fixture.run("systemctl", "stop", unit)
             fixture.check_bpf_cleanup(owned)
             records = dict(read_db("SELECT id, body FROM events"))
-            stored_pids = Counter(json.loads(body)["process"]["pid"] for body in records.values())
+            stored_pids = Counter(e["process"]["pid"] for e in map(json.loads, records.values()) if e["type"] == "process.exec")
             assert all(stored_pids[pid] == 1 for pid in pids | recovery_pids)
+            if mixed:
+                verify_mixed(records, mixed_pids, str(sample.stat().st_ino), str(scope.stat().st_ino))
             assert backlog <= records.keys()
             duplicate_ids = {row[0] for row in read_db("SELECT id FROM duplicates")}
             assert interrupted in duplicate_ids
@@ -361,7 +428,7 @@ def exercise(endpoint, total, watchdog_regression, limited_cpu):
             assert durability["kernel"]["reservation_failures"] == durability["kernel"]["discarded"] == 0
             if watchdog_regression:
                 assert durability["health_gaps"] == 1
-            print(json.dumps({"offline_controlled_execs": total, "recovery_controlled_execs": len(recovery_pids),
+            print(json.dumps({"mixed_children": len(mixed_pids), "offline_controlled_execs": total, "recovery_controlled_execs": len(recovery_pids),
                               "offline_spool_records": len(backlog), "offline_allocated_bytes": allocated,
                               "offline_seconds": round(offline_seconds, 2),
                               "receiver_unique_records": len(records), "lost_receipt_retried": True,
@@ -396,11 +463,15 @@ def exercise(endpoint, total, watchdog_regression, limited_cpu):
                     child.terminate()
                 child.wait(timeout=5)
                 child.stdout.close()
-            if service is not None:
-                config.unlink(missing_ok=True)
-                if dropin.exists():
-                    dropin.rmdir()
-                fixture.remove(endpoint, private, True)
+            try:
+                if service is not None:
+                    config.unlink(missing_ok=True)
+                    if dropin.exists():
+                        dropin.rmdir()
+                    fixture.remove(endpoint, private, True)
+            finally:
+                if created_scope:
+                    scope.rmdir()
 
 
 def main():
@@ -416,6 +487,7 @@ def main():
     mode.add_argument("--watchdog-regression", action="store_true")
     parser.add_argument("--limited-cpu", action="store_true",
                         help="restrict the guest service to CPUs 0 and 1 with one Go execution slot per process")
+    mode.add_argument("--mixed", action="store_true", help="short scoped mixed workload and host process lifecycle")
     args = parser.parse_args()
     def stop(signum, _frame):
         raise SystemExit(128 + signum)
@@ -426,7 +498,7 @@ def main():
     witness = threading.Thread(target=timing_witness, args=(stop_sampling,))
     witness.start()
     try:
-        exercise(args.endpoint, args.total, args.watchdog_regression, args.limited_cpu)
+        exercise(args.endpoint, args.total, args.watchdog_regression, args.limited_cpu, args.mixed)
     finally:
         stop_sampling.set()
         witness.join()

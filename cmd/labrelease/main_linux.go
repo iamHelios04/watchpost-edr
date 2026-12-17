@@ -66,6 +66,9 @@ func run(args []string) (err error) {
 	spoolRecords := flags.Int("spool-max-records", spool.DefaultRecords, "maximum queued durable events")
 	spoolBytes := flags.Int64("spool-max-bytes", spool.DefaultBytes, "maximum queued encrypted payload bytes")
 	spoolReserve := flags.Int64("spool-reserve-bytes", 0, "minimum free filesystem space before appending")
+	var profile supervisor.DurableProfile
+	flags.BoolVar(&profile.Lifecycle, "durable-lifecycle", false, "include host process creation and termination")
+	flags.StringVar(&profile.MixedCgroup, "durable-mixed-cgroup", "", "include scoped lab file, network, credential, memory and IPC activity")
 	pauseRecovery := flags.Bool("lab-pause-recovery", false, "allow fresh-health recovery after a bounded guest scheduling delay")
 	target := flags.String("deliver-to", "", "opt-in loopback HTTPS delivery for the durable service")
 	peerURI := flags.String("delivery-peer-uri", "", "managed loopback receiver URI")
@@ -92,7 +95,7 @@ func run(args []string) (err error) {
 		}
 		trust.URI = "spiffe://helios.lab/" + *endpoint
 	}
-	if ((*target != "" || customSpoolLimits || *pauseRecovery) && (*spoolDir == "" || flags.Arg(0) != "supervise")) ||
+	if ((*target != "" || profile.Lifecycle || profile.MixedCgroup != "" || customSpoolLimits || *pauseRecovery) && (*spoolDir == "" || flags.Arg(0) != "supervise")) ||
 		((*peerURI != "" || *crlFloor != 0) && (*target == "" || *peerURI == "" || *crlFloor == 0)) {
 		return errors.New("invalid delivery options")
 	}
@@ -136,7 +139,7 @@ func run(args []string) (err error) {
 				return errors.New("invalid durable service options")
 			}
 			limits := spool.Limits{Records: *spoolRecords, Bytes: *spoolBytes, ReserveBytes: *spoolReserve, Age: 7 * 24 * time.Hour}
-			return superviseDurably(ctx, execFile, *endpoint, expiry, *spoolDir, limits, *pauseRecovery, *target, *peerURI, *crlFloor, trust, notify)
+			return superviseDurably(ctx, execFile, *endpoint, expiry, *spoolDir, limits, *pauseRecovery, *target, *peerURI, *crlFloor, trust, profile, notify)
 		}
 		result, err := supervisor.Run(ctx, execFile, *endpoint, *duration, *attempts, *dropCapabilities, notify)
 		return errors.Join(err, json.NewEncoder(os.Stdout).Encode(result))
@@ -159,7 +162,7 @@ func pauseWatchdogConfigured(raw string) bool {
 	return err == nil && micros >= uint64(supervisor.MinimumPauseWatchdog/time.Microsecond)
 }
 
-func superviseDurably(ctx context.Context, executable *os.File, endpoint string, expiry time.Time, path string, limits spool.Limits, pauseRecovery bool, target, peerURI string, crlFloor uint64, trust transport.EndpointTrust, notify func(string) error) (err error) {
+func superviseDurably(ctx context.Context, executable *os.File, endpoint string, expiry time.Time, path string, limits spool.Limits, pauseRecovery bool, target, peerURI string, crlFloor uint64, trust transport.EndpointTrust, profile supervisor.DurableProfile, notify func(string) error) (err error) {
 	credentials := os.Getenv("CREDENTIALS_DIRECTORY")
 	if !filepath.IsAbs(credentials) {
 		return errors.New("systemd credential directory missing")
@@ -175,7 +178,7 @@ func superviseDurably(ctx context.Context, executable *os.File, endpoint string,
 	}
 	defer func() { err = errors.Join(err, store.Close()) }()
 	if target == "" {
-		result, err := supervisor.RunDurable(ctx, executable, endpoint, expiry, store, store.Recovered, pauseRecovery, notify)
+		result, err := supervisor.RunDurable(ctx, executable, endpoint, expiry, store, store.Recovered, pauseRecovery, profile, notify)
 		return errors.Join(err, json.NewEncoder(os.Stdout).Encode(result))
 	}
 	client, err := deliveryClient(credentials, target, peerURI, crlFloor, trust)
@@ -204,7 +207,7 @@ func superviseDurably(ctx context.Context, executable *os.File, endpoint string,
 		}
 		return nil
 	}
-	result, err := supervisor.RunDurable(ctx, executable, endpoint, expiry, drain, store.Recovered, pauseRecovery, notifyAndStart)
+	result, err := supervisor.RunDurable(ctx, executable, endpoint, expiry, drain, store.Recovered, pauseRecovery, profile, notifyAndStart)
 	stopSending()
 	var receipt delivery.Receipt
 	if finished != nil {

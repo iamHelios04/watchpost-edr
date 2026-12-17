@@ -176,3 +176,7 @@ The Linux identity CLI integration passed initial enrollment, suppression of pre
 ### M5 · opt-in stream connect return values
 
 The scoped profile can now preserve negative hook results, including refused and pending connections. Local ABI, schema, opt-in restriction and offline relocation tests passed. The guest test is prepared. Nonblocking completion, server activity, UDP and flow lifetime remain open. No score change.
+
+### M13–M16 · durable mixed handoff
+
+Added opt-in lifecycle and mixed cgroup delivery with an explicit type allowlist and service readiness checks. The local synthetic exercise matched 1,500 of 1,500 records after encrypted storage and reopen. Profile, race and Python witness tests passed. Full local build, test and vet passed. The guest mixed and sustained outage runs are deferred. No guest access or score increase for this change.
