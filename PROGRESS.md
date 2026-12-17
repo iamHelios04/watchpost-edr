@@ -143,3 +143,7 @@ Offline signed foreground delegation, replacement, suspension and sequence bound
 ### M2 · additional lifecycle controls
 
 The unprivileged C fixture compiled with warnings as errors. clone3, CLONE_VFORK and shared file table and filesystem context children each agreed with the independently waited PID, parent and exit code 19. Controlled exits 127 and 255 and SIGALRM and SIGUSR2 matched wait results. Guest linux_lifecycle.py --extended-only must still compare these results with captured identities, ordering, duplicates, loss and exit status. No new sensor acceptance credit.
+
+### M3, M13 and M15 · minimal durable execution identity
+
+Added opt-in identity correlation without execution paths, names or credentials. Two builds of the exec object matched SHA-256 9cdecdbaa3412b8c92e63111a349e4a7b0380ebfa98148644e883677803e407c. Local BTF-enabled make verify, lab builds and race tests for the loader, supervisor, configuration and agent passed. Three unprivileged guest witness tests passed including identity, parent and privacy negative cases. Updated agent SHA-256 0c30ae763009bbe5b679058019a28dc76233c87eaa259fb60b47a579a7194f14. Native attachment, mixed replay and PID reuse pending. Historical M1 evidence covers the earlier binary. Estimate unchanged.

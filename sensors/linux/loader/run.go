@@ -24,10 +24,11 @@ import (
 	"helios.local/edr/schema/events"
 )
 
-const ObjectSHA256 = "69a04ada5bbdfe837ca8f268335d59dc33d546c388371cec283249bbab603e86"
+const ObjectSHA256 = "9cdecdbaa3412b8c92e63111a349e4a7b0380ebfa98148644e883677803e407c"
 const DefaultRing = 256 * 1024
 
 type Config struct {
+	Ancestry                                 bool
 	SyscallCgroup                            string
 	EndpointID                               string
 	Details                                  bool
@@ -54,6 +55,9 @@ func (cfg Config) Run(ctx context.Context, output collector.Output, health colle
 	if !events.ValidUUID(cfg.EndpointID) || cfg.RingBytes < uint32(os.Getpagesize()) ||
 		cfg.RingBytes > DefaultRing || cfg.RingBytes&(cfg.RingBytes-1) != 0 {
 		return &StageError{"configuration", errors.New("invalid endpoint UUID or ring capacity")}
+	}
+	if cfg.Ancestry && (!cfg.Lifecycle || cfg.Details) {
+		return &StageError{"configuration", errors.New("ancestry requires lifecycle and excludes detailed exec")}
 	}
 	if cfg.NetworkResults && cfg.NetworkCgroup == "" {
 		return &StageError{"configuration", errors.New("network results require an explicit cgroup")}
@@ -120,7 +124,7 @@ func (cfg Config) Run(ctx context.Context, output collector.Output, health colle
 	if err != nil {
 		return &StageError{"sensor_version", err}
 	}
-	p := profile{syscallCgroup: syscallCgroup, activityScopes: activity, details: cfg.Details, lifecycle: cfg.Lifecycle, fileCgroup: fileCgroup, fileIO: cfg.FileIO, networkCgroup: networkCgroup, networkResults: cfg.NetworkResults, credentialCgroup: credentialCgroup, memoryCgroup: memoryCgroup, endpoint: cfg.EndpointID, session: session, sensor: version}
+	p := profile{ancestry: cfg.Ancestry, syscallCgroup: syscallCgroup, activityScopes: activity, details: cfg.Details, lifecycle: cfg.Lifecycle, fileCgroup: fileCgroup, fileIO: cfg.FileIO, networkCgroup: networkCgroup, networkResults: cfg.NetworkResults, credentialCgroup: credentialCgroup, memoryCgroup: memoryCgroup, endpoint: cfg.EndpointID, session: session, sensor: version}
 	if syscallCgroup != 0 || cfg.Details || cfg.Lifecycle || fileCgroup != 0 || networkCgroup != 0 || credentialCgroup != 0 || memoryCgroup != 0 || activity != (activityScopes{}) {
 		boot, err := readSmall("/proc/sys/kernel/random/boot_id", 128)
 		p.boot = strings.TrimSpace(boot)
@@ -138,6 +142,11 @@ func (cfg Config) Run(ctx context.Context, output collector.Output, health colle
 	spec, err := loadExec()
 	if err != nil {
 		return &StageError{"object", err}
+	}
+	if cfg.Ancestry {
+		if err := spec.Variables[execVarAncestry].Set(uint32(1)); err != nil {
+			return &StageError{"object_config", err}
+		}
 	}
 	if cfg.Details {
 		if err := spec.Variables[execVarDetails].Set(uint32(1)); err != nil {

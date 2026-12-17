@@ -10,3 +10,7 @@ The group leader's boot-relative start time and host TGID provide the same proce
 Target BTF must expose both verified hook signatures. The loader sets up object maps before attaching and unwinds partial lifecycle startup before returning a failure. New events share the reader, output, bounded shutdown and optional latency measurement. Thread-only callbacks do not count as process hook hits. A required process-identity read failure increments native discarded, independently of ring reservation failure. Terminal reconciliation includes this new counter.
 
 The lifecycle option observes bounded host-wide PID, PPID and pseudonymous process identity. It collects no new path, command argument, environment, credential or file data. It enables no response actions.
+
+### Minimal execution ancestry
+
+Use `-process-lifecycle -process-ancestry` or signed settings lifecycle and ancestry together. The durable equivalent is `-durable-lifecycle -durable-ancestry`. The optional mode includes process and real-parent identity on execution using schema 0.4, without reading filename, comm or credentials. Detailed exec and minimal ancestry are mutually exclusive. The supervisor rejects unexpected detailed exec fields. The mixed guest witness requires consistent identities across capture and replay and independently compares parent PID. History after retention or a collection gap is still incomplete.

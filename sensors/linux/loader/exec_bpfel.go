@@ -28,6 +28,7 @@ const (
 	execMapCounters     = "counters"
 	execMapEvents       = "events"
 	execProgObserveExec = "observe_exec"
+	execVarAncestry     = "ancestry"
 	execVarDetails      = "details"
 )
 
@@ -88,7 +89,8 @@ type execMapSpecs struct {
 //
 // It can be passed ebpf.CollectionSpec.Assign.
 type execVariableSpecs struct {
-	Details *ebpf.VariableSpec `ebpf:"details"`
+	Ancestry *ebpf.VariableSpec `ebpf:"ancestry"`
+	Details  *ebpf.VariableSpec `ebpf:"details"`
 }
 
 // execObjects contains all objects after they have been loaded into the kernel.
@@ -126,7 +128,8 @@ func (m *execMaps) Close() error {
 //
 // It can be passed to loadExecObjects or ebpf.CollectionSpec.LoadAndAssign.
 type execVariables struct {
-	Details *ebpf.Variable `ebpf:"details"`
+	Ancestry *ebpf.Variable `ebpf:"ancestry"`
+	Details  *ebpf.Variable `ebpf:"details"`
 }
 
 // execPrograms contains all programs after they have been loaded into the kernel.

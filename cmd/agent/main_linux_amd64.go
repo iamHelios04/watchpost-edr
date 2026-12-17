@@ -49,6 +49,7 @@ func run(args []string) int {
 	details := flags.Bool("process-details", false, "collect host-wide process details in the isolated lab")
 	duration := flags.Duration("duration", 60*time.Second, "bounded lab run duration")
 	serviceExpiry := flags.Int64("service-expiry", 0, "signed release expiry provided by the lab supervisor")
+	ancestry := flags.Bool("process-ancestry", false, "add minimal exec identity and parent to lifecycle observations")
 	lifecycle := flags.Bool("process-lifecycle", false, "observe process creation and group termination in the lab")
 	syscalls := flags.String("syscall-cgroup", "", "observe selected syscall results in this lab cgroup")
 	fileCgroup := flags.String("file-cgroup", "", "observe regular-file opens in this relative lab cgroup")
@@ -79,7 +80,7 @@ func run(args []string) int {
 		return 2
 	}
 	cfg := loader.Config{
-		EndpointID: *endpoint, SyscallCgroup: *syscalls, Details: *details, RingBytes: uint32(*ring), MeasureLatency: *measure, Lifecycle: *lifecycle, FileCgroup: *fileCgroup, FileIO: *fileIO, NetworkCgroup: *networkCgroup, NetworkResults: *networkResults, CredentialCgroup: *credentialCgroup, MemoryCgroup: *memoryCgroup, IPCCgroup: *ipc, NamespaceCgroup: *namespaces, ModuleCgroup: *modules, NetNSCgroup: *netNS, PipeCgroup: *pipes, QueueDepth: *queue, HealthInterval: *interval,
+		EndpointID: *endpoint, Ancestry: *ancestry, SyscallCgroup: *syscalls, Details: *details, RingBytes: uint32(*ring), MeasureLatency: *measure, Lifecycle: *lifecycle, FileCgroup: *fileCgroup, FileIO: *fileIO, NetworkCgroup: *networkCgroup, NetworkResults: *networkResults, CredentialCgroup: *credentialCgroup, MemoryCgroup: *memoryCgroup, IPCCgroup: *ipc, NamespaceCgroup: *namespaces, ModuleCgroup: *modules, NetNSCgroup: *netNS, PipeCgroup: *pipes, QueueDepth: *queue, HealthInterval: *interval,
 	}
 	now := time.Now()
 	deadline := now.Add(*duration)

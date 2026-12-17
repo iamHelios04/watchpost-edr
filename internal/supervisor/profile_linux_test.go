@@ -152,3 +152,22 @@ func TestDurableSyscallScope(t *testing.T) {
 		t.Fatal("scope escape")
 	}
 }
+
+func TestDurableAncestry(t *testing.T) {
+	if _, err := (DurableProfile{Ancestry: true}).resolve(); err == nil {
+		t.Fatal("missing lifecycle")
+	}
+	s, err := (DurableProfile{Ancestry: true, Lifecycle: true}).resolve()
+	if err != nil {
+		t.Fatal(err)
+	}
+	e := events.Event{Type: "process.exec", SchemaVersion: events.AncestryVersion}
+	e.Process.EntityID = "entity"
+	if !s.allows(e) || (captureScope{}).allows(e) {
+		t.Fatal("unrequested identity")
+	}
+	e.Process.Name = "sensitive"
+	if s.allows(e) {
+		t.Fatal("unrequested name")
+	}
+}

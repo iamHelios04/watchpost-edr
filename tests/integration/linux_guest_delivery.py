@@ -228,6 +228,8 @@ def verify_mixed(records, pids, inode, scope_id):
                         "file.open": 1, "file.read": 1, "file.write": 1,
                         "network.connect": 1, "ipc.pipe": 1, "ipc.socketpair": 1})
     counts = {pid: Counter() for pid in pids}
+    entities = {pid: set() for pid in pids}
+    parents = {pid: set() for pid in pids}
     for body in records.values():
         event = json.loads(body)
         pid = event["process"]["pid"]
@@ -238,7 +240,17 @@ def verify_mixed(records, pids, inode, scope_id):
             continue
         if not kind.startswith("process."):
             assert event["extensions"]["linux"]["cgroup_id"] == scope_id
+        process = event["process"]
+        assert process.get("entity_id")
+        entities[pid].add(process["entity_id"])
+        if kind in ("process.create", "process.exec"):
+            assert process["ppid"] == os.getpid() and process["parent_entity_id"]
+            parents[pid].add(process["parent_entity_id"])
+            assert "name" not in process and "exec_filename" not in process and "user" not in event
         counts[pid][kind] += 1
+    assert all(len(keys) == 1 for keys in entities.values())
+    assert len(set().union(*entities.values())) == len(pids)
+    assert len(set().union(*parents.values())) == 1
     assert len(counts) == 2 and all(count == expected for count in counts.values())
 
 
@@ -308,7 +320,7 @@ def exercise(endpoint, total, watchdog_regression, limited_cpu, mixed):
                 scope.mkdir()
                 created_scope = True
                 sample.write_bytes(b"xx")
-                extra = f"-durable-latency -durable-lifecycle -durable-mixed-cgroup {scope.name} "
+                extra = f"-durable-latency -durable-lifecycle -durable-ancestry -durable-mixed-cgroup {scope.name} "
             fixture.install(endpoint, stage, True, release_seconds=4 * 3600, state_dir=private)
             service = unit
             fixture.run("systemctl", "stop", unit)

@@ -17,6 +17,7 @@ import (
 // DurableProfile is configured by the local service owner. Lifecycle observes
 // process events host-wide. All non-process activity requires an exact scope.
 type DurableProfile struct {
+	Ancestry       bool
 	Syscalls       bool
 	Lifecycle      bool
 	MeasureLatency bool
@@ -24,6 +25,7 @@ type DurableProfile struct {
 }
 
 type captureScope struct {
+	ancestry bool
 	args     []string
 	types    []string
 	cgroupID string
@@ -31,6 +33,9 @@ type captureScope struct {
 }
 
 func (p DurableProfile) resolve() (captureScope, error) {
+	if p.Ancestry && !p.Lifecycle {
+		return captureScope{}, errors.New("ancestry requires lifecycle")
+	}
 	if p.Syscalls && p.MixedCgroup == "" {
 		return captureScope{}, errors.New("syscall results require a mixed cgroup")
 	}
@@ -59,7 +64,7 @@ func (p DurableProfile) resolve() (captureScope, error) {
 }
 
 func (p DurableProfile) scope(id string) captureScope {
-	s := captureScope{types: []string{"process.exec"}, cgroupID: id}
+	s := captureScope{ancestry: p.Ancestry, types: []string{"process.exec"}, cgroupID: id}
 	if p.MeasureLatency {
 		s.measure = true
 		s.args = append(s.args, "-measure-latency")
@@ -67,6 +72,9 @@ func (p DurableProfile) scope(id string) captureScope {
 	if p.Syscalls && id != "" {
 		s.args = append(s.args, "-syscall-cgroup", p.MixedCgroup)
 		s.types = append(s.types, "system.syscall_result")
+	}
+	if p.Ancestry {
+		s.args = append(s.args, "-process-ancestry")
 	}
 	if p.Lifecycle {
 		s.args = append(s.args, "-process-lifecycle")
@@ -82,7 +90,13 @@ func (p DurableProfile) scope(id string) captureScope {
 
 func (s captureScope) allows(e events.Event) bool {
 	if e.Type == "process.exec" {
-		return true
+		if e.User != nil || e.Process.Name != "" || e.Process.ExecFilename != "" {
+			return false
+		}
+		if s.ancestry {
+			return e.SchemaVersion == events.AncestryVersion
+		}
+		return e.Process.EntityID == "" && e.Process.ParentEntityID == "" && e.Process.PPID == nil
 	}
 	if !slices.Contains(s.types, e.Type) {
 		return false

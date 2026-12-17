@@ -1,5 +1,6 @@
 """Unprivileged timing regression checks for the disposable guest fixture."""
 import io
+import os
 import json
 from contextlib import redirect_stdout
 from unittest import TestCase, mock
@@ -51,12 +52,22 @@ class DeliveryTiming(TestCase):
         for pid in (31, 32):
             for kind in ("process.create", "process.exec", "process.exit", "file.open", "file.read",
                          "file.write", "network.connect", "ipc.pipe", "ipc.socketpair"):
-                records[(pid, kind)] = json.dumps({"type": kind, "process": {"pid": pid},
+                records[(pid, kind)] = json.dumps({"type": kind, "process": {"pid": pid, "entity_id": str(pid),
+                                                               "parent_entity_id": "parent", "ppid": os.getpid()},
                                                   "file": {"inode": "81"},
                                                   "extensions": {"linux": {"cgroup_id": "42"}}})
         delivery.verify_mixed(records, [31, 32], "81", "42")
         with self.assertRaises(AssertionError):
             delivery.verify_mixed(records, [31, 32], "81", "43")
+        key = (31, "process.exec")
+        original = records[key]
+        for field, value in (("entity_id", "reused"), ("parent_entity_id", "other"), ("name", "unexpected")):
+            changed = json.loads(original)
+            changed["process"][field] = value
+            records[key] = json.dumps(changed)
+            with self.assertRaises(AssertionError):
+                delivery.verify_mixed(records, [31, 32], "81", "42")
+        records[key] = original
         del records[(32, "file.write")]
         with self.assertRaises(AssertionError):
             delivery.verify_mixed(records, [31, 32], "81", "42")

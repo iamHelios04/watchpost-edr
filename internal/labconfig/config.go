@@ -20,6 +20,7 @@ type Envelope struct {
 }
 
 type Settings struct {
+	Ancestry        bool   `json:"ancestry,omitempty"`
 	Syscalls        string `json:"syscalls,omitempty"`
 	Version         int    `json:"version"`
 	Endpoint        string `json:"endpoint"`
@@ -62,7 +63,7 @@ func Verify(data, public []byte, endpoint, audience string, minimum uint64, now 
 		return Settings{}, errors.New("invalid signed configuration")
 	}
 	var s Settings
-	if !canonical(envelope.Payload, &s) || s.Version != 1 || !events.ValidUUID(endpoint) ||
+	if !canonical(envelope.Payload, &s) || s.Version != 1 || s.Ancestry && (!s.Lifecycle || s.Details) || !events.ValidUUID(endpoint) ||
 		s.Endpoint != endpoint || s.Audience != audience || minimum == 0 || s.Sequence < minimum ||
 		s.NotBefore <= 0 || s.NotBefore > now.Unix() || s.Expires <= now.Unix() ||
 		s.Expires-s.NotBefore > 900 || s.DurationSeconds < 1 || s.DurationSeconds > 120 || s.RingBytes == 0 ||

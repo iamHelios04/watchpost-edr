@@ -632,3 +632,51 @@ func TestNetworkReturnClassification(t *testing.T) {
 		}
 	}
 }
+
+func TestMinimalAncestry(t *testing.T) {
+	p := testProfile(false)
+	p.ancestry, p.lifecycle = true, true
+	b := append(minimalRecord(), make([]byte, 8)...)
+	le := binary.LittleEndian
+	le.PutUint16(b[32:], 2)
+	le.PutUint16(b[34:], recordSize)
+	le.PutUint64(b[8:], 100)
+	le.PutUint32(b[20:], 17)
+	le.PutUint64(b[248:], 50)
+	le.PutUint32(b[36:], hasParent|hasStart|hasParentStart)
+	decodeOne := func(raw []byte) events.Event {
+		t.Helper()
+		e, missing, _, err := p.decodeAndNormalize(raw, time.Now(), bytes.NewReader(make([]byte, 16)))
+		if err != nil || missing != 0 {
+			t.Fatal(err, missing)
+		}
+		if _, err = e.Line(); err != nil {
+			t.Fatal(err)
+		}
+		return e
+	}
+	exec := decodeOne(b)
+	if exec.Process.EntityID == "" || exec.Process.ParentEntityID == "" || *exec.Process.PPID != 17 || exec.User != nil || exec.Process.Name != "" || exec.Process.ExecFilename != "" || exec.FieldStatus["process.exec_filename"] != "redacted" {
+		t.Fatal(exec)
+	}
+	create := bytes.Clone(b)
+	le.PutUint32(create[36:], hasParent|hasStart|hasParentStart|processCreation)
+	child := decodeOne(create)
+	if child.Process.EntityID != exec.Process.EntityID || child.Process.ParentEntityID != exec.Process.ParentEntityID {
+		t.Fatal("identity mismatch")
+	}
+	for _, idx := range []int{24, 40, 56, 247} {
+		bad := bytes.Clone(b)
+		bad[idx] = 65
+		if _, _, _, err := p.decodeAndNormalize(bad, time.Now(), bytes.NewReader(make([]byte, 16))); err == nil {
+			t.Fatal("unexpected detail", idx)
+		}
+	}
+	if _, _, _, err := p.decodeAndNormalize(nil, time.Now(), nil); err == nil {
+		t.Fatal("empty sample")
+	}
+	p.ancestry = false
+	if _, _, _, err := p.decodeAndNormalize(b, time.Now(), nil); err == nil {
+		t.Fatal("unrequested identity")
+	}
+}

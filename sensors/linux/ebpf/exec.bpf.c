@@ -21,6 +21,7 @@ struct cred {
 #include "process_record.h"
 
 const volatile __u32 details = 0;
+const volatile __u32 ancestry = 0;
 
 static __always_inline void read_task(struct exec_record *record)
 {
@@ -30,16 +31,18 @@ static __always_inline void read_task(struct exec_record *record)
 	__u32 uid = 0, gid = 0;
 
 	read_parent(record, task);
+	if (!BPF_CORE_READ_INTO(&start, task, start_boottime) && start) {
+		record->start_boottime_ns = start;
+		record->flags |= HAS_START;
+	}
+	if (!details)
+		return;
 	if (!BPF_CORE_READ_INTO(&creds, task, real_cred) && creds &&
 	    !BPF_CORE_READ_INTO(&uid, creds, uid.val) &&
 	    !BPF_CORE_READ_INTO(&gid, creds, gid.val)) {
 		record->uid = uid;
 		record->gid = gid;
 		record->flags |= HAS_CREDS;
-	}
-	if (!BPF_CORE_READ_INTO(&start, task, start_boottime) && start) {
-		record->start_boottime_ns = start;
-		record->flags |= HAS_START;
 	}
 	if (!bpf_get_current_comm(record->comm, sizeof(record->comm)))
 		record->flags |= HAS_COMM;
@@ -82,8 +85,9 @@ int observe_exec(const struct trace_event_raw_sched_process_exec *ctx)
 	record->size = sizeof(*record);
 	record->monotonic_ns = now;
 	record->pid = bpf_get_current_pid_tgid() >> 32;
-	if (details) {
+	if (details || ancestry)
 		read_task(record);
+	if (details) {
 		read_filename(record, ctx);
 	}
 	bpf_ringbuf_submit(record, 0);

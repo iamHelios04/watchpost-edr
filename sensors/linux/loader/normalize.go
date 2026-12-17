@@ -3,6 +3,7 @@
 package loader
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"errors"
 	"fmt"
@@ -14,6 +15,7 @@ import (
 )
 
 type profile struct {
+	ancestry                                                  bool
 	syscallCgroup                                             uint64
 	activityScopes                                            activityScopes
 	details, lifecycle                                        bool
@@ -48,6 +50,19 @@ func (p profile) normalize(o observation, received time.Time, random io.Reader) 
 	}
 	if o.flags&kindBits != 0 {
 		return p.normalizeLifecycle(e, o)
+	}
+	if p.ancestry {
+		missing := p.setParent(&e, o)
+		if o.flags&hasStart != 0 {
+			e.Process.EntityID = p.processKey(o.pid, o.start)
+		} else {
+			e.FieldStatus["process.entity_id"] = "unavailable"
+			missing++
+		}
+		for _, path := range []string{"process.name", "process.exec_filename", "user.uid", "user.gid"} {
+			e.FieldStatus[path] = "redacted"
+		}
+		return e, missing, nil
 	}
 	if !p.details {
 		e.FieldStatus["process.ppid"] = "unsupported"
@@ -190,7 +205,10 @@ func (p profile) decodeAndNormalize(b []byte, received time.Time, random io.Read
 		e, missing, err := p.normalizeActivity(o, received, random)
 		return e, missing, false, err
 	}
-	o, err := decode(b, p.details)
+	o, err := decode(b, p.details || p.ancestry)
+	if p.ancestry && o.flags&kindBits == 0 && (err != nil || o.version != 2 || !bytes.Equal(b[40:legacyRecordSize], make([]byte, legacyRecordSize-40)) || o.flags & ^(hasStart|hasParent|hasParentStart) != 0) {
+		return events.Event{}, 0, false, errInvalidRecord
+	}
 	if err != nil || (!p.lifecycle && o.flags&kindBits != 0) {
 		return events.Event{}, 0, false, errInvalidRecord
 	}

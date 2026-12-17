@@ -30,3 +30,5 @@ The syscall profile is all-or-nothing and can add host hook overhead even when t
 The optional health timer samples every 15 seconds. A short restart may occur between checks. Journal retention depends on the host. A VM-wide stall needs an independent external observer. Live timer and reboot validation remain open.
 
 Configuration delegation applies to signed foreground sessions with protected launcher inputs and state. Local checkpoint deletion, restoration, operator root replacement, active-session revocation, trusted clock recovery and automatic distribution need separate protection and tests.
+
+Minimal execution ancestry has local ABI and supervisor checks. The changed exec object still requires native verifier, controlled exec regression and mixed replay on the guest. A missing kernel identity read must remain explicit.
