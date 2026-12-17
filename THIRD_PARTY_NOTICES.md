@@ -18,3 +18,5 @@ HELIOS ownership and distribution terms for user-space and the combined artifact
 The managed loopback peer policy, signed release verifier and supervisor reuse Go standard-library primitives and the existing pinned x/sys module. The native release fixture uses the host OpenSSL and systemd tools in the lab. Distribution and packaging retain their review requirements.
 
 Endpoint CSR enrollment, capability clearing and the telemetry additions reuse the pinned Go standard library, x/sys and cilium/ebpf. OpenSSL, systemd, util-linux and tmpfs appear only in local fixtures and existing host setup. No new runtime library was added.
+
+The optional Debian lab packaging tests use installed dpkg-deb, dpkg, Python and OpenSSL command-line tools. These build tools are not bundled. Review redistribution of binaries and notices separately before release.

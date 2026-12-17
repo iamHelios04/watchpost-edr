@@ -99,3 +99,7 @@ An optional -config-state-dir on signed foreground runs records the highest veri
 ## Extended credential telemetry · local Linux
 
 Added saved and filesystem IDs and three capability masks to scoped credential transitions. Repeated generation produced the same eBPF object. Offline CO-RE checks applied relocations across 15 programs with the local 6.8.0-151-generic BTF. The extended ABI test and legacy JSON round trip passed. make verify build-lab passed. The 15-second single-worker decoder fuzz smoke test reported only eight executions, insufficient for broad assurance. No native attachment performed.
+
+## Debian package testing · local Linux
+
+Two independent builds each of lab versions 0.0.1 and 0.0.2 produced matching digests. Temporary Ed25519 keys authenticated manifests. Wrong keys and modified archives were denied. Non-root dpkg installed, upgraded and purged in a disposable alternate root. The host needrestart status logger tried to touch /run/needrestart/unpacked and was denied. No permissions were changed and the dpkg log was redirected to the temporary root's parent. Package versions used the same binaries. Native installed service upgrades, real release keys and interrupted upgrades await separate validation.

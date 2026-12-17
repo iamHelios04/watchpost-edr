@@ -31,3 +31,7 @@ stage-lab: build-lab
 	install -m 0644 packaging/lab/helios-diagnostics.service packaging/lab/helios-observe@.service packaging/lab/helios-durable@.service THIRD_PARTY_NOTICES.md "$$stage/"; \
 	(cd "$$stage" && sha256sum helios-agent helios-labspool helios-labrelease helios-diagnostics.service helios-observe@.service helios-durable@.service THIRD_PARTY_NOTICES.md > SHA256SUMS && sha256sum -c SHA256SUMS); \
 	printf 'Staged private lab bundle at %s\n' "$$stage"
+
+.PHONY: test-deb
+test-deb: build-lab
+	python3 -B tests/integration/linux_deb.py

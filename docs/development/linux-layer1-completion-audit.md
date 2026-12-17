@@ -164,3 +164,7 @@ TestPersistentConfigFloor passed with repeated opens, an identical retry, an old
 ### M6 and M12 · credential coverage
 
 Extended capture, schema 0.14, offline relocations, layout and legacy decoding passed local checks. The earlier native evidence covers the old credential profile. The updated guest witness, remaining credential categories, broader compatibility and fuzzing are pending. Estimate unchanged.
+
+### M19–M20 · lab package transactions
+
+The alternate-root Debian test passed reproducibility, detached signature, wrong-key and tamper checks plus version upgrade and purge. The system marker denial and limits are recorded in PROGRESS.md. No running systemd integration or signed repository claim. No score change.

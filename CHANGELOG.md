@@ -57,3 +57,5 @@
 - Added per-send client revocation checks for managed Linux lab delivery and verified same-client revocation with local mutual TLS.
 
 - Added optional signed configuration checkpoints, extended Linux credential records and a no-attach CO-RE relocation test.
+
+- Added a reproducible private Debian lab package and non-root signature and package transaction regression.
