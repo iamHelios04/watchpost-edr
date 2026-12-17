@@ -12,7 +12,7 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[2]
 PACKAGE = "helios-layer1-lab"
 BINARIES = ("helios-agent", "helios-labrelease", "helios-labspool")
-UNITS = ("helios-durable@.service", "helios-observe@.service", "helios-diagnostics.service")
+UNITS = ("helios-health@.timer", "helios-health@.service", "helios-durable@.service", "helios-observe@.service", "helios-diagnostics.service")
 MAX_BYTES = 64 << 20
 
 

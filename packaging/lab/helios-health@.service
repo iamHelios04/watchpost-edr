@@ -1,0 +1,16 @@
+[Unit]
+Description=Check HELIOS durable service heartbeat for %i
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/libexec/helios/helios-labrelease check-service %i
+DynamicUser=yes
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateDevices=yes
+PrivateTmp=yes
+RestrictAddressFamilies=AF_UNIX
+TimeoutStartSec=4s
+LimitCORE=0

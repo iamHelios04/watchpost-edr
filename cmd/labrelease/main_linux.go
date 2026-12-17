@@ -54,6 +54,9 @@ func input(path string, limit int64) ([]byte, error) {
 }
 
 func run(args []string) (err error) {
+	if len(args) == 2 && args[0] == "check-service" {
+		return checkService(args[1], os.Stdout)
+	}
 	flags := flag.NewFlagSet("helios-labrelease", flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
 	root := flags.String("root", "", "existing private lab installation root")

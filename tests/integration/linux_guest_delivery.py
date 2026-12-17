@@ -312,6 +312,18 @@ def exercise(endpoint, total, watchdog_regression, limited_cpu, mixed):
             fixture.install(endpoint, stage, True, release_seconds=4 * 3600, state_dir=private)
             service = unit
             fixture.run("systemctl", "stop", unit)
+
+            def observed(state):
+                probe_result = subprocess.run(
+                    [str(fixture.EXECUTABLE), "check-service", endpoint],
+                    user=receiver_user.pw_uid, group=receiver_user.pw_gid, extra_groups=(),
+                    capture_output=True, timeout=4, cwd="/",
+                )
+                return (probe_result.returncode == (0 if state == "running" else 1)
+                        and json.loads(probe_result.stdout)["state"] == state)
+
+            if watchdog_regression and not observed("down"):
+                raise RuntimeError("independent check missed stopped unit")
             dropin.mkdir(mode=0o755)
             base = next(line for line in fixture.UNIT_FILE.read_text().splitlines() if line.startswith("ExecStart="))
             command, operation = base.rsplit(" ", 1)
@@ -337,6 +349,7 @@ def exercise(endpoint, total, watchdog_regression, limited_cpu, mixed):
                     raise RuntimeError("collector changed invocation during the delivery test")
 
             if watchdog_regression:
+                wait_for(lambda: observed("running"), 10, "no independent heartbeat")
                 fixture.run("systemctl", "kill", "--kill-whom=all", "--signal=SIGSTOP", unit)
                 try:
                     time.sleep(12)
@@ -455,6 +468,7 @@ def exercise(endpoint, total, watchdog_regression, limited_cpu, mixed):
                 wait_for(lambda: fixture.service_property(endpoint, "ActiveState") == "active" and
                          fixture.service_property(endpoint, "InvocationID") != invocation, 24,
                          "systemd did not restart the stalled collector")
+                wait_for(lambda: observed("running"), 10, "independent heartbeat did not recover")
                 journal = fixture.run("journalctl", "-b", "-u", unit, "-o", "cat", "--no-pager", capture=True)
                 receipts = [json.loads(line) for line in journal.splitlines() if line.startswith('{"attempts":')]
                 assert any(row["durability"].get("failure") == "heartbeat_missing" and

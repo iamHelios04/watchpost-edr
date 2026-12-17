@@ -1,0 +1,10 @@
+[Unit]
+Description=Periodically check HELIOS durable service health for %i
+
+[Timer]
+OnActiveSec=30s
+OnUnitActiveSec=15s
+AccuracySec=1s
+
+[Install]
+WantedBy=timers.target

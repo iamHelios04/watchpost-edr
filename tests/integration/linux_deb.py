@@ -44,6 +44,9 @@ def exercise(base):
         for name in deb.BINARIES:
             assert (root / "usr/lib/helios" / name).read_bytes() == (deb.ROOT / "build" / name).read_bytes()
         for unit in deb.UNITS:
+            if unit.endswith(".timer"):
+                assert "OnUnitActiveSec=15s" in (root / "usr/lib/systemd/system" / unit).read_text()
+                continue
             assert "/usr/lib/helios/" in (root / "usr/lib/systemd/system" / unit).read_text()
         assert f"Version: {version}\n" in (db / "status").read_text()
         assert not (root / "etc/systemd/system").exists()

@@ -69,3 +69,4 @@
 - Added offline authenticated recovery into a separate spool and retained ancestry queries.
 
 - Added opt-in scoped Linux syscall return observations (0.16), including signed configuration, durable supervision and a guest smoke fixture.
+- Added an independent, unprivileged durable-unit heartbeat check and inactive systemd timer to lab packages.

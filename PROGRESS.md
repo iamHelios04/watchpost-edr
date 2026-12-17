@@ -1,4 +1,4 @@
-# Project status • 2026-12-15
+# Project status • 2026-12-17
 
 The owner authorized autonomous Layer 1 laboratory development, including the verified toolchain, bounded privileged tests and local commits. The first Linux amd64 successful-exec sensor is implemented and verified for controlled observation on Ubuntu 24.04.5, kernel 6.8.0-151-generic. The passed M1 laboratory gate is recorded in the [evidence record](docs/development/linux-exec-m1.md).
 
@@ -131,3 +131,7 @@ Unprivileged race tests passed for reconstruction after encrypted spool reopen, 
 ### 2026-12-17 · M4–10, M12 and M15 · syscall results
 
 Read-only NUC check found 49/49 named exit formats with the expected signed ret layout. Regeneration matched SHA-256 46448c210158f1ff962206445b6476088f0108239b2a51fcdba71214ae9ef8cf. Local BTF-enabled make verify and build-lab passed, along with targeted race tests (loader, schema, agent, supervisor), 147 synthetic outcome round trips, scope and malformed input checks. Unprivileged diagnostics verified all eight objects and reported tracefs access denied as expected. Artifact-only signed installation, upgrade, rollback, interruption, tamper and replay cases and offline identity regressions passed. Guest fixture syntax checked only. Native verifier, cookie association, workload coverage, overhead and durable replay still pending. No guest access or module changes. Estimate remains 67.50%.
+
+### 2026-12-17 · M16, M19 and M20 · external service check
+
+The independent check reported down and exited 1 for a missing local unit. Race tests covered fresh, stale, prior activation, future timestamp, watchdog failure, missing and duplicate properties, invalid UUID and oversized responses. Vet and systemd-analyze verify passed with the executable path redirected to the local build. Inert signed package reproducibility, wrong-key and tamper rejection, temporary dpkg installation, upgrade and purge passed. The unprivileged host needrestart marker was denied on both unpack operations. No NUC service installed. Guest watchdog fixture updated and syntax checked. Positive live heartbeat, restart and timer persistence still require guest validation. No change to 67.50%.
