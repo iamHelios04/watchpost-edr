@@ -66,3 +66,10 @@ The signed supervisor can now send events to an explicitly configured local mutu
 The short guest run persisted 25 controlled execs during an outage and verified 20 more while recovering. It reconciled 59 receiver records, including one already pending at startup, and all 59 durable removals. The receiver committed an event and exited before sending its acknowledgment. HELIOS retried the same event, the receiver stored one copy, and a conflicting duplicate received HTTP 409. Six send attempts were unconfirmed, no records were missing, the queue drained to zero, and the collector remained in one invocation. See the [completion audit](docs/development/linux-layer1-completion-audit.md).
 
 The two-hour profile was started on the disposable VM. A disk-use probe showed that a recursive directory scan could race an atomic staging-file rename. The fixture now counts allocated blocks for stable, published records during the offline phase and allows space for one staging record. The two-hour trial was restarted with that correction. The long acceptance result is pending.
+
+
+## Guest watchdog and rerun fix · 2026-12-17
+
+The prior soak ended before reconnecting the receiver. The last checkpoint recorded 12,000 controlled launches. A watchdog timeout coincided with an 11.9-second guest clock-readout interval. A later invocation failed on the prior manifest. The loopback fixture now has per-run private state and an explicitly scoped pause-recovery policy that requires fresh health.
+
+The native regression kept the same collector through a 12-second unit pause and drained 57 unique records to an empty queue. The separate stopped-child control triggered systemd restart and reported an unknown tail. The baseline unit retains its existing watchdog configuration. A corrected two-hour trial was started, and its final result remains pending.

@@ -31,15 +31,15 @@ INSTANCE_ROOT = Path("/var/lib/helios-lab")
 USER = "helios-sensor"
 
 
-def run(*args, capture=False):
-    return subprocess.run(args, text=True, check=True, capture_output=capture, timeout=12).stdout
+def run(*args, capture=False, timeout=12):
+    return subprocess.run(args, text=True, check=True, capture_output=capture, timeout=timeout).stdout
 
 
 def unit(endpoint):
     return UNIT_FILE.name.replace("@.", f"@{endpoint}.")
 
 
-def install(endpoint, stage, durable, release_seconds=7200):
+def install(endpoint, stage, durable, release_seconds=7200, *, state_dir=None):
     paths = (UNIT_FILE, EXECUTABLE, TRUST, INSTANCE_ROOT)
     if durable:
         paths += (SPOOL_PROGRAM, SPOOL_KEYS, SPOOL_ROOT)
@@ -56,7 +56,7 @@ def install(endpoint, stage, durable, release_seconds=7200):
     ids = {kind: sorted(values) for kind, values in bpf_ids().items()}
     parents = (EXECUTABLE.parent.parent, EXECUTABLE.parent, TRUST.parent, INSTANCE_ROOT)
     created = [str(path) for path in parents if not path.exists()]
-    manifest = stage / "service-fixture.json"
+    manifest = (state_dir if state_dir is not None else stage) / "service-fixture.json"
     with manifest.open("x") as output:
         json.dump({"endpoint": endpoint, "initial_bpf": ids, "created_directories": created,
                    "initial_boot": Path("/proc/sys/kernel/random/boot_id").read_text().strip()}, output)

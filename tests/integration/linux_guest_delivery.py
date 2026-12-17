@@ -143,10 +143,12 @@ def allocated_spool_bytes(path):
     stage_allowance = ((MAX_LINE + 28 + block_size - 1) // block_size) * block_size
     return blocks * 512 + stage_allowance
 
-def launches(total, interval):
+def launches(total, interval, check_service=None):
     pids = set()
     start = time.monotonic()
     for index in range(total):
+        if check_service is not None and index % 300 == 0:
+            check_service()
         if total >= 36000 and index % 1500 == 0:
             from linux_exec import resource_sample
             resource_sample()
@@ -162,7 +164,7 @@ def launches(total, interval):
     return pids
 
 
-def exercise(endpoint, long_run):
+def exercise(endpoint, long_run, watchdog_regression):
     import linux_guest_service as fixture
 
     assert os.geteuid() == 0
@@ -218,7 +220,7 @@ def exercise(endpoint, long_run):
                 return reader.execute(sql).fetchall()
 
         try:
-            fixture.install(endpoint, stage, True, release_seconds=4 * 3600)
+            fixture.install(endpoint, stage, True, release_seconds=4 * 3600, state_dir=private)
             service = unit
             fixture.run("systemctl", "stop", unit)
             dropin.mkdir(mode=0o755)
@@ -226,20 +228,35 @@ def exercise(endpoint, long_run):
             command, operation = base.rsplit(" ", 1)
             config.write_text(
                 "[Service]\nRestrictAddressFamilies=AF_INET\nIPAddressDeny=any\nIPAddressAllow=localhost\n"
-                "TimeoutStartSec=120s\nExecStart=\n"
+                "TimeoutStartSec=120s\nWatchdogSec=25s\nExecStart=\n"
                 f"{command} -spool-max-records 50000 -spool-max-bytes 268435456 -spool-reserve-bytes 536870912"
-                f" -deliver-to https://127.0.0.1:{port}/events {operation}\n"
+                f" -lab-pause-recovery -deliver-to https://127.0.0.1:{port}/events {operation}\n"
                 + "".join(f"LoadCredential=delivery-{label}.pem:{private / source}\n"
                           for label, source in (("ca", "ca.pem"), ("cert", "client.pem"), ("key", "client.key")))
             )
             fixture.run("systemctl", "daemon-reload")
-            fixture.run("systemctl", "start", unit)
+            fixture.run("systemctl", "start", unit, timeout=125)
             threads = fixture.live_check(endpoint)
             original_invocation = fixture.service_property(endpoint, "InvocationID")
+            def same_invocation():
+                if fixture.service_property(endpoint, "InvocationID") != original_invocation:
+                    raise RuntimeError("collector changed invocation during the delivery test")
+
+            if watchdog_regression:
+                fixture.run("systemctl", "kill", "--kill-whom=all", "--signal=SIGSTOP", unit)
+                try:
+                    time.sleep(12)
+                finally:
+                    fixture.run("systemctl", "kill", "--kill-whom=all", "--signal=SIGCONT", unit)
+                # Observe multiple heartbeat intervals before evaluating the unit.
+                time.sleep(4)
+                same_invocation()
+
             total = 36000 if long_run else 25
             started = time.monotonic()
-            pids = launches(total, 0.2)
+            pids = launches(total, 0.2, same_invocation if long_run else None)
             offline_seconds = time.monotonic() - started
+            same_invocation()
             wait_for(lambda: len(queued()) >= total, 15, "events were not persisted during outage")
             backlog = queued()
             allocated = allocated_spool_bytes(spool)
@@ -254,7 +271,7 @@ def exercise(endpoint, long_run):
             recovery_pids = launches(20, 0.15)
             wait_for(lambda: not (backlog & queued()), 5400 if long_run else 25, "offline backlog did not drain")
             wait_for(lambda: len(queued()) <= 1, 10, "live backlog did not catch up")
-            assert fixture.service_property(endpoint, "InvocationID") == original_invocation
+            same_invocation()
             owned = fixture.service_bpf_ids(endpoint)
             assert owned["map"] and owned["prog"]
             fixture.run("systemctl", "stop", unit)
@@ -284,12 +301,36 @@ def exercise(endpoint, long_run):
             assert terminal["reconciled"] and delivery["reconciled"]
             assert delivery["unconfirmed_attempts"] >= 2 and delivery["durably_retired"] == len(records)
             assert durability["kernel"]["reservation_failures"] == durability["kernel"]["discarded"] == 0
+            if watchdog_regression:
+                assert durability["health_gaps"] == 1
             print(json.dumps({"offline_controlled_execs": total, "recovery_controlled_execs": len(recovery_pids),
                               "offline_spool_records": len(backlog), "offline_allocated_bytes": allocated,
                               "offline_seconds": round(offline_seconds, 2),
                               "receiver_unique_records": len(records), "lost_receipt_retried": True,
                               "conflicting_duplicate_rejected": True, "same_service_invocation": True,
                               "capability_free_threads": threads, "terminal": terminal}, sort_keys=True))
+
+            if watchdog_regression:
+                fixture.run("systemctl", "start", unit, timeout=125)
+                invocation = fixture.service_property(endpoint, "InvocationID")
+                main = int(fixture.service_property(endpoint, "MainPID"))
+                group = fixture.service_property(endpoint, "ControlGroup")
+                assert group.startswith("/") and main > 1
+                processes = Path("/sys/fs/cgroup") / group.lstrip("/") / "cgroup.procs"
+                children = {int(pid) for pid in processes.read_text().split()} - {main}
+                [collector] = children
+                # Only stop the collector. Its supervisor remains scheduled
+                # and must apply the ordinary missing-heartbeat deadline.
+                os.kill(collector, signal.SIGSTOP)
+                wait_for(lambda: fixture.service_property(endpoint, "ActiveState") == "active" and
+                         fixture.service_property(endpoint, "InvocationID") != invocation, 24,
+                         "systemd did not restart the stalled collector")
+                journal = fixture.run("journalctl", "-b", "-u", unit, "-o", "cat", "--no-pager", capture=True)
+                receipts = [json.loads(line) for line in journal.splitlines() if line.startswith('{"attempts":')]
+                assert any(row["durability"].get("failure") == "heartbeat_missing" and
+                           row["durability"]["unknown_tail"] for row in receipts)
+                print(json.dumps({"guest_pause_seconds": 12, "same_invocation_after_pause": True,
+                                  "stalled_collector_restarted": True, "unknown_tail_reported": True}))
         finally:
             probe.close()
             if child is not None:
@@ -301,7 +342,7 @@ def exercise(endpoint, long_run):
                 config.unlink(missing_ok=True)
                 if dropin.exists():
                     dropin.rmdir()
-                fixture.remove(endpoint, stage, True)
+                fixture.remove(endpoint, private, True)
 
 
 def main():
@@ -310,14 +351,16 @@ def main():
         return
     parser = argparse.ArgumentParser()
     parser.add_argument("endpoint")
-    parser.add_argument("--two-hours", action="store_true")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--two-hours", action="store_true")
+    mode.add_argument("--watchdog-regression", action="store_true")
     args = parser.parse_args()
     def stop(signum, _frame):
         raise SystemExit(128 + signum)
 
     signal.signal(signal.SIGTERM, stop)
     signal.signal(signal.SIGINT, stop)
-    exercise(args.endpoint, args.two_hours)
+    exercise(args.endpoint, args.two_hours, args.watchdog_regression)
 
 
 if __name__ == "__main__":

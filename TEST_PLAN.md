@@ -102,3 +102,6 @@ Stage the signed collector and the durable systemd template on the disposable gu
 ### Concurrent delivery and offline duration
 
 Validate an actual mutually authenticated loopback receiver that durably commits an event before acknowledgment. Force an outage and a receiver exit after commit. Confirm same-ID retry, durable deduplication, rejection of a changed payload under an existing ID, concurrent collection while replay is active, pressure bounds, and final reconciliation. For the two-hour profile, verify all 36,000 controlled execs plus new launches during recovery, record allocated storage, and verify the pre-reconnect IDs at the receiver. [Native fixture](tests/integration/linux_guest_delivery.py)
+
+
+For the disposable guest's opt-in timing profile, pause only the verified test unit's supervisor and collector for 12 seconds. The same invocation must continue after a fresh kernel-counter heartbeat. Then stop only the collector while its supervisor remains scheduled. Require a missing-heartbeat failure, an explicit unknown tail and a new invocation after systemd restarts the unit. Exercise the fixture with an old install manifest left beside the artifacts. New runs must use independent private state. The two-hour test still requires the original invocation and the exact controlled-event delivery checks.

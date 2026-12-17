@@ -23,6 +23,16 @@ import (
 	"helios.local/edr/schema/events"
 )
 
+const (
+	heartbeatTimeout    = 3 * time.Second
+	minimumPauseOverrun = 2 * time.Second
+	maximumPauseOverrun = 15 * time.Second
+)
+
+// MinimumPauseWatchdog covers a delayed runtime deadline, one fresh-sample
+// window, and the interval since the last good heartbeat.
+const MinimumPauseWatchdog = 25 * time.Second
+
 type Result struct {
 	Attempts   int         `json:"attempts"`
 	Events     uint64      `json:"events"`
@@ -37,6 +47,7 @@ type Durability struct {
 	Failure     string                  `json:"failure,omitempty"`
 	UnknownTail bool                    `json:"unknown_tail"`
 	Session     string                  `json:"session_id,omitempty"`
+	HealthGaps  int                     `json:"health_gaps,omitempty"`
 	Recovered   int                     `json:"recovered_partial_writes"`
 	Kernel      *collector.KernelCounts `json:"kernel,omitempty"`
 	Collector   *collector.Counts       `json:"collector,omitempty"`
@@ -47,9 +58,10 @@ type DurableSink interface {
 }
 
 type durableSession struct {
-	expiry    time.Time
-	sink      DurableSink
-	recovered int
+	expiry        time.Time
+	sink          DurableSink
+	recovered     int
+	pauseRecovery bool
 }
 
 type observed struct {
@@ -84,12 +96,12 @@ func Run(ctx context.Context, executable *os.File, endpoint string, duration tim
 
 // RunDurable runs one signed session without periodic observation gaps.
 // Only complete records synced by the sink count toward the durable receipt.
-func RunDurable(ctx context.Context, executable *os.File, endpoint string, expiry time.Time, sink DurableSink, recovered int, notify func(string) error) (Result, error) {
+func RunDurable(ctx context.Context, executable *os.File, endpoint string, expiry time.Time, sink DurableSink, recovered int, pauseRecovery bool, notify func(string) error) (Result, error) {
 	if !events.ValidUUID(endpoint) || time.Until(expiry) < 2*time.Second || sink == nil {
 		return Result{}, errors.New("invalid durable supervision configuration")
 	}
 	result, err := once(ctx, executable, endpoint, time.Until(expiry), true, true, notify,
-		&durableSession{expiry: expiry, sink: sink, recovered: recovered})
+		&durableSession{expiry: expiry, sink: sink, recovered: recovered, pauseRecovery: pauseRecovery})
 	result.Attempts = 1
 	return result, err
 }
@@ -148,6 +160,7 @@ func once(ctx context.Context, executable *os.File, endpoint string, duration ti
 	failed := make(chan error, 1)
 	var receipt observed
 	var writeSince atomic.Pointer[time.Time]
+	var healthGaps int
 	go func() {
 		defer close(eventDone)
 		receipt = observe(runCtx, eventPipe, endpoint, ready, durable, &writeSince)
@@ -163,6 +176,10 @@ func once(ctx context.Context, executable *os.File, endpoint string, duration ti
 		if durable != nil {
 			receipt.durability.UnknownTail = !result.Reconciled
 			receipt.durability.Recovered = durable.recovered
+			receipt.durability.HealthGaps = healthGaps
+			if receipt.durability.Failure == "" && errors.Is(runErr, errHeartbeatMissing) {
+				receipt.durability.Failure = "heartbeat_missing"
+			}
 			if result.Durable != nil {
 				receipt.durability.Kernel = result.Durable.Kernel
 				receipt.durability.Collector = result.Durable.Collector
@@ -201,12 +218,29 @@ func once(ctx context.Context, executable *os.File, endpoint string, duration ti
 		healthResult <- scan.Err()
 		close(health)
 	}()
-	timer := time.NewTimer(4 * time.Second)
+	startupTimeout := 4 * time.Second
+	heartbeatDeadline := time.Now().Add(startupTimeout)
+	timer := time.NewTimer(startupTimeout)
+	arm := func(d time.Duration) {
+		heartbeatDeadline = time.Now().Add(d)
+		timer.Reset(d)
+	}
 	defer timer.Stop()
 	var session string
 	var terminal *collector.Health
 	stop := ctx.Done()
 	stopping := false
+	var resumeAt time.Time
+	recoverPause := func(now time.Time) bool {
+		if durable == nil || !durable.pauseRecovery || session == "" || stopping || terminal != nil ||
+			!resumeAt.IsZero() || !recoverablePause(now.Sub(heartbeatDeadline)) {
+			return false
+		}
+		resumeAt = now
+		healthGaps++
+		arm(heartbeatTimeout)
+		return true
+	}
 	for {
 		select {
 		case <-stop:
@@ -215,13 +249,16 @@ func once(ctx context.Context, executable *os.File, endpoint string, duration ti
 			if err := cmd.Process.Signal(syscall.SIGTERM); err != nil && !errors.Is(err, os.ErrProcessDone) {
 				return result, err
 			}
-			timer.Reset(5 * time.Second)
+			arm(5 * time.Second)
 		case <-timer.C:
+			if recoverPause(time.Now()) {
+				continue
+			}
 			cancel()
 			if stopping {
 				return result, errors.New("collector shutdown timed out")
 			}
-			return result, errors.New("collector heartbeat missing")
+			return result, errHeartbeatMissing
 		case err := <-failed:
 			return result, err
 		case <-runCtx.Done():
@@ -278,7 +315,7 @@ func once(ctx context.Context, executable *os.File, endpoint string, duration ti
 							return result, err
 						}
 					}
-					timer.Reset(3 * time.Second)
+					arm(heartbeatTimeout)
 				}
 				continue
 			}
@@ -292,6 +329,16 @@ func once(ctx context.Context, executable *os.File, endpoint string, duration ti
 					cancel()
 					return result, errors.New("runtime health is incomplete")
 				}
+				now := time.Now()
+				if !stopping && !now.Before(heartbeatDeadline) && !recoverPause(now) {
+					return result, errHeartbeatMissing
+				}
+				if !resumeAt.IsZero() {
+					if !freshAfterPause(h.SampledAt, resumeAt, now) {
+						continue
+					}
+					resumeAt = time.Time{}
+				}
 				result.Heartbeats++
 				if !stopping {
 					if since := writeSince.Load(); since != nil && time.Since(*since) > 3*time.Second {
@@ -302,7 +349,7 @@ func once(ctx context.Context, executable *os.File, endpoint string, duration ti
 							return result, err
 						}
 					}
-					timer.Reset(3 * time.Second)
+					arm(heartbeatTimeout)
 				}
 			case "stopped":
 				if !h.Reconciled {
@@ -319,6 +366,17 @@ func once(ctx context.Context, executable *os.File, endpoint string, duration ti
 			}
 		}
 	}
+}
+
+var errHeartbeatMissing = errors.New("collector heartbeat missing")
+
+func recoverablePause(overrun time.Duration) bool {
+	return overrun >= minimumPauseOverrun && overrun <= maximumPauseOverrun
+}
+
+func freshAfterPause(sample string, resumeAt, now time.Time) bool {
+	at, err := time.Parse(time.RFC3339Nano, sample)
+	return err == nil && !at.Before(resumeAt) && !at.After(now)
 }
 
 func observe(ctx context.Context, pipe io.Reader, endpoint string, ready <-chan string, durable *durableSession, writeSince *atomic.Pointer[time.Time]) (result observed) {

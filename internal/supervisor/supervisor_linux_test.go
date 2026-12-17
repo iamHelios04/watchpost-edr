@@ -118,3 +118,37 @@ func TestDurableReceiptCountsOnlySyncedRecords(t *testing.T) {
 		})
 	}
 }
+
+func TestPauseRecoveryRequiresDelayedDeadlineAndFreshHealth(t *testing.T) {
+	for _, tc := range []struct {
+		overrun time.Duration
+		want    bool
+	}{
+		{0, false},
+		{minimumPauseOverrun - time.Nanosecond, false},
+		{minimumPauseOverrun, true},
+		{12 * time.Second, true},
+		{maximumPauseOverrun, true},
+		{maximumPauseOverrun + time.Nanosecond, false},
+	} {
+		if got := recoverablePause(tc.overrun); got != tc.want {
+			t.Errorf("overrun %s: got %v, want %v", tc.overrun, got, tc.want)
+		}
+	}
+	resume := time.Date(2026, 12, 17, 6, 32, 30, 0, time.UTC)
+	now := resume.Add(time.Second)
+	for _, tc := range []struct {
+		sample string
+		want   bool
+	}{
+		{"invalid", false},
+		{resume.Add(-time.Nanosecond).Format(time.RFC3339Nano), false},
+		{resume.Format(time.RFC3339Nano), true},
+		{now.Format(time.RFC3339Nano), true},
+		{now.Add(time.Nanosecond).Format(time.RFC3339Nano), false},
+	} {
+		if got := freshAfterPause(tc.sample, resume, now); got != tc.want {
+			t.Errorf("sample %s: got %v, want %v", tc.sample, got, tc.want)
+		}
+	}
+}

@@ -14,6 +14,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strconv"
 	"time"
 
 	"golang.org/x/sys/unix"
@@ -65,6 +66,7 @@ func run(args []string) (err error) {
 	spoolRecords := flags.Int("spool-max-records", spool.DefaultRecords, "maximum queued durable events")
 	spoolBytes := flags.Int64("spool-max-bytes", spool.DefaultBytes, "maximum queued encrypted payload bytes")
 	spoolReserve := flags.Int64("spool-reserve-bytes", 0, "minimum free filesystem space before appending")
+	pauseRecovery := flags.Bool("lab-pause-recovery", false, "allow fresh-health recovery after a bounded guest scheduling delay")
 	target := flags.String("deliver-to", "", "opt-in loopback HTTPS delivery for the durable service")
 	peerURI := flags.String("delivery-peer-uri", "", "managed loopback receiver URI")
 	crlFloor := flags.Uint64("delivery-crl-floor", 0, "minimum receiver CRL revision")
@@ -81,7 +83,7 @@ func run(args []string) (err error) {
 			customSpoolLimits = true
 		}
 	})
-	if ((*target != "" || customSpoolLimits) && (*spoolDir == "" || flags.Arg(0) != "supervise")) ||
+	if ((*target != "" || customSpoolLimits || *pauseRecovery) && (*spoolDir == "" || flags.Arg(0) != "supervise")) ||
 		((*peerURI != "" || *crlFloor != 0) && (*target == "" || *peerURI == "" || *crlFloor == 0)) {
 		return errors.New("invalid delivery options")
 	}
@@ -120,11 +122,12 @@ func run(args []string) (err error) {
 			}
 		}
 		if *spoolDir != "" {
-			if !*dropCapabilities || notify == nil || *attempts != 1 || *duration != 5*time.Second {
+			if !*dropCapabilities || notify == nil || *attempts != 1 || *duration != 5*time.Second ||
+				(*pauseRecovery && !pauseWatchdogConfigured(os.Getenv("WATCHDOG_USEC"))) {
 				return errors.New("invalid durable service options")
 			}
 			limits := spool.Limits{Records: *spoolRecords, Bytes: *spoolBytes, ReserveBytes: *spoolReserve, Age: 7 * 24 * time.Hour}
-			return superviseDurably(ctx, execFile, *endpoint, expiry, *spoolDir, limits, *target, *peerURI, *crlFloor, notify)
+			return superviseDurably(ctx, execFile, *endpoint, expiry, *spoolDir, limits, *pauseRecovery, *target, *peerURI, *crlFloor, notify)
 		}
 		result, err := supervisor.Run(ctx, execFile, *endpoint, *duration, *attempts, *dropCapabilities, notify)
 		return errors.Join(err, json.NewEncoder(os.Stdout).Encode(result))
@@ -142,7 +145,12 @@ func run(args []string) (err error) {
 	return json.NewEncoder(os.Stdout).Encode(state)
 }
 
-func superviseDurably(ctx context.Context, executable *os.File, endpoint string, expiry time.Time, path string, limits spool.Limits, target, peerURI string, crlFloor uint64, notify func(string) error) (err error) {
+func pauseWatchdogConfigured(raw string) bool {
+	micros, err := strconv.ParseUint(raw, 10, 64)
+	return err == nil && micros >= uint64(supervisor.MinimumPauseWatchdog/time.Microsecond)
+}
+
+func superviseDurably(ctx context.Context, executable *os.File, endpoint string, expiry time.Time, path string, limits spool.Limits, pauseRecovery bool, target, peerURI string, crlFloor uint64, notify func(string) error) (err error) {
 	credentials := os.Getenv("CREDENTIALS_DIRECTORY")
 	if !filepath.IsAbs(credentials) {
 		return errors.New("systemd credential directory missing")
@@ -158,7 +166,7 @@ func superviseDurably(ctx context.Context, executable *os.File, endpoint string,
 	}
 	defer func() { err = errors.Join(err, store.Close()) }()
 	if target == "" {
-		result, err := supervisor.RunDurable(ctx, executable, endpoint, expiry, store, store.Recovered, notify)
+		result, err := supervisor.RunDurable(ctx, executable, endpoint, expiry, store, store.Recovered, pauseRecovery, notify)
 		return errors.Join(err, json.NewEncoder(os.Stdout).Encode(result))
 	}
 	client, err := deliveryClient(credentials, target, peerURI, crlFloor)
@@ -187,7 +195,7 @@ func superviseDurably(ctx context.Context, executable *os.File, endpoint string,
 		}
 		return nil
 	}
-	result, err := supervisor.RunDurable(ctx, executable, endpoint, expiry, drain, store.Recovered, notifyAndStart)
+	result, err := supervisor.RunDurable(ctx, executable, endpoint, expiry, drain, store.Recovered, pauseRecovery, notifyAndStart)
 	stopSending()
 	var receipt delivery.Receipt
 	if finished != nil {

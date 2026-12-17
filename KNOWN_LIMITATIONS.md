@@ -17,3 +17,6 @@
 Record defects with an affected version, reproduction, impact, mitigation and retest evidence. See [progress](PROGRESS.md).
 
 Optional file I/O adds positive scalar read and write observations inside the file cgroup. Vector I/O, rename/unlink, metadata mutations, file lifetimes and data contents remain outside the profile. Offline enrollment covers operator-issued endpoint certificates and local rotation. Reachable authority automation, client revocation, independently durable trust revisions and clock recovery remain open. Runtime capability dropping retains the original UID and open BPF objects. It has a bounded lab proof and remaining boot/worker isolation gates.
+
+
+The disposable VirtualBox soak uses an opt-in bounded recovery policy for delayed heartbeat timers. It still requires a fresh kernel-counter sample after a pause and leaves a genuinely stalled collector to the restart policy. The original 11.9-second guest clock-readout gap has no confirmed host-level cause. A full two-hour outage and catch-up result remains pending.
