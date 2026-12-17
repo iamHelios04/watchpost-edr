@@ -582,3 +582,53 @@ func TestExitStatusWireCompatibility(t *testing.T) {
 		})
 	}
 }
+
+func TestNetworkReturnClassification(t *testing.T) {
+	b := make([]byte, networkRecordSize)
+	binary.LittleEndian.PutUint64(b[8:], 59)
+	binary.LittleEndian.PutUint64(b[16:], 91)
+	binary.LittleEndian.PutUint32(b[24:], 55)
+	binary.LittleEndian.PutUint16(b[32:], 2)
+	binary.LittleEndian.PutUint16(b[34:], networkRecordSize)
+	binary.LittleEndian.PutUint16(b[36:], unix.AF_INET)
+	binary.LittleEndian.PutUint16(b[38:], 443)
+	b[40], b[43], b[56] = 127, 1, 1
+	for code, want := range map[uint32]string{uint32(unix.ECONNREFUSED): "failure", uint32(unix.EINPROGRESS): "pending", uint32(unix.EALREADY): "pending", uint32(unix.EINTR): "observed"} {
+		binary.LittleEndian.PutUint32(b[60:], code)
+		profile := testProfile(false)
+		profile.networkCgroup = 59
+		if _, _, _, err := profile.decodeAndNormalize(b, time.Unix(1000, 0), bytes.NewReader(make([]byte, 16))); err == nil {
+			t.Fatal("disabled result accepted")
+		}
+		profile.networkResults = true
+		if _, _, _, err := profile.decodeAndNormalize(b, time.Unix(1000, 0), bytes.NewReader(make([]byte, 16))); err != nil {
+			t.Fatal(err)
+		}
+		o, err := decodeNetwork(b, 59)
+		if err != nil {
+			t.Fatal(err)
+		}
+		e, _, err := testProfile(false).normalizeNetwork(o, time.Unix(1000, 0), bytes.NewReader(make([]byte, 16)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		wire, err := e.Line()
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := events.ParseLine(wire)
+		if err != nil || got.Network.LinuxErrno != code || got.Outcome != want || got.Type != "network.connect_result" {
+			t.Fatalf("code=%d outcome=%s err=%v", code, got.Outcome, err)
+		}
+		e.Outcome = "success"
+		if e.Validate() == nil {
+			t.Fatal("error marked successful")
+		}
+	}
+	for _, code := range []uint32{0, 4096, 1 << 31} {
+		binary.LittleEndian.PutUint32(b[60:], code)
+		if _, err := decodeNetwork(b, 59); err == nil {
+			t.Fatal("invalid return accepted")
+		}
+	}
+}

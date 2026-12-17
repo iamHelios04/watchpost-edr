@@ -36,6 +36,7 @@ type Config struct {
 	FileCgroup                               string
 	FileIO                                   bool
 	NetworkCgroup                            string
+	NetworkResults                           bool
 	CredentialCgroup                         string
 	MemoryCgroup                             string
 	IPCCgroup, NamespaceCgroup, ModuleCgroup string
@@ -52,6 +53,9 @@ func (cfg Config) Run(ctx context.Context, output collector.Output, health colle
 	if !events.ValidUUID(cfg.EndpointID) || cfg.RingBytes < uint32(os.Getpagesize()) ||
 		cfg.RingBytes > DefaultRing || cfg.RingBytes&(cfg.RingBytes-1) != 0 {
 		return &StageError{"configuration", errors.New("invalid endpoint UUID or ring capacity")}
+	}
+	if cfg.NetworkResults && cfg.NetworkCgroup == "" {
+		return &StageError{"configuration", errors.New("network results require an explicit cgroup")}
 	}
 	if cfg.FileIO && cfg.FileCgroup == "" {
 		return &StageError{"configuration", errors.New("file I/O requires an explicit cgroup")}
@@ -114,7 +118,7 @@ func (cfg Config) Run(ctx context.Context, output collector.Output, health colle
 	if err != nil {
 		return &StageError{"sensor_version", err}
 	}
-	p := profile{activityScopes: activity, details: cfg.Details, lifecycle: cfg.Lifecycle, fileCgroup: fileCgroup, fileIO: cfg.FileIO, networkCgroup: networkCgroup, credentialCgroup: credentialCgroup, memoryCgroup: memoryCgroup, endpoint: cfg.EndpointID, session: session, sensor: version}
+	p := profile{activityScopes: activity, details: cfg.Details, lifecycle: cfg.Lifecycle, fileCgroup: fileCgroup, fileIO: cfg.FileIO, networkCgroup: networkCgroup, networkResults: cfg.NetworkResults, credentialCgroup: credentialCgroup, memoryCgroup: memoryCgroup, endpoint: cfg.EndpointID, session: session, sensor: version}
 	if cfg.Details || cfg.Lifecycle || fileCgroup != 0 || networkCgroup != 0 || credentialCgroup != 0 || memoryCgroup != 0 || activity != (activityScopes{}) {
 		boot, err := readSmall("/proc/sys/kernel/random/boot_id", 128)
 		p.boot = strings.TrimSpace(boot)
@@ -193,7 +197,7 @@ func (cfg Config) Run(ctx context.Context, output collector.Output, health colle
 	}
 	closeNetwork := func() error { return nil }
 	if networkCgroup != 0 {
-		closeNetwork, err = attachNetwork(kernelBTF, &obj, cfg.RingBytes, networkCgroup)
+		closeNetwork, err = attachNetwork(kernelBTF, &obj, cfg.RingBytes, networkCgroup, cfg.NetworkResults)
 		if err != nil {
 			return cleanup(err, "detach", errors.Join(closeFiles(), closeLifecycle()))
 		}
@@ -228,7 +232,7 @@ func (cfg Config) Run(ctx context.Context, output collector.Output, health colle
 		names []string
 	}{
 		{cfg.Lifecycle, []string{"process.create", "process.exit"}},
-		{fileCgroup != 0, []string{"file.open"}}, {cfg.FileIO, []string{"file.read", "file.write"}}, {networkCgroup != 0, []string{"network.connect"}},
+		{fileCgroup != 0, []string{"file.open"}}, {cfg.FileIO, []string{"file.read", "file.write"}}, {networkCgroup != 0, []string{"network.connect"}}, {cfg.NetworkResults, []string{"network.connect_result"}},
 		{credentialCgroup != 0, []string{"process.credential_commit"}}, {memoryCgroup != 0, []string{"memory.protect"}},
 		{activity.ipc != 0, []string{"ipc.socketpair"}}, {activity.namespace != 0, []string{"namespace.uts_create"}},
 		{activity.module != 0, []string{"kernel.module_lifecycle"}}, {activity.netns != 0, []string{"namespace.net_create"}}, {activity.pipe != 0, []string{"ipc.pipe"}},

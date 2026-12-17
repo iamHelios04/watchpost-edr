@@ -52,6 +52,7 @@ func run(args []string) int {
 	lifecycle := flags.Bool("process-lifecycle", false, "observe process creation and group termination in the lab")
 	fileCgroup := flags.String("file-cgroup", "", "observe regular-file opens in this relative lab cgroup")
 	fileIO := flags.Bool("file-io", false, "also observe successful regular-file reads and writes in the chosen cgroup")
+	networkResults := flags.Bool("network-results", false, "include nonzero stream connect returns in the selected network cgroup")
 	networkCgroup := flags.String("network-cgroup", "", "observe successful IP stream connects in this lab cgroup")
 	credentialCgroup := flags.String("credential-cgroup", "", "observe numeric credential transitions in this lab cgroup")
 	memoryCgroup := flags.String("memory-cgroup", "", "observe successful memory protection requests in this lab cgroup")
@@ -75,7 +76,7 @@ func run(args []string) int {
 		return 2
 	}
 	cfg := loader.Config{
-		EndpointID: *endpoint, Details: *details, RingBytes: uint32(*ring), MeasureLatency: *measure, Lifecycle: *lifecycle, FileCgroup: *fileCgroup, FileIO: *fileIO, NetworkCgroup: *networkCgroup, CredentialCgroup: *credentialCgroup, MemoryCgroup: *memoryCgroup, IPCCgroup: *ipc, NamespaceCgroup: *namespaces, ModuleCgroup: *modules, NetNSCgroup: *netNS, PipeCgroup: *pipes, QueueDepth: *queue, HealthInterval: *interval,
+		EndpointID: *endpoint, Details: *details, RingBytes: uint32(*ring), MeasureLatency: *measure, Lifecycle: *lifecycle, FileCgroup: *fileCgroup, FileIO: *fileIO, NetworkCgroup: *networkCgroup, NetworkResults: *networkResults, CredentialCgroup: *credentialCgroup, MemoryCgroup: *memoryCgroup, IPCCgroup: *ipc, NamespaceCgroup: *namespaces, ModuleCgroup: *modules, NetNSCgroup: *netNS, PipeCgroup: *pipes, QueueDepth: *queue, HealthInterval: *interval,
 	}
 	now := time.Now()
 	deadline := now.Add(*duration)

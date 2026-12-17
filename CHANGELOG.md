@@ -59,3 +59,5 @@
 - Added optional signed configuration checkpoints, extended Linux credential records and a no-attach CO-RE relocation test.
 
 - Added a reproducible private Debian lab package and non-root signature and package transaction regression.
+
+- Added the opt-in network return profile and local due-renewal command.

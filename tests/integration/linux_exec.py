@@ -28,7 +28,7 @@ def check(condition, reason):
 
 
 class Session:
-    def __init__(self, binary, *, details=False, ring=262144, duration=30, small_pipe=False, measure=False, lifecycle=False, file_cgroup="", network_cgroup="", credential_cgroup="", memory_cgroup="", activity_group="", delivery=False, drop_capabilities=False, file_io=False, netns_cgroup="", pipe_cgroup="", ipc_cgroup="", byte_limit=BYTE_LIMIT):
+    def __init__(self, binary, *, details=False, ring=262144, duration=30, small_pipe=False, measure=False, lifecycle=False, file_cgroup="", network_cgroup="", network_results=False, credential_cgroup="", memory_cgroup="", activity_group="", delivery=False, drop_capabilities=False, file_io=False, netns_cgroup="", pipe_cgroup="", ipc_cgroup="", byte_limit=BYTE_LIMIT):
         args = ["/usr/bin/setpriv", "--no-new-privs", "--bounding-set=" + CAPS, binary,
                 "-endpoint-id", ENDPOINT, "-duration", f"{duration}s", "-ring-bytes", str(ring)]
         if drop_capabilities:
@@ -45,6 +45,8 @@ class Session:
             args.append("-file-io")
         if network_cgroup:
             args.extend(["-network-cgroup", network_cgroup])
+        if network_results:
+            args.append("-network-results")
         if credential_cgroup:
             args.extend(["-credential-cgroup", credential_cgroup])
         if memory_cgroup:

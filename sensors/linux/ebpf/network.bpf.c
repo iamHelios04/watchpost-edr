@@ -23,18 +23,23 @@ struct network_connect_record {
 	__u16 port;
 	__u8 address[16];
 	__u8 has_start;
-	__u8 reserved[7];
+	__u8 reserved[3];
+	__u32 error_number;
 };
 _Static_assert(sizeof(struct network_connect_record) == 64, "network record size");
 _Static_assert(__builtin_offsetof(struct network_connect_record, address) == 40, "address offset");
 
+_Static_assert(__builtin_offsetof(struct network_connect_record, error_number) == 60, "return offset");
+const volatile __u32 network_results = 0;
 const volatile __u64 network_cgroup = 0;
 
 SEC("fexit/inet_stream_connect")
 int observe_network_connect(const __u64 *ctx)
 {
 	__u64 id = bpf_get_current_cgroup_id();
-	if (!network_cgroup || id != network_cgroup || (__s32)ctx[4] != 0)
+	__s32 result = (__s32)ctx[4];
+	if (!network_cgroup || id != network_cgroup || (result && !network_results) ||
+	    result > 0 || result < -4095)
 		return 0;
 	const void *peer = (const void *)ctx[1];
 	int length = (__s32)ctx[2];
@@ -75,7 +80,8 @@ int observe_network_connect(const __u64 *ctx)
 		return 0;
 	}
 	__builtin_memset(record, 0, sizeof(*record));
-	record->version = 1;
+	record->version = result ? 2 : 1;
+	record->error_number = -result;
 	record->size = sizeof(*record);
 	record->monotonic_ns = now;
 	record->cgroup = id;

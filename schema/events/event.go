@@ -30,6 +30,7 @@ const (
 	NetNSVersion              = "0.12"
 	PipeVersion               = "0.13"
 	ExtendedCredentialVersion = "0.14"
+	NetworkResultVersion      = "0.15"
 	MaxLine                   = 4096
 	ExecSource                = "linux.sched.sched_process_exec"
 	CreationSource            = "linux.sched.sched_process_fork"
@@ -195,7 +196,21 @@ func (v CredentialValues) valid() bool {
 	return err == nil && strconv.FormatUint(permitted, 10) == v.PermittedCaps && effective & ^permitted == 0 && (v.Details == nil || v.Details.valid(permitted))
 }
 
+// ConnectOutcome describes the Linux amd64 hook return only.
+// Other negative results can include internal restart codes.
+func ConnectOutcome(errno uint32) string {
+	switch errno {
+	case 115, 114:
+		return "pending" // EINPROGRESS, EALREADY
+	case 111, 110, 101, 113, 13, 1:
+		return "failure" // refused, timeout, unreachable, denied
+	default:
+		return "observed"
+	}
+}
+
 type Network struct {
+	LinuxErrno  uint32 `json:"linux_errno,omitempty"`
 	Family      string `json:"family"`
 	PeerAddress string `json:"peer_address"`
 	PeerPort    uint16 `json:"peer_port"`
@@ -286,7 +301,8 @@ func (e Event) Validate() error {
 	memoryProtect := e.Type == "memory.protect"
 	ipc, namespace, module := e.Type == "ipc.socketpair", (e.Type == "namespace.uts_create" || e.Type == "namespace.net_create"), e.Type == "kernel.module_lifecycle"
 	hasFile := e.Type == "file.open" || e.Type == "file.read" || e.Type == "file.write"
-	scoped := hasFile || e.Type == "network.connect" || credentialCommit || memoryProtect || ipc || e.Type == "ipc.pipe" || namespace || module
+	hasNetwork := e.Type == "network.connect" || e.Type == "network.connect_result"
+	scoped := hasFile || hasNetwork || credentialCommit || memoryProtect || ipc || e.Type == "ipc.pipe" || namespace || module
 	if (e.IPC != nil) != ipc || (e.Namespace != nil) != namespace || (e.Module != nil) != module {
 		return errors.New("incorrect activity payload")
 	}
@@ -312,7 +328,7 @@ func (e Event) Validate() error {
 	} else if e.Extensions.Linux.CgroupID != "" {
 		return errors.New("unexpected cgroup scope")
 	}
-	if (e.File != nil) != hasFile || (e.Network != nil) != (e.Type == "network.connect") {
+	if (e.File != nil) != hasFile || (e.Network != nil) != hasNetwork {
 		return errors.New("incorrect source-specific fields")
 	}
 	if (e.Memory != nil) != memoryProtect {
@@ -347,6 +363,9 @@ func (e Event) Validate() error {
 		}
 	}
 	if network := e.Network; network != nil {
+		if network.LinuxErrno > 4095 || (network.LinuxErrno != 0) != (e.Type == "network.connect_result") {
+			return errors.New("invalid network return")
+		}
 		addr, err := netip.ParseAddr(network.PeerAddress)
 		if err != nil || addr.Zone() != "" || addr.String() != network.PeerAddress || network.PeerPort == 0 ||
 			(network.Family != "ipv4" && network.Family != "ipv6") ||
@@ -428,6 +447,9 @@ func (e Event) validClassification(minor uint64) bool {
 			((e.Type == "file.read" && e.Action == "read" && e.Source == FileReadSource) ||
 				(e.Type == "file.write" && e.Action == "write" && e.Source == FileWriteSource))
 	}
+	if e.Type == "network.connect_result" {
+		return minor >= 15 && e.Category == "network" && e.Action == "connect" && e.Network != nil && e.Outcome == ConnectOutcome(e.Network.LinuxErrno) && e.Source == NetworkSource
+	}
 	if e.Type == "network.connect" {
 		return minor >= 6 && e.Category == "network" && e.Action == "connect" &&
 			e.Outcome == "success" && e.Source == NetworkSource
@@ -491,7 +513,7 @@ func (e Event) availability(path string, present bool) error {
 }
 
 func (e Event) Line() ([]byte, error) {
-	if e.SchemaVersion != Version && e.SchemaVersion != LifecycleVersion && e.SchemaVersion != AncestryVersion && e.SchemaVersion != FileVersion && e.SchemaVersion != NetworkVersion && e.SchemaVersion != CredentialVersion && e.SchemaVersion != MemoryVersion && e.SchemaVersion != ActivityVersion && e.SchemaVersion != ExitStatusVersion && e.SchemaVersion != FileIOVersion && e.SchemaVersion != NetNSVersion && e.SchemaVersion != PipeVersion && e.SchemaVersion != ExtendedCredentialVersion {
+	if e.SchemaVersion != Version && e.SchemaVersion != LifecycleVersion && e.SchemaVersion != AncestryVersion && e.SchemaVersion != FileVersion && e.SchemaVersion != NetworkVersion && e.SchemaVersion != CredentialVersion && e.SchemaVersion != MemoryVersion && e.SchemaVersion != ActivityVersion && e.SchemaVersion != ExitStatusVersion && e.SchemaVersion != FileIOVersion && e.SchemaVersion != NetNSVersion && e.SchemaVersion != PipeVersion && e.SchemaVersion != ExtendedCredentialVersion && e.SchemaVersion != NetworkResultVersion {
 		return nil, errors.New("cannot emit another schema version")
 	}
 	if err := e.Validate(); err != nil {

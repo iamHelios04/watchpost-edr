@@ -11,3 +11,9 @@ Ubuntu 24.04.5 amd64, kernel 6.8.0-151-generic. Binary SHA-256 `e5c6e6edd1d9f288
 Both successful stream connections arrived with independently verified IPv4 and IPv6 endpoints, address families, ports, child PID, scope and success. The refused connection, UDP connect and successful connection outside the cgroup did not produce network events. Two hits and writes reconciled with zero reservation failures and zero discards. Peak collector RSS was 39,907,328 bytes during the short test. Shutdown took 0.230s and kernel program, map and link cleanup was verified. The harness removed the cgroup when its synthetic child exited.
 
 Native evidence is limited to these scoped synchronous stream operations. Accept, asynchronous completion, datagrams, listening state, packet flows, broad workload performance and other kernels remain open.
+
+## Optional connection results
+
+Add -network-results to the existing explicit -network-cgroup profile. Signed configurations use network_results. The opt-in fexit program records negative inet_stream_connect return values as positive Linux codes in network.linux_errno. Schema 0.15 uses network.connect_result with pending for EINPROGRESS and EALREADY, failure for selected definitive errors, and observed for other negative hook results. Pending does not establish a final connection. Ordinary successful records retain schema 0.6. No packet data is read.
+
+The generated object matched SHA-256 2afddcb74aaa2d048d4c30b55884e4267c034495170631aecdcc16eab2017b07 twice. Local synthetic classification, disabled-profile denial, bounds, round trips and offline relocation passed. Run linux_network.py with and without --results in the guest. Native verification is pending.

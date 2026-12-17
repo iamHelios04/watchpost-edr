@@ -34,6 +34,7 @@ type Settings struct {
 	Lifecycle       bool   `json:"lifecycle,omitempty"`
 	File            string `json:"file,omitempty"`
 	FileIO          bool   `json:"file_io,omitempty"`
+	NetworkResults  bool   `json:"network_results,omitempty"`
 	Network         string `json:"network,omitempty"`
 	Credential      string `json:"credential,omitempty"`
 	Memory          string `json:"memory,omitempty"`

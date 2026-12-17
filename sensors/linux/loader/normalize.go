@@ -17,6 +17,7 @@ type profile struct {
 	activityScopes                                            activityScopes
 	details, lifecycle                                        bool
 	fileIO                                                    bool
+	networkResults                                            bool
 	fileCgroup, networkCgroup, credentialCgroup, memoryCgroup uint64
 	endpoint, session, boot, sensor                           string
 }
@@ -154,7 +155,7 @@ func (p profile) decodeAndNormalize(b []byte, received time.Time, random io.Read
 	}
 	if len(b) == networkRecordSize {
 		o, err := decodeNetwork(b, p.networkCgroup)
-		if err != nil {
+		if err != nil || o.errno != 0 && !p.networkResults {
 			return events.Event{}, 0, false, errInvalidRecord
 		}
 		e, missing, err := p.normalizeNetwork(o, received, random)

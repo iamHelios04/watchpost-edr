@@ -74,3 +74,5 @@ Schema 0.12 defines namespace.net_create from a successful CLONE_NEWNET unshare.
 Schema 0.13 defines ipc.pipe for a successful do_pipe2 return in an explicitly selected cgroup. It carries the scoped process identity and capture time. Failed allocation and failed user copy do not emit ipc.pipe. Pipe descriptor numbers, flags and payloads are omitted. The socketpair profile remains separately selectable. [Linux pipe implementation](https://github.com/torvalds/linux/blob/v6.8/fs/pipe.c)
 
 Credential schema 0.14 requires both snapshots to include details with numeric saved_uid, saved_gid, filesystem_uid and filesystem_gid and canonical decimal ambient_caps, inheritable_caps and bounding_caps. A transition can affect only these fields. Older credential JSON retains the 0.7 shape. See [credential evidence](../development/linux-credentials.md).
+
+Schema 0.15 adds network.connect_result in the optional network results profile. See [network evidence](../development/linux-network.md) for the return-code mapping and scope.

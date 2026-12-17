@@ -29,6 +29,7 @@ const (
 	networkMapEvents                 = "events"
 	networkProgObserveNetworkConnect = "observe_network_connect"
 	networkVarNetworkCgroup          = "network_cgroup"
+	networkVarNetworkResults         = "network_results"
 )
 
 // loadNetwork returns the embedded CollectionSpec for network.
@@ -88,7 +89,8 @@ type networkMapSpecs struct {
 //
 // It can be passed ebpf.CollectionSpec.Assign.
 type networkVariableSpecs struct {
-	NetworkCgroup *ebpf.VariableSpec `ebpf:"network_cgroup"`
+	NetworkCgroup  *ebpf.VariableSpec `ebpf:"network_cgroup"`
+	NetworkResults *ebpf.VariableSpec `ebpf:"network_results"`
 }
 
 // networkObjects contains all objects after they have been loaded into the kernel.
@@ -126,7 +128,8 @@ func (m *networkMaps) Close() error {
 //
 // It can be passed to loadNetworkObjects or ebpf.CollectionSpec.LoadAndAssign.
 type networkVariables struct {
-	NetworkCgroup *ebpf.Variable `ebpf:"network_cgroup"`
+	NetworkCgroup  *ebpf.Variable `ebpf:"network_cgroup"`
+	NetworkResults *ebpf.Variable `ebpf:"network_results"`
 }
 
 // networkPrograms contains all programs after they have been loaded into the kernel.

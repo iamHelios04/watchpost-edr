@@ -107,3 +107,7 @@ Two independent builds each of lab versions 0.0.1 and 0.0.2 produced matching di
 ### M18 · local renewal workflow
 
 The Linux identity CLI integration passed initial enrollment, suppression of premature requests, due CSR generation, separate lab issuance, renewal and idempotent activation. Revoked renewal, wrong trust domain and CRL rollback were denied. The issuer and client remain separate. A trusted remote authorization service and delivery mechanism, scheduling and live credential replacement remain open.
+
+### M5 · opt-in stream connect return values
+
+The scoped profile can now preserve negative hook results, including refused and pending connections. Local ABI, schema, opt-in restriction and offline relocation tests passed. The guest test is prepared. Nonblocking completion, server activity, UDP and flow lifetime remain open. No score change.

@@ -19,10 +19,10 @@ import (
 	"helios.local/edr/schema/events"
 )
 
-const networkObjectSHA256 = "95e129e3ce7111cc2b9ea91d9c24ae9a06db3f068534d66d458255663e5b4269"
+const networkObjectSHA256 = "2afddcb74aaa2d048d4c30b55884e4267c034495170631aecdcc16eab2017b07"
 const networkRecordSize = 64
 
-func attachNetwork(types *btf.Spec, obj *execObjects, ring uint32, cgroup uint64) (func() error, error) {
+func attachNetwork(types *btf.Spec, obj *execObjects, ring uint32, cgroup uint64, results bool) (func() error, error) {
 	var hook *btf.Func
 	if err := types.TypeByName("inet_stream_connect", &hook); err != nil {
 		return nil, &StageError{"network_btf", err}
@@ -51,6 +51,11 @@ func attachNetwork(types *btf.Spec, obj *execObjects, ring uint32, cgroup uint64
 	if err := spec.Variables[networkVarNetworkCgroup].Set(cgroup); err != nil {
 		return nil, &StageError{"network_scope", err}
 	}
+	if results {
+		if err := spec.Variables[networkVarNetworkResults].Set(uint32(1)); err != nil {
+			return nil, &StageError{"network_results", err}
+		}
+	}
 	var programs networkPrograms
 	if err := spec.LoadAndAssign(&programs, obj.sharedOptions(types)); err != nil {
 		return nil, &StageError{"network_load", err}
@@ -66,22 +71,27 @@ func attachNetwork(types *btf.Spec, obj *execObjects, ring uint32, cgroup uint64
 
 type networkObservation struct {
 	monotonic, cgroup, start uint64
-	pid, scope               uint32
+	pid, scope, errno        uint32
 	port                     uint16
 	addr                     netip.Addr
 }
 
 func decodeNetwork(b []byte, cgroup uint64) (networkObservation, error) {
-	if len(b) != networkRecordSize || binary.LittleEndian.Uint16(b[32:34]) != 1 ||
+	if len(b) != networkRecordSize ||
 		binary.LittleEndian.Uint16(b[34:36]) != networkRecordSize || b[56] > 1 {
 		return networkObservation{}, errors.New("invalid network record header")
 	}
-	for _, v := range b[57:] {
+	version := binary.LittleEndian.Uint16(b[32:34])
+	errno := binary.LittleEndian.Uint32(b[60:])
+	if !((version == 1 && errno == 0) || (version == 2 && errno > 0 && errno <= 4095)) {
+		return networkObservation{}, errors.New("invalid network return")
+	}
+	for _, v := range b[57:60] {
 		if v != 0 {
 			return networkObservation{}, errors.New("nonzero network record padding")
 		}
 	}
-	o := networkObservation{
+	o := networkObservation{errno: errno,
 		monotonic: binary.LittleEndian.Uint64(b[:8]),
 		cgroup:    binary.LittleEndian.Uint64(b[8:16]),
 		start:     binary.LittleEndian.Uint64(b[16:24]),
@@ -124,6 +134,12 @@ func (p profile) normalizeNetwork(o networkObservation, received time.Time, rand
 		family = "ipv4"
 	}
 	e.Network = &events.Network{Family: family, PeerAddress: o.addr.String(), PeerPort: o.port, PeerScopeID: o.scope}
+	if o.errno != 0 {
+		e.SchemaVersion = events.NetworkResultVersion
+		e.Type = "network.connect_result"
+		e.Network.LinuxErrno = o.errno
+		e.Outcome = events.ConnectOutcome(o.errno)
+	}
 	e.Extensions.Linux.CgroupID = strconv.FormatUint(o.cgroup, 10)
 	missing := p.setScopedProcess(&e, o.pid, o.start)
 	return e, missing, nil
