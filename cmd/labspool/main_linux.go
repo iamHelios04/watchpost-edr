@@ -43,6 +43,7 @@ func main() {
 func run(args []string) (err error) {
 	flags := flag.NewFlagSet("labspool", flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
+	recovery := flags.String("recovery-dir", "", "empty private directory for authenticated recovery")
 	dir := flags.String("directory", "", "existing private spool directory")
 	keyFD := flags.Int("key-fd", -1, "inherited pipe carrying 32 key bytes")
 	nextKeyFD := flags.Int("next-key-fd", -1, "inherited pipe carrying the replacement 32-byte key")
@@ -69,6 +70,9 @@ func run(args []string) (err error) {
 		return errors.New("invalid spool arguments")
 	}
 	command := flags.Arg(0)
+	if (*recovery != "") != (command == "recover") {
+		return errors.New("invalid recovery destination")
+	}
 	if command == "import-revocations" {
 		if flags.NArg() != 1 || *identityDir == "" || *identityCA == "" || *identityCRL == "" {
 			return errors.New("revocation import requires an explicit state directory, issuer and snapshot")
@@ -105,11 +109,11 @@ func run(args []string) (err error) {
 	if *dir == "" || *keyFD < 3 {
 		return errors.New("invalid spool arguments")
 	}
-	if command == "ack" {
+	if command == "ack" || command == "lineage" {
 		if flags.NArg() != 2 || !events.ValidUUID(flags.Arg(1)) {
 			return errors.New("invalid acknowledgment")
 		}
-	} else if (command != "put" && command != "replay" && command != "expire" && command != "send" && command != "rotate-key") || flags.NArg() != 1 {
+	} else if (command != "recover" && command != "put" && command != "replay" && command != "expire" && command != "send" && command != "rotate-key") || flags.NArg() != 1 {
 		return errors.New("invalid spool command")
 	}
 	if command == "rotate-key" {
@@ -125,6 +129,12 @@ func run(args []string) (err error) {
 	}
 	defer clear(key[:])
 	limits := spool.Limits{Records: *maxRecords, Bytes: *maxBytes, Age: *maxAge}
+	if command == "recover" {
+		ctx, stop := signal.NotifyContext(context.Background(), unix.SIGINT, unix.SIGTERM)
+		defer stop()
+		report, err := spool.Recover(ctx, *dir, *recovery, key[:], limits)
+		return errors.Join(err, json.NewEncoder(os.Stderr).Encode(report))
+	}
 	if command == "rotate-key" {
 		var nextKey [32]byte
 		if err := readSpoolKey(*nextKeyFD, &nextKey); err != nil {
@@ -165,6 +175,14 @@ func run(args []string) (err error) {
 			}
 			count++
 		}
+	case "lineage":
+		ctx, stop := signal.NotifyContext(context.Background(), unix.SIGINT, unix.SIGTERM)
+		defer stop()
+		chain, e := s.Lineage(ctx, flags.Arg(1))
+		if e != nil {
+			return e
+		}
+		return json.NewEncoder(os.Stdout).Encode(chain)
 	case "replay":
 		err = s.Replay(time.Now(), func(line []byte) error {
 			if _, err := os.Stdout.Write(line); err != nil {

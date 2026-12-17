@@ -184,3 +184,7 @@ Added opt-in lifecycle and mixed cgroup delivery with an explicit type allowlist
 ### Local regression evidence · 2026-12-17
 
 M12 decoder fuzzing passed 84,966 executions in a 30-second bounded run. M13–M16 gained separate sensor and persistence timing with 1,500 measured synthetic appends and exact replay. M17–M18 identity checks and M20 artifact-only signed distinct-binary upgrade and rollback passed on the current build. Shared packages cross-compiled without native validation. These are local checks. No VM outage acceptance, production performance, fleet trust or package lifecycle credit was awarded. See PROGRESS.md and PERFORMANCE.md for details. The historical 20-row baseline remains at 13.50/20.
+
+### M3 and M15 · retained ancestry and offline recovery
+
+Unprivileged race tests passed for reconstruction after encrypted spool reopen, out-of-order timestamps, simulated PID reuse and missing parent records. Recovery copied one authenticated record from a five-entry damaged fixture, preserved age and source contents, rejected two entries and reported one expired and one staged entry. Cancellation, active-writer refusal and nonempty destination denial passed. Permanent post-ack history, native PID reuse, real filesystem damage and power interruption remain pending. No score change.

@@ -106,6 +106,17 @@ func newSealer(key []byte) (cipher.AEAD, error) {
 }
 
 func open(path string, key []byte, limits Limits, previous cipher.AEAD) (_ *Spool, err error) {
+	s, err := lockDirectory(path, key, limits, previous)
+	if err != nil {
+		return nil, err
+	}
+	if err = s.inventory(); err != nil {
+		return nil, errors.Join(err, s.Close())
+	}
+	return s, nil
+}
+
+func lockDirectory(path string, key []byte, limits Limits, previous cipher.AEAD) (_ *Spool, err error) {
 	if limits.Records < 1 || limits.Records > MaxRecords ||
 		limits.Bytes < maxEncrypted || limits.Bytes > MaxBytes || limits.Age <= 0 || limits.Age > 7*24*time.Hour || limits.ReserveBytes < 0 || limits.ReserveBytes > MaxBytes {
 		return nil, errors.New("invalid spool limits")
@@ -139,9 +150,6 @@ func open(path string, key []byte, limits Limits, previous cipher.AEAD) (_ *Spoo
 	}
 	if err = unix.Flock(int(s.dir.Fd()), unix.LOCK_EX|unix.LOCK_NB); err != nil {
 		return nil, fmt.Errorf("lock spool: %w", err)
-	}
-	if err = s.inventory(); err != nil {
-		return nil, err
 	}
 	return s, nil
 }
