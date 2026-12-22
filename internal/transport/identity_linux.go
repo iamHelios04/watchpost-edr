@@ -258,6 +258,11 @@ func (s *IdentityStore) ActivateRenewal(certificates []byte, roots *x509.CertPoo
 }
 
 func (s *IdentityStore) activate(certificates []byte, roots *x509.CertPool, policy *PeerPolicy, now time.Time) error {
+	return s.activateWithPermit(certificates, roots, policy, now, false)
+}
+
+// A separate operator permit allows a shorter-lived replacement during recovery.
+func (s *IdentityStore) activateWithPermit(certificates []byte, roots *x509.CertPool, policy *PeerPolicy, now time.Time, recovery bool) error {
 	if len(certificates) > maxIdentitySize || !bytes.HasSuffix(bytes.TrimSpace(certificates), []byte("-----END CERTIFICATE-----")) {
 		return errors.New("invalid issued certificate PEM")
 	}
@@ -297,7 +302,7 @@ func (s *IdentityStore) activate(certificates []byte, roots *x509.CertPool, poli
 	if current.Leaf != nil && bytes.Equal(current.Leaf.Raw, pair.Leaf.Raw) {
 		return s.dir.Sync()
 	}
-	if current.Leaf != nil && (!pair.Leaf.NotAfter.After(current.Leaf.NotAfter) ||
+	if current.Leaf != nil && (!recovery && !pair.Leaf.NotAfter.After(current.Leaf.NotAfter) ||
 		bytes.Equal(current.Leaf.RawSubjectPublicKeyInfo, pair.Leaf.RawSubjectPublicKeyInfo)) {
 		return errors.New("replacement identity must use a fresh key and extend expiry")
 	}

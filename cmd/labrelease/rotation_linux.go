@@ -8,6 +8,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"syscall"
+	"time"
 
 	"helios.local/edr/internal/spool"
 	"helios.local/edr/schema/events"
@@ -42,4 +43,30 @@ func rotateServiceKey(kind, endpoint string) error {
 		Rotated int    `json:"rotated_records"`
 		State   string `json:"state"`
 	}{kind, count, "complete"})
+}
+
+// pruneHistory never opens the delivery queue. An active service holds the
+// history lock and performs its own maintenance.
+func pruneHistory(endpoint string) (err error) {
+	credentials := os.Getenv("CREDENTIALS_DIRECTORY")
+	if !events.ValidUUID(endpoint) || !filepath.IsAbs(credentials) {
+		return errors.New("invalid history maintenance scope")
+	}
+	key, err := input(filepath.Join(credentials, "history.key"), 32)
+	if err != nil {
+		return err
+	}
+	defer clear(key)
+	h, err := spool.OpenHistory(filepath.Join("/var/lib/helios-lab-history", endpoint), key, endpoint, 0)
+	if errors.Is(err, syscall.EWOULDBLOCK) {
+		return json.NewEncoder(os.Stdout).Encode(map[string]string{"maintenance": "busy"})
+	}
+	if err != nil {
+		return err
+	}
+	defer func() { err = errors.Join(err, h.Close()) }()
+	if err = h.Prune(time.Now()); err != nil {
+		return err
+	}
+	return json.NewEncoder(os.Stdout).Encode(h.Stats())
 }

@@ -25,36 +25,47 @@ type objectsExecCounters struct {
 //
 // Used for safe lookups in a Collection or CollectionSpec.
 const (
-	objectsMapCounters        = "counters"
-	objectsMapEvents          = "events"
-	objectsProgCredGroups     = "cred_groups"
-	objectsProgCredOverride   = "cred_override"
-	objectsProgCredRestore    = "cred_restore"
-	objectsProgFileAttr       = "file_attr"
-	objectsProgFileIterRead   = "file_iter_read"
-	objectsProgFileIterWrite  = "file_iter_write"
-	objectsProgFileLink       = "file_link"
-	objectsProgFileReadv      = "file_readv"
-	objectsProgFileRename     = "file_rename"
-	objectsProgFileUnlink     = "file_unlink"
-	objectsProgFileWritev     = "file_writev"
-	objectsProgLocalBind      = "local_bind"
-	objectsProgLocalConnect   = "local_connect"
-	objectsProgLocalDatagram  = "local_datagram"
-	objectsProgMapping        = "mapping"
-	objectsProgNsSwitch       = "ns_switch"
-	objectsProgSocketAccept   = "socket_accept"
-	objectsProgSocketBind4    = "socket_bind4"
-	objectsProgSocketBind6    = "socket_bind6"
-	objectsProgSocketClose    = "socket_close"
-	objectsProgSocketConnect  = "socket_connect"
-	objectsProgSocketListen   = "socket_listen"
-	objectsProgSocketShutdown = "socket_shutdown"
-	objectsProgUdpReceive     = "udp_receive"
-	objectsProgUdpSend        = "udp_send"
-	objectsVarContextScope    = "context_scope"
-	objectsVarMutationScope   = "mutation_scope"
-	objectsVarSocketScope     = "socket_scope"
+	objectsMapCounters          = "counters"
+	objectsMapEvents            = "events"
+	objectsProgBpfCheck         = "bpf_check"
+	objectsProgCredGroups       = "cred_groups"
+	objectsProgCredOverride     = "cred_override"
+	objectsProgCredRestore      = "cred_restore"
+	objectsProgFifoRequest      = "fifo_request"
+	objectsProgFileAttr         = "file_attr"
+	objectsProgFileCloseRequest = "file_close_request"
+	objectsProgFileIterRead     = "file_iter_read"
+	objectsProgFileIterWrite    = "file_iter_write"
+	objectsProgFileLink         = "file_link"
+	objectsProgFileReadv        = "file_readv"
+	objectsProgFileRename       = "file_rename"
+	objectsProgFileUnlink       = "file_unlink"
+	objectsProgFileWritev       = "file_writev"
+	objectsProgGroupRequest     = "group_request"
+	objectsProgLocalBind        = "local_bind"
+	objectsProgLocalConnect     = "local_connect"
+	objectsProgLocalDatagram    = "local_datagram"
+	objectsProgMapping          = "mapping"
+	objectsProgNsSwitch         = "ns_switch"
+	objectsProgParentSnapshot   = "parent_snapshot"
+	objectsProgRemoteRequest    = "remote_request"
+	objectsProgShmCheck         = "shm_check"
+	objectsProgSocketAccept     = "socket_accept"
+	objectsProgSocketBind4      = "socket_bind4"
+	objectsProgSocketBind6      = "socket_bind6"
+	objectsProgSocketClose      = "socket_close"
+	objectsProgSocketConnect    = "socket_connect"
+	objectsProgSocketListen     = "socket_listen"
+	objectsProgSocketShutdown   = "socket_shutdown"
+	objectsProgSystemBusRequest = "system_bus_request"
+	objectsProgTcpReceive       = "tcp_receive"
+	objectsProgTcpSend          = "tcp_send"
+	objectsProgUdpReceive       = "udp_receive"
+	objectsProgUdpSend          = "udp_send"
+	objectsVarContextScope      = "context_scope"
+	objectsVarEvidenceScope     = "evidence_scope"
+	objectsVarMutationScope     = "mutation_scope"
+	objectsVarSocketScope       = "socket_scope"
 )
 
 // loadObjects returns the embedded CollectionSpec for objects.
@@ -99,31 +110,41 @@ type objectsSpecs struct {
 //
 // It can be passed ebpf.CollectionSpec.Assign.
 type objectsProgramSpecs struct {
-	CredGroups     *ebpf.ProgramSpec `ebpf:"cred_groups"`
-	CredOverride   *ebpf.ProgramSpec `ebpf:"cred_override"`
-	CredRestore    *ebpf.ProgramSpec `ebpf:"cred_restore"`
-	FileAttr       *ebpf.ProgramSpec `ebpf:"file_attr"`
-	FileIterRead   *ebpf.ProgramSpec `ebpf:"file_iter_read"`
-	FileIterWrite  *ebpf.ProgramSpec `ebpf:"file_iter_write"`
-	FileLink       *ebpf.ProgramSpec `ebpf:"file_link"`
-	FileReadv      *ebpf.ProgramSpec `ebpf:"file_readv"`
-	FileRename     *ebpf.ProgramSpec `ebpf:"file_rename"`
-	FileUnlink     *ebpf.ProgramSpec `ebpf:"file_unlink"`
-	FileWritev     *ebpf.ProgramSpec `ebpf:"file_writev"`
-	LocalBind      *ebpf.ProgramSpec `ebpf:"local_bind"`
-	LocalConnect   *ebpf.ProgramSpec `ebpf:"local_connect"`
-	LocalDatagram  *ebpf.ProgramSpec `ebpf:"local_datagram"`
-	Mapping        *ebpf.ProgramSpec `ebpf:"mapping"`
-	NsSwitch       *ebpf.ProgramSpec `ebpf:"ns_switch"`
-	SocketAccept   *ebpf.ProgramSpec `ebpf:"socket_accept"`
-	SocketBind4    *ebpf.ProgramSpec `ebpf:"socket_bind4"`
-	SocketBind6    *ebpf.ProgramSpec `ebpf:"socket_bind6"`
-	SocketClose    *ebpf.ProgramSpec `ebpf:"socket_close"`
-	SocketConnect  *ebpf.ProgramSpec `ebpf:"socket_connect"`
-	SocketListen   *ebpf.ProgramSpec `ebpf:"socket_listen"`
-	SocketShutdown *ebpf.ProgramSpec `ebpf:"socket_shutdown"`
-	UdpReceive     *ebpf.ProgramSpec `ebpf:"udp_receive"`
-	UdpSend        *ebpf.ProgramSpec `ebpf:"udp_send"`
+	BpfCheck         *ebpf.ProgramSpec `ebpf:"bpf_check"`
+	CredGroups       *ebpf.ProgramSpec `ebpf:"cred_groups"`
+	CredOverride     *ebpf.ProgramSpec `ebpf:"cred_override"`
+	CredRestore      *ebpf.ProgramSpec `ebpf:"cred_restore"`
+	FifoRequest      *ebpf.ProgramSpec `ebpf:"fifo_request"`
+	FileAttr         *ebpf.ProgramSpec `ebpf:"file_attr"`
+	FileCloseRequest *ebpf.ProgramSpec `ebpf:"file_close_request"`
+	FileIterRead     *ebpf.ProgramSpec `ebpf:"file_iter_read"`
+	FileIterWrite    *ebpf.ProgramSpec `ebpf:"file_iter_write"`
+	FileLink         *ebpf.ProgramSpec `ebpf:"file_link"`
+	FileReadv        *ebpf.ProgramSpec `ebpf:"file_readv"`
+	FileRename       *ebpf.ProgramSpec `ebpf:"file_rename"`
+	FileUnlink       *ebpf.ProgramSpec `ebpf:"file_unlink"`
+	FileWritev       *ebpf.ProgramSpec `ebpf:"file_writev"`
+	GroupRequest     *ebpf.ProgramSpec `ebpf:"group_request"`
+	LocalBind        *ebpf.ProgramSpec `ebpf:"local_bind"`
+	LocalConnect     *ebpf.ProgramSpec `ebpf:"local_connect"`
+	LocalDatagram    *ebpf.ProgramSpec `ebpf:"local_datagram"`
+	Mapping          *ebpf.ProgramSpec `ebpf:"mapping"`
+	NsSwitch         *ebpf.ProgramSpec `ebpf:"ns_switch"`
+	ParentSnapshot   *ebpf.ProgramSpec `ebpf:"parent_snapshot"`
+	RemoteRequest    *ebpf.ProgramSpec `ebpf:"remote_request"`
+	ShmCheck         *ebpf.ProgramSpec `ebpf:"shm_check"`
+	SocketAccept     *ebpf.ProgramSpec `ebpf:"socket_accept"`
+	SocketBind4      *ebpf.ProgramSpec `ebpf:"socket_bind4"`
+	SocketBind6      *ebpf.ProgramSpec `ebpf:"socket_bind6"`
+	SocketClose      *ebpf.ProgramSpec `ebpf:"socket_close"`
+	SocketConnect    *ebpf.ProgramSpec `ebpf:"socket_connect"`
+	SocketListen     *ebpf.ProgramSpec `ebpf:"socket_listen"`
+	SocketShutdown   *ebpf.ProgramSpec `ebpf:"socket_shutdown"`
+	SystemBusRequest *ebpf.ProgramSpec `ebpf:"system_bus_request"`
+	TcpReceive       *ebpf.ProgramSpec `ebpf:"tcp_receive"`
+	TcpSend          *ebpf.ProgramSpec `ebpf:"tcp_send"`
+	UdpReceive       *ebpf.ProgramSpec `ebpf:"udp_receive"`
+	UdpSend          *ebpf.ProgramSpec `ebpf:"udp_send"`
 }
 
 // objectsMapSpecs contains maps before they are loaded into the kernel.
@@ -139,6 +160,7 @@ type objectsMapSpecs struct {
 // It can be passed ebpf.CollectionSpec.Assign.
 type objectsVariableSpecs struct {
 	ContextScope  *ebpf.VariableSpec `ebpf:"context_scope"`
+	EvidenceScope *ebpf.VariableSpec `ebpf:"evidence_scope"`
 	MutationScope *ebpf.VariableSpec `ebpf:"mutation_scope"`
 	SocketScope   *ebpf.VariableSpec `ebpf:"socket_scope"`
 }
@@ -179,6 +201,7 @@ func (m *objectsMaps) Close() error {
 // It can be passed to loadObjectsObjects or ebpf.CollectionSpec.LoadAndAssign.
 type objectsVariables struct {
 	ContextScope  *ebpf.Variable `ebpf:"context_scope"`
+	EvidenceScope *ebpf.Variable `ebpf:"evidence_scope"`
 	MutationScope *ebpf.Variable `ebpf:"mutation_scope"`
 	SocketScope   *ebpf.Variable `ebpf:"socket_scope"`
 }
@@ -187,39 +210,52 @@ type objectsVariables struct {
 //
 // It can be passed to loadObjectsObjects or ebpf.CollectionSpec.LoadAndAssign.
 type objectsPrograms struct {
-	CredGroups     *ebpf.Program `ebpf:"cred_groups"`
-	CredOverride   *ebpf.Program `ebpf:"cred_override"`
-	CredRestore    *ebpf.Program `ebpf:"cred_restore"`
-	FileAttr       *ebpf.Program `ebpf:"file_attr"`
-	FileIterRead   *ebpf.Program `ebpf:"file_iter_read"`
-	FileIterWrite  *ebpf.Program `ebpf:"file_iter_write"`
-	FileLink       *ebpf.Program `ebpf:"file_link"`
-	FileReadv      *ebpf.Program `ebpf:"file_readv"`
-	FileRename     *ebpf.Program `ebpf:"file_rename"`
-	FileUnlink     *ebpf.Program `ebpf:"file_unlink"`
-	FileWritev     *ebpf.Program `ebpf:"file_writev"`
-	LocalBind      *ebpf.Program `ebpf:"local_bind"`
-	LocalConnect   *ebpf.Program `ebpf:"local_connect"`
-	LocalDatagram  *ebpf.Program `ebpf:"local_datagram"`
-	Mapping        *ebpf.Program `ebpf:"mapping"`
-	NsSwitch       *ebpf.Program `ebpf:"ns_switch"`
-	SocketAccept   *ebpf.Program `ebpf:"socket_accept"`
-	SocketBind4    *ebpf.Program `ebpf:"socket_bind4"`
-	SocketBind6    *ebpf.Program `ebpf:"socket_bind6"`
-	SocketClose    *ebpf.Program `ebpf:"socket_close"`
-	SocketConnect  *ebpf.Program `ebpf:"socket_connect"`
-	SocketListen   *ebpf.Program `ebpf:"socket_listen"`
-	SocketShutdown *ebpf.Program `ebpf:"socket_shutdown"`
-	UdpReceive     *ebpf.Program `ebpf:"udp_receive"`
-	UdpSend        *ebpf.Program `ebpf:"udp_send"`
+	BpfCheck         *ebpf.Program `ebpf:"bpf_check"`
+	CredGroups       *ebpf.Program `ebpf:"cred_groups"`
+	CredOverride     *ebpf.Program `ebpf:"cred_override"`
+	CredRestore      *ebpf.Program `ebpf:"cred_restore"`
+	FifoRequest      *ebpf.Program `ebpf:"fifo_request"`
+	FileAttr         *ebpf.Program `ebpf:"file_attr"`
+	FileCloseRequest *ebpf.Program `ebpf:"file_close_request"`
+	FileIterRead     *ebpf.Program `ebpf:"file_iter_read"`
+	FileIterWrite    *ebpf.Program `ebpf:"file_iter_write"`
+	FileLink         *ebpf.Program `ebpf:"file_link"`
+	FileReadv        *ebpf.Program `ebpf:"file_readv"`
+	FileRename       *ebpf.Program `ebpf:"file_rename"`
+	FileUnlink       *ebpf.Program `ebpf:"file_unlink"`
+	FileWritev       *ebpf.Program `ebpf:"file_writev"`
+	GroupRequest     *ebpf.Program `ebpf:"group_request"`
+	LocalBind        *ebpf.Program `ebpf:"local_bind"`
+	LocalConnect     *ebpf.Program `ebpf:"local_connect"`
+	LocalDatagram    *ebpf.Program `ebpf:"local_datagram"`
+	Mapping          *ebpf.Program `ebpf:"mapping"`
+	NsSwitch         *ebpf.Program `ebpf:"ns_switch"`
+	ParentSnapshot   *ebpf.Program `ebpf:"parent_snapshot"`
+	RemoteRequest    *ebpf.Program `ebpf:"remote_request"`
+	ShmCheck         *ebpf.Program `ebpf:"shm_check"`
+	SocketAccept     *ebpf.Program `ebpf:"socket_accept"`
+	SocketBind4      *ebpf.Program `ebpf:"socket_bind4"`
+	SocketBind6      *ebpf.Program `ebpf:"socket_bind6"`
+	SocketClose      *ebpf.Program `ebpf:"socket_close"`
+	SocketConnect    *ebpf.Program `ebpf:"socket_connect"`
+	SocketListen     *ebpf.Program `ebpf:"socket_listen"`
+	SocketShutdown   *ebpf.Program `ebpf:"socket_shutdown"`
+	SystemBusRequest *ebpf.Program `ebpf:"system_bus_request"`
+	TcpReceive       *ebpf.Program `ebpf:"tcp_receive"`
+	TcpSend          *ebpf.Program `ebpf:"tcp_send"`
+	UdpReceive       *ebpf.Program `ebpf:"udp_receive"`
+	UdpSend          *ebpf.Program `ebpf:"udp_send"`
 }
 
 func (p *objectsPrograms) Close() error {
 	return _ObjectsClose(
+		p.BpfCheck,
 		p.CredGroups,
 		p.CredOverride,
 		p.CredRestore,
+		p.FifoRequest,
 		p.FileAttr,
+		p.FileCloseRequest,
 		p.FileIterRead,
 		p.FileIterWrite,
 		p.FileLink,
@@ -227,11 +263,15 @@ func (p *objectsPrograms) Close() error {
 		p.FileRename,
 		p.FileUnlink,
 		p.FileWritev,
+		p.GroupRequest,
 		p.LocalBind,
 		p.LocalConnect,
 		p.LocalDatagram,
 		p.Mapping,
 		p.NsSwitch,
+		p.ParentSnapshot,
+		p.RemoteRequest,
+		p.ShmCheck,
 		p.SocketAccept,
 		p.SocketBind4,
 		p.SocketBind6,
@@ -239,6 +279,9 @@ func (p *objectsPrograms) Close() error {
 		p.SocketConnect,
 		p.SocketListen,
 		p.SocketShutdown,
+		p.SystemBusRequest,
+		p.TcpReceive,
+		p.TcpSend,
 		p.UdpReceive,
 		p.UdpSend,
 	)

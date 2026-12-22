@@ -70,17 +70,45 @@ func run(args []string) (err error) {
 	issuerState := flags.String("issuer-state", "", "private directory for automatic CRL publication")
 	renewBefore := flags.Duration("renew-before", 15*time.Minute, "lead time for an authorized endpoint renewal")
 	identityLife := flags.Duration("identity-life", time.Hour, "issued endpoint certificate validity")
+	transition := flags.String("transition-permit", "", "operator signed single leaf replacement")
+	operator := flags.String("transition-key", "", "pinned endpoint recovery verification key")
 	identityCA := flags.String("identity-ca", "", "trusted endpoint certificate issuer roots")
 	if err := flags.Parse(args); err != nil || flags.NArg() < 1 || flags.NArg() > 2 {
 		return errors.New("invalid spool arguments")
 	}
 	command := flags.Arg(0)
-	historyQuery := command == "history-lineage" || command == "history-parents"
+	historyQuery := command == "history-timeline" || command == "history-lineage" || command == "history-parents"
 	if (*historyEndpoint != "") != historyQuery {
 		return errors.New("invalid history scope")
 	}
 	if (*recovery != "") != (command == "recover") {
 		return errors.New("invalid recovery destination")
+	}
+	if command == "transition-issuer" {
+		if flags.NArg() != 1 || *private != "" || *issuerState != "" || *identityDir == "" || *revocationsDir == "" || *identityDir == *revocationsDir {
+			return errors.New("invalid transition settings")
+		}
+		ticket, err := readPEM(*transition, false)
+		if err != nil {
+			return err
+		}
+		key, err := readPEM(*operator, false)
+		if err != nil {
+			return err
+		}
+		issuer, err := readPEM(*identityCA, false)
+		if err != nil {
+			return err
+		}
+		reply, err := readPEM(*cert, false)
+		if err != nil {
+			return err
+		}
+		trust := transport.EndpointTrust{URI: *identityURI, Minimum: *identityFloor, IssuerPEM: issuer, IdentityDirectory: *identityDir, Directory: *revocationsDir}
+		return trust.TransitionIssuer(ticket, key, reply, time.Now())
+	}
+	if *operator != "" || *transition != "" {
+		return errors.New("unexpected transition authorization")
 	}
 	if command == "import-receiver-trust" {
 		if flags.NArg() != 1 || *receiverDocument == "" || *receiverKey == "" || *receiverMinimum == 0 || *peer == "" || *crlFloor == 0 || *identityURI == "" || *dir == "" {
@@ -197,7 +225,9 @@ func run(args []string) (err error) {
 		defer stop()
 		var chain any
 		var readErr error
-		if command == "history-parents" {
+		if command == "history-timeline" {
+			chain, readErr = history.Timeline(ctx, flags.Arg(1))
+		} else if command == "history-parents" {
 			chain, readErr = history.Parents(ctx, flags.Arg(1))
 		} else {
 			chain, readErr = history.Lineage(ctx, flags.Arg(1))

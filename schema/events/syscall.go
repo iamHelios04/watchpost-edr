@@ -21,6 +21,21 @@ var syscallNames = []string{
 	"setns", "unshare", "clone", "clone3",
 }
 
+// Extra result hooks require explicit evidence scope at the same cgroup.
+// These describe syscall returns, not individual asynchronous completions.
+var evidenceCalls = []string{
+	"io_setup", "io_destroy", "io_submit", "io_cancel", "io_getevents", "io_pgetevents",
+	"io_uring_setup", "io_uring_enter", "io_uring_register",
+	"memfd_create", "mlock", "munlock", "madvise", "pkey_mprotect", "userfaultfd",
+	"shmctl", "msgctl", "semget", "semctl", "semtimedop", "mq_open", "mq_unlink", "mq_timedsend", "mq_timedreceive",
+	"mount", "umount", "pivot_root", "chroot", "open_tree", "move_mount", "mount_setattr",
+	"pidfd_open", "pidfd_getfd", "pidfd_send_signal", "setresuid", "setresgid", "setreuid", "setregid",
+	"setuid", "setgid", "setxattr", "removexattr", "link", "linkat", "symlink", "symlinkat",
+	"splice", "tee", "vmsplice", "copy_file_range", "sendmmsg", "recvmmsg",
+}
+
+func EvidenceSyscalls() []string { return append(SyscallNames(), evidenceCalls...) }
+
 func SyscallNames() []string { return slices.Clone(syscallNames) }
 
 func (s SyscallResult) Outcome() string {
@@ -35,6 +50,6 @@ func (s SyscallResult) Outcome() string {
 }
 
 func (e Event) validSyscall(minor uint64) bool {
-	return minor >= 16 && e.Syscall != nil && e.Syscall.NegativeReturn <= 4095 && slices.Contains(syscallNames, e.Syscall.Name) &&
+	return minor >= 16 && e.Syscall != nil && e.Syscall.NegativeReturn <= 4095 && (slices.Contains(syscallNames, e.Syscall.Name) || minor >= 18 && slices.Contains(evidenceCalls, e.Syscall.Name)) &&
 		e.Category == "system" && e.Action == e.Syscall.Name && e.Source == "linux.syscalls.sys_exit_"+e.Syscall.Name && e.Outcome == e.Syscall.Outcome()
 }

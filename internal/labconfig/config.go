@@ -21,6 +21,7 @@ type Envelope struct {
 }
 
 type Settings struct {
+	Evidence        string `json:"evidence,omitempty"`
 	FairQueue       bool   `json:"fair_queue,omitempty"`
 	Mutations       string `json:"mutations,omitempty"`
 	Sockets         string `json:"sockets,omitempty"`

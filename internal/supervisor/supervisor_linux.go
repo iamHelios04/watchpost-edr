@@ -5,6 +5,7 @@ package supervisor
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -51,19 +52,23 @@ type PersistenceLatency struct {
 }
 
 type Durability struct {
-	PersistedByType map[string]uint64       `json:"persisted_by_type,omitempty"`
-	UnconfirmedType string                  `json:"unconfirmed_type,omitempty"`
-	CountedLoss     bool                    `json:"counted_loss,omitempty"`
-	Latency         *PersistenceLatency     `json:"latency,omitempty"`
-	Persisted       uint64                  `json:"persisted"`
-	Unconfirmed     uint64                  `json:"unconfirmed"`
-	Failure         string                  `json:"failure,omitempty"`
-	UnknownTail     bool                    `json:"unknown_tail"`
-	Session         string                  `json:"session_id,omitempty"`
-	HealthGaps      int                     `json:"health_gaps,omitempty"`
-	Recovered       int                     `json:"recovered_partial_writes"`
-	Kernel          *collector.KernelCounts `json:"kernel,omitempty"`
-	Collector       *collector.Counts       `json:"collector,omitempty"`
+	ParentChanges     uint64                  `json:"observed_parent_changes,omitempty"`
+	ParentGaps        uint64                  `json:"parent_comparison_gaps,omitempty"`
+	StorageRetries    uint64                  `json:"storage_retries,omitempty"`
+	StorageRecoveries uint64                  `json:"storage_recoveries,omitempty"`
+	PersistedByType   map[string]uint64       `json:"persisted_by_type,omitempty"`
+	UnconfirmedType   string                  `json:"unconfirmed_type,omitempty"`
+	CountedLoss       bool                    `json:"counted_loss,omitempty"`
+	Latency           *PersistenceLatency     `json:"latency,omitempty"`
+	Persisted         uint64                  `json:"persisted"`
+	Unconfirmed       uint64                  `json:"unconfirmed"`
+	Failure           string                  `json:"failure,omitempty"`
+	UnknownTail       bool                    `json:"unknown_tail"`
+	Session           string                  `json:"session_id,omitempty"`
+	HealthGaps        int                     `json:"health_gaps,omitempty"`
+	Recovered         int                     `json:"recovered_partial_writes"`
+	Kernel            *collector.KernelCounts `json:"kernel,omitempty"`
+	Collector         *collector.Counts       `json:"collector,omitempty"`
 }
 
 type DurableSink interface {
@@ -431,6 +436,7 @@ func observe(ctx context.Context, pipe io.Reader, endpoint string, ready <-chan 
 			return result
 		}
 	}
+	parents := parentWindow{}
 	var capture, appends collector.Histogram
 	if durable != nil && durable.scope.measure {
 		result.durability.Latency = &PersistenceLatency{}
@@ -462,9 +468,42 @@ func observe(ctx context.Context, pipe io.Reader, endpoint string, ready <-chan 
 		result.session = e.SessionID
 		result.events++
 		if durable != nil {
+			if durable.scope.workload != nil && e.Extensions.Linux.CgroupID != "" {
+				// Refuse to drop unknown fields when enriching a future wire format.
+				original, encodeErr := e.Line()
+				if encodeErr != nil || !bytes.Equal(original, line) {
+					result.err = errors.New("noncanonical scoped event")
+					return result
+				}
+				e.SchemaVersion = events.EvidenceVersion
+				e.Extensions.Linux.Workload = durable.scope.workload
+				line, err = e.Line()
+				if err != nil {
+					result.err = err
+					return result
+				}
+			}
 			now := time.Now()
 			writeSince.Store(&now)
 			err := durable.sink.Append(line, now)
+			// Retry the identical event and timestamp only for explicit capacity
+			// failures. Never replay ambiguous I/O or an authentication failure.
+			retried := false
+			for delay := 25 * time.Millisecond; delay <= 400*time.Millisecond && errors.Is(err, spool.ErrFull); delay *= 2 {
+				select {
+				case <-ctx.Done():
+				case <-time.After(delay):
+				}
+				if ctx.Err() != nil {
+					break
+				}
+				result.durability.StorageRetries++
+				retried = true
+				err = durable.sink.Append(line, now)
+			}
+			if retried && err == nil {
+				result.durability.StorageRecoveries++
+			}
 			writeSince.Store(nil)
 			if err != nil {
 				result.durability.Unconfirmed++
@@ -474,6 +513,9 @@ func observe(ctx context.Context, pipe io.Reader, endpoint string, ready <-chan 
 				return result
 			}
 			result.durability.Persisted++
+			if durable.scope.ancestry {
+				parents.observe(e, &result.durability)
+			}
 			if result.durability.PersistedByType == nil {
 				result.durability.PersistedByType = make(map[string]uint64)
 			}
@@ -495,10 +537,10 @@ func observe(ctx context.Context, pipe io.Reader, endpoint string, ready <-chan 
 
 func persistenceClass(err error) string {
 	switch {
+	case errors.Is(err, syscall.ENOSPC), errors.Is(err, syscall.EDQUOT):
+		return "disk_full"
 	case errors.Is(err, spool.ErrFull):
 		return "spool_full"
-	case errors.Is(err, syscall.ENOSPC):
-		return "disk_full"
 	default:
 		return "storage_error"
 	}

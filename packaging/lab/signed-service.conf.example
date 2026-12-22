@@ -1,0 +1,11 @@
+# Debian package example for an individual durable service instance.
+# This replaces ExecStart. Merge with other overrides before signing.
+[Service]
+StateDirectory=helios-lab-policy/%i
+EnvironmentFile=/etc/helios-lab/service/%i/policy
+ExecStart=
+ExecStart=/usr/lib/helios/helios-labrelease -root /var/lib/helios-lab/%i -public-key /etc/helios-lab/release.pub -endpoint-id %i -spool-dir /var/lib/helios-lab-spool/%i -drop-collector-capabilities -systemd-notify -seal-collector \
+    -service-policy /etc/helios-lab/service/%i/authorization.json \
+    -service-policy-key /etc/helios-lab/service/%i/authority.pub \
+    -service-policy-state /var/lib/helios-lab-policy/%i \
+    -service-policy-min ${HELIOS_SERVICE_MIN} supervise

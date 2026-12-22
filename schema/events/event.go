@@ -49,6 +49,7 @@ const (
 )
 
 type Event struct {
+	Evidence           *Evidence           `json:"evidence,omitempty"`
 	FileActivity       *FileActivity       `json:"file_activity,omitempty"`
 	SocketActivity     *SocketActivity     `json:"socket_activity,omitempty"`
 	CredentialActivity *CredentialActivity `json:"credential_activity,omitempty"`
@@ -240,11 +241,20 @@ type Extensions struct {
 	Linux Linux `json:"linux"`
 }
 
+type Workload struct {
+	Container string `json:"container_id"`
+	Source    string `json:"source"`
+	Revision  uint64 `json:"policy_revision"`
+}
+
+func ValidContainer(id string) bool { return lowerHex(id, 64) && id != strings.Repeat("0", 64) }
+
 type Linux struct {
-	Version   string `json:"version"`
-	PIDScope  string `json:"pid_scope"`
-	UserScope string `json:"user_scope,omitempty"`
-	CgroupID  string `json:"cgroup_id,omitempty"`
+	Workload  *Workload `json:"workload,omitempty"`
+	Version   string    `json:"version"`
+	PIDScope  string    `json:"pid_scope"`
+	UserScope string    `json:"user_scope,omitempty"`
+	CgroupID  string    `json:"cgroup_id,omitempty"`
 }
 
 func NewUUID(random io.Reader) (string, error) {
@@ -329,6 +339,9 @@ func (e Event) Validate() error {
 		if err := e.availability("module.name", e.Module.Name != ""); err != nil {
 			return err
 		}
+	}
+	if w := e.Extensions.Linux.Workload; w != nil && (!scoped || v < 18 || !ValidContainer(w.Container) || w.Source != "operator_signed_cgroup" || w.Revision == 0) {
+		return errors.New("invalid workload attribution")
 	}
 	if scoped {
 		cgroup, err := strconv.ParseUint(e.Extensions.Linux.CgroupID, 10, 64)
@@ -422,11 +435,11 @@ func (e Event) Validate() error {
 			return err
 		}
 	}
-	if p.ParentEntityID != "" && (v < 4 || (e.Type != "process.exec" && e.Type != "process.create") || e.Host.EndpointID == "" ||
+	if p.ParentEntityID != "" && (v < 4 || (e.Type != "process.exec" && e.Type != "process.create" && e.Type != "process.parent_snapshot") || e.Host.EndpointID == "" ||
 		p.PPID == nil || *p.PPID == 0 || !lowerHex(p.ParentEntityID, 64)) {
 		return errors.New("invalid stable parent identity")
 	}
-	if v >= 4 && (e.Type == "process.exec" || e.Type == "process.create") {
+	if v >= 4 && (e.Type == "process.exec" || e.Type == "process.create" || e.Type == "process.parent_snapshot") {
 		if err := e.availability("process.parent_entity_id", p.ParentEntityID != ""); err != nil {
 			return err
 		}
@@ -529,7 +542,7 @@ func (e Event) availability(path string, present bool) error {
 }
 
 func (e Event) Line() ([]byte, error) {
-	if e.SchemaVersion != Version && e.SchemaVersion != LifecycleVersion && e.SchemaVersion != AncestryVersion && e.SchemaVersion != FileVersion && e.SchemaVersion != NetworkVersion && e.SchemaVersion != CredentialVersion && e.SchemaVersion != MemoryVersion && e.SchemaVersion != ActivityVersion && e.SchemaVersion != ExitStatusVersion && e.SchemaVersion != FileIOVersion && e.SchemaVersion != NetNSVersion && e.SchemaVersion != PipeVersion && e.SchemaVersion != ExtendedCredentialVersion && e.SchemaVersion != NetworkResultVersion && e.SchemaVersion != SyscallVersion && e.SchemaVersion != ObjectVersion {
+	if e.SchemaVersion != Version && e.SchemaVersion != LifecycleVersion && e.SchemaVersion != AncestryVersion && e.SchemaVersion != FileVersion && e.SchemaVersion != NetworkVersion && e.SchemaVersion != CredentialVersion && e.SchemaVersion != MemoryVersion && e.SchemaVersion != ActivityVersion && e.SchemaVersion != ExitStatusVersion && e.SchemaVersion != FileIOVersion && e.SchemaVersion != NetNSVersion && e.SchemaVersion != PipeVersion && e.SchemaVersion != ExtendedCredentialVersion && e.SchemaVersion != NetworkResultVersion && e.SchemaVersion != SyscallVersion && e.SchemaVersion != ObjectVersion && e.SchemaVersion != EvidenceVersion {
 		return nil, errors.New("cannot emit another schema version")
 	}
 	if err := e.Validate(); err != nil {

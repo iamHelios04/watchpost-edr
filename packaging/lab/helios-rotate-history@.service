@@ -1,5 +1,6 @@
 [Unit]
 Description=Rotate encrypted HELIOS history for %i
+ConditionPathExists=/etc/helios-lab/history-keys/%i.previous
 Before=helios-durable@%i.service
 
 [Service]

@@ -228,6 +228,9 @@ func (s *Spool) read(id string, e entry) ([]byte, error) {
 }
 
 func (s *Spool) readRecord(id string, e entry) ([]byte, bool, error) {
+	return s.decodeRecord(id, e, nil)
+}
+func (s *Spool) decodeRecord(id string, e entry, out *events.Event) ([]byte, bool, error) {
 	f, err := s.root.OpenFile(e.name, os.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK, 0)
 	if err != nil {
 		return nil, false, err
@@ -255,6 +258,9 @@ func (s *Spool) readRecord(id string, e entry) ([]byte, bool, error) {
 	event, err := events.ParseLine(line)
 	if err != nil || event.EventID != id {
 		return nil, false, errors.New("invalid authenticated event")
+	}
+	if out != nil {
+		*out = event
 	}
 	return line, usedPrevious, nil
 }
@@ -305,6 +311,12 @@ func (s *Spool) append(line []byte, now time.Time, checkpoint func(string)) (err
 		}
 	}
 	published, err := s.writeRecord(name, line, checkpoint)
+	if !published && (errors.Is(err, unix.ENOSPC) || errors.Is(err, unix.EDQUOT)) {
+		// A failed cleanup is a different failure. Never retry over a stage.
+		if _, statErr := s.root.Lstat(pendingPrefix + name); errors.Is(statErr, os.ErrNotExist) {
+			return errors.Join(ErrFull, err)
+		}
+	}
 	if published {
 		s.entries[event.EventID] = entry{name: name, when: now, size: size}
 		heap.Push(&s.order, event.EventID)
@@ -411,23 +423,29 @@ func (s *Spool) Usage() Usage {
 
 // Head returns a copy of the oldest durable record. The single online sender
 // releases it through Ack after its authenticated peer accepts the payload.
-func (s *Spool) Head() (id string, line []byte, err error) {
+func (s *Spool) Head() (string, []byte, error) {
+	e, line, err := s.HeadEvent()
+	return e.EventID, line, err
+}
+
+// HeadEvent shares the authenticated decode with the sender.
+func (s *Spool) HeadEvent() (event events.Event, line []byte, err error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.order.Len() == 0 {
-		return "", nil, nil
+		return event, nil, nil
 	}
-	id = s.order.ids[0]
+	id := s.order.ids[0]
 	head := s.entries[id]
 	now := time.Now()
 	if head.when.After(now) {
-		return "", nil, errors.New("spool clock moved backward")
+		return event, nil, errors.New("spool clock moved backward")
 	}
 	if now.Sub(head.when) >= s.limits.Age {
-		return "", nil, ErrExpired
+		return event, nil, ErrExpired
 	}
-	line, err = s.read(id, head)
-	return id, line, err
+	line, _, err = s.decodeRecord(id, head, &event)
+	return event, line, err
 }
 
 func (s *Spool) ordered() []string {
@@ -475,7 +493,7 @@ func (s *Spool) SendPending(now time.Time, send func([]byte) error) (int, error)
 		if err := send(line); err != nil {
 			return err
 		}
-		if err := s.Ack(event.EventID); err != nil {
+		if err := s.AckExact(event.EventID, line); err != nil {
 			return err
 		}
 		count++
@@ -484,15 +502,32 @@ func (s *Spool) SendPending(now time.Time, send func([]byte) error) (int, error)
 	return count, err
 }
 
-func (s *Spool) Ack(id string) error {
+func (s *Spool) Ack(id string) error { return s.retire(id, nil) }
+
+// AckExact requires the authenticated bytes still on disk to match the
+// delivered line. Unlike manual idempotent removal, absence is an error.
+func (s *Spool) AckExact(id string, confirmed []byte) error {
+	if len(confirmed) == 0 {
+		return errors.New("missing confirmed payload")
+	}
+	return s.retire(id, confirmed)
+}
+func (s *Spool) retire(id string, confirmed []byte) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	e, exists := s.entries[id]
 	if !exists {
+		if confirmed != nil {
+			return errors.New("confirmed record missing")
+		}
 		return nil
 	}
-	if _, err := s.read(id, e); err != nil {
+	stored, err := s.read(id, e)
+	if err != nil {
 		return err
+	}
+	if confirmed != nil && !bytes.Equal(confirmed, stored) {
+		return errors.New("confirmed record changed")
 	}
 	if err := s.root.Remove(e.name); err != nil {
 		return err

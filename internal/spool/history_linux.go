@@ -75,7 +75,7 @@ func (h *History) Prune(now time.Time) error {
 // authenticated enqueue time even after an outage or interrupted retirement.
 func (h *History) Retain(source *Spool, e events.Event, now time.Time) error {
 	switch e.Type {
-	case "process.create", "process.exec", "process.exit":
+	case "process.create", "process.exec", "process.exit", "process.parent_snapshot":
 	default:
 		return nil
 	}
@@ -181,7 +181,7 @@ func (h *History) Parents(ctx context.Context, id string) (ParentHistory, error)
 		if e.Process.PID != anchor.Process.PID {
 			return errors.New("inconsistent process history")
 		}
-		if e.Type == "process.create" || e.Type == "process.exec" {
+		if e.Type == "process.create" || e.Type == "process.exec" || e.Type == "process.parent_snapshot" {
 			result.Samples = append(result.Samples, ParentSample{Observation: observation(e)})
 		}
 		return nil
@@ -281,4 +281,63 @@ func RotateEndpoint(ctx context.Context, path string, previous, next []byte, end
 		}
 	}
 	return count, nil
+}
+
+// Timeline correlates an exact boot-scoped entity across collector restarts.
+// Session boundaries remain explicit. There is no inference across a gap.
+func (h *History) Timeline(ctx context.Context, id string) ([]SessionObservation, error) {
+	now := time.Now()
+	if err := h.Prune(now); err != nil {
+		return nil, err
+	}
+	entry, ok := h.store.entries[id]
+	if !ok {
+		return nil, errors.New("history anchor unavailable")
+	}
+	raw, err := h.store.read(id, entry)
+	if err != nil {
+		return nil, err
+	}
+	anchor, err := events.ParseLine(raw)
+	if err != nil || anchor.Host.EndpointID != h.endpoint || anchor.Process.EntityID == "" {
+		return nil, errors.New("invalid history anchor")
+	}
+	rows := []SessionObservation{}
+	err = h.store.Replay(now, func(line []byte) error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		e, err := events.ParseLine(line)
+		if err != nil {
+			return err
+		}
+		if e.Host.EndpointID != h.endpoint {
+			return errors.New("history endpoint mismatch")
+		}
+		if e.Process.EntityID == anchor.Process.EntityID {
+			if e.Process.PID != anchor.Process.PID {
+				return errors.New("history identity conflict")
+			}
+			rows = append(rows, SessionObservation{Observation: observation(e), Session: e.SessionID})
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	sort.Slice(rows, func(i, j int) bool { return rows[i].timeNS() < rows[j].timeNS() })
+	for i := range rows {
+		if i > 0 {
+			rows[i].Boundary = rows[i-1].Session != rows[i].Session
+		}
+		rows[i].Ambiguous = (i > 0 && rows[i-1].timeNS() == rows[i].timeNS()) || (i+1 < len(rows) && rows[i+1].timeNS() == rows[i].timeNS())
+	}
+	return rows, nil
+}
+
+type SessionObservation struct {
+	Observation
+	Session   string `json:"session_id"`
+	Boundary  bool   `json:"session_boundary"`
+	Ambiguous bool   `json:"ambiguous_time"`
 }

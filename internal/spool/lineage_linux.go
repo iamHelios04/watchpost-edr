@@ -56,7 +56,7 @@ func (s *Spool) Lineage(ctx context.Context, id string) (Lineage, error) {
 		return Lineage{}, err
 	}
 	origin, err := events.ParseLine(raw)
-	if err != nil || origin.Host.EndpointID == "" || origin.Process.EntityID == "" || (origin.Type != "process.exec" && origin.Type != "process.create") {
+	if err != nil || origin.Host.EndpointID == "" || origin.Process.EntityID == "" || (origin.Type != "process.exec" && origin.Type != "process.create" && origin.Type != "process.parent_snapshot") {
 		return Lineage{}, errors.New("expected identified exec or creation")
 	}
 	history := make(map[string][]Observation)
@@ -70,7 +70,7 @@ func (s *Spool) Lineage(ctx context.Context, id string) (Lineage, error) {
 		}
 		if e.Host.EndpointID == origin.Host.EndpointID && e.SessionID == origin.SessionID && e.Process.EntityID != "" {
 			switch e.Type {
-			case "process.create", "process.exec", "process.exit":
+			case "process.create", "process.exec", "process.exit", "process.parent_snapshot":
 				history[e.Process.EntityID] = append(history[e.Process.EntityID], observation(e))
 			}
 		}

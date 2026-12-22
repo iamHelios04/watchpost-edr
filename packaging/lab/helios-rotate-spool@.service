@@ -1,5 +1,6 @@
 [Unit]
 Description=Rotate encrypted HELIOS spool for %i
+ConditionPathExists=/etc/helios-lab/spool-keys/%i.previous
 Before=helios-durable@%i.service
 
 [Service]

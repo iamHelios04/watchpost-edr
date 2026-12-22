@@ -1,0 +1,4 @@
+# Optional instance drop-in. Install only with the matching conditional units.
+[Unit]
+Requires=helios-rotate-spool@%i.service helios-rotate-history@%i.service
+After=helios-rotate-spool@%i.service helios-rotate-history@%i.service

@@ -17,10 +17,10 @@ import (
 	"helios.local/edr/schema/events"
 )
 
-const objectsSHA256 = "92cc5886712f5d37080dd9d7c38d2c6cdd806249351078ed6558cca16b2bf231"
+const objectsSHA256 = "dbda001ff534dbd10a105a80f31902f3b30e5a5e5dfb300a3cee00d828224297"
 const objectSize = 72
 
-type objectScopes struct{ files, sockets, context uint64 }
+type objectScopes struct{ files, sockets, context, evidence uint64 }
 
 func (s objectScopes) scope(tag uint32) uint64 {
 	switch {
@@ -30,6 +30,8 @@ func (s objectScopes) scope(tag uint32) uint64 {
 		return s.sockets
 	case tag >= 21 && tag <= 25:
 		return s.context
+	case tag >= 26 && tag <= 35:
+		return s.evidence
 	}
 	return 0
 }
@@ -46,6 +48,7 @@ var objectPrototypes = [...]struct {
 	{2, "0socket"}, {3, "0socket"}, {2, "0sock"}, {4, "0socket"},
 	{3, "0socket"}, {4, "0socket"}, {4, "0socket"},
 	{1, "0cred"}, {1, "0cred"}, {1, "0cred"}, {6, "0file"}, {2, "0task_struct 1nsproxy"},
+	{2, "0file"}, {2, "0inode"}, {3, ""}, {3, "0kern_ipc_perm"}, {5, "0task_struct"}, {2, "0cred 1group_info"}, {3, "0sock"}, {5, "0sock"}, {4, "1sockaddr"}, {1, ""},
 }
 
 func checkObjectHook(types *btf.Spec, tag uint32, h events.ObjectHook) error {
@@ -102,7 +105,7 @@ func attachObjects(types *btf.Spec, obj *execObjects, ring uint32, scopes object
 		return nil, err
 	}
 	spec.Maps[objectsMapEvents].MaxEntries = ring
-	for variable, value := range map[string]uint64{objectsVarMutationScope: scopes.files, objectsVarSocketScope: scopes.sockets, objectsVarContextScope: scopes.context} {
+	for variable, value := range map[string]uint64{objectsVarMutationScope: scopes.files, objectsVarSocketScope: scopes.sockets, objectsVarEvidenceScope: scopes.evidence, objectsVarContextScope: scopes.context} {
 		if err := spec.Variables[variable].Set(value); err != nil {
 			return nil, err
 		}
@@ -184,53 +187,117 @@ func (p profile) normalizeObject(raw []byte, received time.Time, random io.Reade
 	e.SchemaVersion, e.Type, e.Action, e.Outcome, e.Source = events.ObjectVersion, h.Type, h.Action, h.Outcome(), h.Source()
 	e.Category, _, _ = strings.Cut(h.Type, ".")
 	e.Extensions.Linux.CgroupID = strconv.FormatUint(scope, 10)
-	switch h.Type {
-	case "file.operation":
-		if c != 0 || d != 0 || tag < 4 && b != 0 {
+	if tag >= 26 {
+		e.SchemaVersion = events.EvidenceVersion
+		x := new(events.Evidence)
+		e.Evidence = x
+		switch tag {
+		case 26, 27:
+			if b|c|d != 0 {
+				return invalid()
+			}
+			major, minor := a>>20, a&0xfffff
+			x.File = &events.FileActivity{Inode: strconv.FormatUint(value, 10), Major: &major, Minor: &minor}
+		case 28, 29:
+			if value != 0 || b|c|d != 0 {
+				return invalid()
+			}
+			if tag == 28 {
+				x.BPFCommand = &a
+			} else {
+				x.SharedMemoryID = &a
+			}
+		case 30:
+			if value != 0 || c|d != 0 {
+				return invalid()
+			}
+			x.Remote = &events.RemoteAccess{TargetPID: a, Requested: b}
+		case 31:
+			if value > 65536 {
+				return invalid()
+			}
+			ids := []uint32{a, b, c, d}
+			count := uint32(value)
+			n := min(count, 4)
+			for _, unused := range ids[n:] {
+				if unused != 0 {
+					return invalid()
+				}
+			}
+			x.Groups = &events.GroupRequest{Count: &count, IDs: ids[:n], Truncated: count > 4}
+		case 34:
+			if value != 0 || a|b|c|d != 0 {
+				return invalid()
+			}
+			x.Observation = "system_bus_path_match"
+		case 35:
+			if value == 0 || a == 0 || b|c|d != 0 {
+				return invalid()
+			}
+			x.Observation = "leader_exit_entry"
+			e.Process.PPID = &a
+			e.Process.ParentEntityID = p.processKey(a, value)
+		case 32, 33:
+			if c > 65535 || d > 65535 {
+				return invalid()
+			}
+			x.TCP = &events.TCPTransfer{Family: map[uint32]string{2: "ipv4", 10: "ipv6"}[a], Bytes: b, Local: uint16(c), Peer: uint16(d)}
+			if value != 0 {
+				x.TCP.Cookie = strconv.FormatUint(value, 10)
+			}
+		}
+	} else {
+		switch h.Type {
+		case "file.operation":
+			if c != 0 || d != 0 || tag < 4 && b != 0 {
+				return invalid()
+			}
+			major, minor := a>>20, a&0xfffff
+			e.FileActivity = &events.FileActivity{Inode: strconv.FormatUint(value, 10), Major: &major, Minor: &minor}
+			if tag == 4 {
+				e.FileActivity.RequestedMask = &b
+			} else if tag > 4 {
+				e.FileActivity.Bytes = &b
+			}
+		case "network.socket":
+			if c > 65535 || d > 65535 || value > math.MaxInt32 {
+				return invalid()
+			}
+			e.SocketActivity = &events.SocketActivity{Family: map[uint32]string{2: "ipv4", 10: "ipv6"}[a], Protocol: map[uint32]string{6: "tcp", 17: "udp"}[b], LocalPort: uint16(c), ConnectedPort: uint16(d)}
+			if tag == 14 || tag == 15 {
+				n := uint32(value)
+				e.SocketActivity.ResultBytes = &n
+			} else if value != 0 {
+				return invalid()
+			}
+		case "ipc.unix_socket":
+			if value != 0 || b|c|d != 0 {
+				return invalid()
+			}
+			e.SocketActivity = &events.SocketActivity{Family: "unix", Protocol: map[uint32]string{1: "stream", 2: "datagram", 5: "seqpacket"}[a]}
+		case "process.credential_context":
+			if value != 0 {
+				return invalid()
+			}
+			e.CredentialActivity = &events.CredentialActivity{PreviousEUID: &a, TargetEUID: &b, PreviousGroups: &c, TargetGroups: &d}
+		case "memory.mapping":
+			if b > 1 || c|d != 0 {
+				return invalid()
+			}
+			e.Mapping = &events.Mapping{Length: strconv.FormatUint(value, 10), RWX: &a, Backing: [2]string{"other", "anonymous"}[b]}
+		case "namespace.switch":
+			if value != 0 {
+				return invalid()
+			}
+			e.NamespaceSet = &events.NamespaceSet{Mount: a, IPC: b, Network: c, UTS: d}
+		default:
 			return invalid()
 		}
-		major, minor := a>>20, a&0xfffff
-		e.FileActivity = &events.FileActivity{Inode: strconv.FormatUint(value, 10), Major: &major, Minor: &minor}
-		if tag == 4 {
-			e.FileActivity.RequestedMask = &b
-		} else if tag > 4 {
-			e.FileActivity.Bytes = &b
-		}
-	case "network.socket":
-		if c > 65535 || d > 65535 || value > math.MaxInt32 {
-			return invalid()
-		}
-		e.SocketActivity = &events.SocketActivity{Family: map[uint32]string{2: "ipv4", 10: "ipv6"}[a], Protocol: map[uint32]string{6: "tcp", 17: "udp"}[b], LocalPort: uint16(c), ConnectedPort: uint16(d)}
-		if tag == 14 || tag == 15 {
-			n := uint32(value)
-			e.SocketActivity.ResultBytes = &n
-		} else if value != 0 {
-			return invalid()
-		}
-	case "ipc.unix_socket":
-		if value != 0 || b|c|d != 0 {
-			return invalid()
-		}
-		e.SocketActivity = &events.SocketActivity{Family: "unix", Protocol: map[uint32]string{1: "stream", 2: "datagram", 5: "seqpacket"}[a]}
-	case "process.credential_context":
-		if value != 0 {
-			return invalid()
-		}
-		e.CredentialActivity = &events.CredentialActivity{PreviousEUID: &a, TargetEUID: &b, PreviousGroups: &c, TargetGroups: &d}
-	case "memory.mapping":
-		if b > 1 || c|d != 0 {
-			return invalid()
-		}
-		e.Mapping = &events.Mapping{Length: strconv.FormatUint(value, 10), RWX: &a, Backing: [2]string{"other", "anonymous"}[b]}
-	case "namespace.switch":
-		if value != 0 {
-			return invalid()
-		}
-		e.NamespaceSet = &events.NamespaceSet{Mount: a, IPC: b, Network: c, UTS: d}
-	default:
-		return invalid()
 	}
 	missing := p.setScopedProcess(&e, pid, le.Uint64(raw[16:]))
+	if tag == 35 {
+		delete(e.FieldStatus, "process.ppid")
+	}
 	if err := e.Validate(); err != nil {
 		return invalid()
 	}

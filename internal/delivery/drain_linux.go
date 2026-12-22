@@ -11,7 +11,6 @@ import (
 
 	"helios.local/edr/internal/spool"
 	"helios.local/edr/internal/transport"
-	"helios.local/edr/schema/events"
 )
 
 const firstBackoff = 250 * time.Millisecond
@@ -115,7 +114,8 @@ func (d *Drain) Run(ctx context.Context) (r Receipt) {
 			}
 			nextPrune = now.Add(time.Minute)
 		}
-		id, line, err := d.store.Head()
+		event, line, err := d.store.HeadEvent()
+		id := event.EventID
 		if err != nil {
 			r.Blocked = "spool_read"
 			if errors.Is(err, spool.ErrExpired) {
@@ -133,8 +133,7 @@ func (d *Drain) Run(ctx context.Context) (r Receipt) {
 			}
 			continue
 		}
-		event, err := events.ParseLine(line)
-		if err != nil || event.Host.EndpointID != d.endpoint {
+		if event.Host.EndpointID != d.endpoint {
 			r.Blocked = "endpoint_mismatch"
 			return r
 		}
@@ -154,7 +153,7 @@ func (d *Drain) Run(ctx context.Context) (r Receipt) {
 					return r
 				}
 			}
-			if err := d.store.Ack(id); err != nil {
+			if err := d.store.AckExact(id, line); err != nil {
 				r.Blocked = "spool_retire"
 				return r
 			}

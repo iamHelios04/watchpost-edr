@@ -3,6 +3,7 @@ package events
 import (
 	"math"
 	"strconv"
+	"strings"
 )
 
 const ObjectVersion = "0.17"
@@ -73,6 +74,16 @@ var objectHooks = [...]ObjectHook{
 	{"process.credential_context", "commit", "commit_creds", "fentry"},
 	{"memory.mapping", "map", "vm_mmap_pgoff", "fexit"},
 	{"namespace.switch", "switch", "switch_task_namespaces", "fentry"},
+	{"file.close_request", "close", "filp_close", "fentry"},
+	{"ipc.fifo_open", "open", "fifo_open", "fentry"},
+	{"kernel.bpf_check", "check", "security_bpf", "fentry"},
+	{"ipc.shared_memory_check", "attach", "security_shm_shmat", "fentry"},
+	{"memory.remote_request", "access", "access_process_vm", "fentry"},
+	{"process.group_request", "set", "set_groups", "fentry"},
+	{"network.tcp_transfer", "send", "tcp_sendmsg", "fexit"},
+	{"network.tcp_transfer", "receive", "tcp_recvmsg", "fexit"},
+	{"ipc.system_bus_request", "connect", "unix_stream_connect", "fentry"},
+	{"process.parent_snapshot", "sample", "do_exit", "fentry"},
 }
 
 func LookupObjectHook(tag uint32) (ObjectHook, bool) {
@@ -94,11 +105,11 @@ func positiveDecimal(s string) bool {
 	return err == nil && n > 0 && strconv.FormatUint(n, 10) == s
 }
 func (e Event) hasObject() bool {
-	return e.FileActivity != nil || e.SocketActivity != nil || e.CredentialActivity != nil || e.Mapping != nil || e.NamespaceSet != nil
+	return e.Evidence != nil || e.FileActivity != nil || e.SocketActivity != nil || e.CredentialActivity != nil || e.Mapping != nil || e.NamespaceSet != nil
 }
 
 func (e Event) validObject(minor uint64) bool {
-	if minor < 17 || e.User != nil || e.Process.Name != "" || e.Process.ExecFilename != "" || e.Process.PPID != nil {
+	if minor < 17 || e.User != nil || e.Process.Name != "" || e.Process.ExecFilename != "" || e.Process.PPID != nil && e.Type != "process.parent_snapshot" {
 		return false
 	}
 	if (e.FileActivity != nil) != (e.Type == "file.operation") ||
@@ -108,9 +119,15 @@ func (e Event) validObject(minor uint64) bool {
 		(e.NamespaceSet != nil) != (e.Type == "namespace.switch") {
 		return false
 	}
-	for _, h := range objectHooks[1:] {
+	for i, h := range objectHooks[1:] {
 		if e.Type != h.Type || e.Action != h.Action || e.Source != h.Source() || e.Outcome != h.Outcome() {
 			continue
+		}
+		if i+1 >= 26 {
+			return minor >= 18 && strings.HasPrefix(e.Type, e.Category+".") && e.validEvidence()
+		}
+		if e.Evidence != nil {
+			return false
 		}
 		switch e.Type {
 		case "file.operation":

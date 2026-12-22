@@ -50,9 +50,11 @@ func run(args []string) int {
 	endpoint := flags.String("endpoint-id", "", "local endpoint UUIDv4")
 	details := flags.Bool("process-details", false, "collect host-wide process details in the isolated lab")
 	duration := flags.Duration("duration", 60*time.Second, "bounded lab run duration")
+	seal := flags.Bool("seal-collector", false, "restrict collector system calls after service attachment")
 	serviceExpiry := flags.Int64("service-expiry", 0, "signed release expiry provided by the lab supervisor")
 	ancestry := flags.Bool("process-ancestry", false, "add minimal exec identity and parent to lifecycle observations")
 	lifecycle := flags.Bool("process-lifecycle", false, "observe process creation and group termination in the lab")
+	evidence := flags.String("evidence-cgroup", "", "scoped file, IPC, BPF, group, TCP and cross-process observations")
 	mutations := flags.String("mutation-cgroup", "", "observe regular file operation requests and vector or iterator transfers")
 	sockets := flags.String("socket-cgroup", "", "observe internet and local socket activity without payloads")
 	taskContext := flags.String("context-cgroup", "", "observe credential, mapping and namespace activity")
@@ -86,10 +88,13 @@ func run(args []string) int {
 		return 2
 	}
 	cfg := loader.Config{
-		EndpointID: *endpoint, Ancestry: *ancestry, MutationCgroup: *mutations, SocketCgroup: *sockets, ContextCgroup: *taskContext, SyscallCgroup: *syscalls, Details: *details, RingBytes: uint32(*ring), MeasureLatency: *measure, Lifecycle: *lifecycle, FileCgroup: *fileCgroup, FileIO: *fileIO, NetworkCgroup: *networkCgroup, NetworkResults: *networkResults, CredentialCgroup: *credentialCgroup, MemoryCgroup: *memoryCgroup, IPCCgroup: *ipc, NamespaceCgroup: *namespaces, ModuleCgroup: *modules, NetNSCgroup: *netNS, PipeCgroup: *pipes, QueueDepth: *queue, FairQueue: *fair, HealthInterval: *interval,
+		EndpointID: *endpoint, Ancestry: *ancestry, EvidenceCgroup: *evidence, MutationCgroup: *mutations, SocketCgroup: *sockets, ContextCgroup: *taskContext, SyscallCgroup: *syscalls, Details: *details, RingBytes: uint32(*ring), MeasureLatency: *measure, Lifecycle: *lifecycle, FileCgroup: *fileCgroup, FileIO: *fileIO, NetworkCgroup: *networkCgroup, NetworkResults: *networkResults, CredentialCgroup: *credentialCgroup, MemoryCgroup: *memoryCgroup, IPCCgroup: *ipc, NamespaceCgroup: *namespaces, ModuleCgroup: *modules, NetNSCgroup: *netNS, PipeCgroup: *pipes, QueueDepth: *queue, FairQueue: *fair, HealthInterval: *interval,
 	}
 	now := time.Now()
 	deadline := now.Add(*duration)
+	if *seal && *serviceExpiry == 0 {
+		return 2
+	}
 	if *serviceExpiry != 0 {
 		deadline = time.Unix(*serviceExpiry, 0)
 		if !*dropCapabilities || !deadline.After(now) {
@@ -163,6 +168,9 @@ func run(args []string) int {
 		terminalSent = h.State != "running"
 		if *dropCapabilities && h.State == "running" && h.SampledAt == "" {
 			privilegeErr = linuxcaps.Clear()
+			if privilegeErr == nil && *seal {
+				privilegeErr = linuxcaps.SealCollector()
+			}
 			if privilegeErr != nil {
 				return privilegeErr
 			}

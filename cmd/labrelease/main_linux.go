@@ -21,6 +21,7 @@ import (
 
 	"golang.org/x/sys/unix"
 	"helios.local/edr/internal/delivery"
+	"helios.local/edr/internal/labconfig"
 	"helios.local/edr/internal/labrelease"
 	"helios.local/edr/internal/spool"
 	"helios.local/edr/internal/supervisor"
@@ -58,6 +59,9 @@ func input(path string, limit int64) ([]byte, error) {
 }
 
 func run(args []string) (err error) {
+	if len(args) == 2 && args[0] == "prune-history" {
+		return pruneHistory(args[1])
+	}
 	if len(args) == 3 && args[0] == "rotate-service-key" {
 		return rotateServiceKey(args[1], args[2])
 	}
@@ -79,10 +83,19 @@ func run(args []string) (err error) {
 	spoolRecords := flags.Int("spool-max-records", spool.DefaultRecords, "maximum queued durable events")
 	spoolBytes := flags.Int64("spool-max-bytes", spool.DefaultBytes, "maximum queued encrypted payload bytes")
 	spoolReserve := flags.Int64("spool-reserve-bytes", 0, "minimum free filesystem space before appending")
+	policyFile := flags.String("service-policy", "", "signed service authorization")
+	policyPin := flags.String("service-policy-key", "", "raw service operator public key")
+	policyState := flags.String("service-policy-state", "", "private policy checkpoint directory")
+	policyFloor := flags.Uint64("service-policy-min", 0, "protected minimum service revision")
 	var profile supervisor.DurableProfile
+	flags.StringVar(&profile.ContainerID, "container-id", "", "operator-attested lowercase container digest")
+	flags.StringVar(&profile.ContainerBoot, "container-boot", "", "authorized host boot UUID")
+	flags.StringVar(&profile.ContainerScope, "container-cgroup-id", "", "authorized cgroup inode")
+	flags.BoolVar(&profile.Seal, "seal-collector", false, "apply collector-only syscall restrictions after attachment")
 	flags.BoolVar(&profile.FairQueue, "durable-fair-queue", false, "use bounded 64-line per-process scheduling")
 	flags.BoolVar(&profile.MeasureLatency, "durable-latency", false, "measure capture through encrypted spool synchronization")
 	flags.BoolVar(&profile.Ancestry, "durable-ancestry", false, "add minimal exec identity to durable lifecycle")
+	flags.BoolVar(&profile.Evidence, "durable-evidence", false, "enable scoped security evidence")
 	flags.BoolVar(&profile.Mutations, "durable-mutations", false, "add regular file operations in the durable mixed cgroup")
 	flags.BoolVar(&profile.Sockets, "durable-sockets", false, "add socket activity in the durable mixed cgroup")
 	flags.BoolVar(&profile.Context, "durable-context", false, "add credential, mapping and namespace activity in the durable mixed cgroup")
@@ -126,13 +139,42 @@ func run(args []string) (err error) {
 		}
 		trust.URI = "spiffe://helios.lab/" + *endpoint
 	}
-	if ((*target != "" || profile.FairQueue || profile.Ancestry || profile.Mutations || profile.Sockets || profile.Context || profile.Syscalls || profile.MeasureLatency || profile.Lifecycle || profile.MixedCgroup != "" || customSpoolLimits || *pauseRecovery) && (*spoolDir == "" || flags.Arg(0) != "supervise")) ||
+	if ((*target != "" || profile.Seal || profile.FairQueue || profile.Ancestry || profile.Evidence || profile.Mutations || profile.Sockets || profile.Context || profile.Syscalls || profile.MeasureLatency || profile.Lifecycle || profile.MixedCgroup != "" || customSpoolLimits || *pauseRecovery) && (*spoolDir == "" || flags.Arg(0) != "supervise")) ||
 		((*peerURI != "" || *crlFloor != 0) && (*target == "" || *peerURI == "" || *crlFloor == 0)) {
 		return errors.New("invalid delivery options")
 	}
 	key, err := input(*keyPath, 32)
 	if err != nil {
 		return err
+	}
+	var lease labconfig.Lease
+	var serviceRaw, serviceKey []byte
+	var deadline time.Time
+	if *policyFile != "" || *policyPin != "" || *policyState != "" || *policyFloor != 0 {
+		if flags.Arg(0) != "supervise" || *spoolDir == "" || !profile.Seal || !filepath.IsAbs(*policyFile) || !filepath.IsAbs(*policyPin) {
+			return errors.New("signed service requires sealed durable supervision")
+		}
+		serviceRaw, err = input(*policyFile, labconfig.MaxEnvelope)
+		if err != nil {
+			return err
+		}
+		serviceKey, err = input(*policyPin, 32)
+		if err != nil {
+			return err
+		}
+		if bytes.Equal(serviceKey, key) {
+			return errors.New("separate service policy signer required")
+		}
+		deadline, err = lease.AdmitService(*policyState, serviceRaw, serviceKey, *endpoint, *policyFloor, args, time.Now())
+		if err != nil {
+			return err
+		}
+	}
+	if profile.ContainerID != "" || profile.ContainerBoot != "" || profile.ContainerScope != "" {
+		profile.PolicyRevision = lease.Revision()
+		if profile.ContainerID == "" || profile.PolicyRevision == 0 || profile.CheckBinding() != nil {
+			return errors.New("signed container binding required")
+		}
 	}
 	var i *labrelease.Installer
 	var catalogue []byte
@@ -176,7 +218,10 @@ func run(args []string) (err error) {
 		defer execFile.Close()
 		ctx, stop := signal.NotifyContext(context.Background(), unix.SIGINT, unix.SIGTERM)
 		defer stop()
-		if catalogue != nil {
+		if !deadline.IsZero() && deadline.Before(expiry) {
+			expiry = deadline
+		}
+		if catalogue != nil || serviceRaw != nil {
 			// Monitor operator inputs, not the writable installation checkpoint.
 			// A replacement must go through the complete admission path again.
 			watched, cancel := context.WithCancelCause(ctx)
@@ -192,7 +237,19 @@ func run(args []string) (err error) {
 					case <-watched.Done():
 						return
 					case <-ticker.C:
-						current, readErr := input(*cataloguePath, labrelease.MaxEnvelope)
+						var current []byte
+						var readErr error
+						if catalogue != nil {
+							current, readErr = input(*cataloguePath, labrelease.MaxEnvelope)
+						}
+						if serviceRaw != nil {
+							data, e := input(*policyFile, labconfig.MaxEnvelope)
+							signer, k := input(*policyPin, 32)
+							if e != nil || k != nil || !bytes.Equal(data, serviceRaw) || !bytes.Equal(signer, serviceKey) || lease.Check(time.Now()) != nil || profile.CheckBinding() != nil {
+								cancel(errReleaseWithdrawn)
+								return
+							}
+						}
 						pin, pinErr := input(*keyPath, 32)
 						at := time.Now().Unix()
 						if readErr != nil || pinErr != nil || !bytes.Equal(current, catalogue) || !bytes.Equal(pin, key) || at < last || at >= expiry.Unix() {
@@ -309,7 +366,7 @@ func superviseDurably(ctx context.Context, executable *os.File, endpoint string,
 	clear(key)
 	drain := delivery.NewWithHistory(store, client, endpoint, history)
 	initial := store.Usage()
-	sendCtx, stopSending := context.WithCancel(context.WithoutCancel(ctx))
+	sendCtx, stopSending := context.WithDeadline(ctx, expiry)
 	defer stopSending()
 	var finished chan delivery.Receipt
 	notifyAndStart := func(state string) error {

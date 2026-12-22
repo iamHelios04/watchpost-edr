@@ -28,25 +28,25 @@ const ObjectSHA256 = "9cdecdbaa3412b8c92e63111a349e4a7b0380ebfa98148644e88367780
 const DefaultRing = 256 * 1024
 
 type Config struct {
-	FairQueue                                   bool
-	MutationCgroup, SocketCgroup, ContextCgroup string
-	Ancestry                                    bool
-	SyscallCgroup                               string
-	EndpointID                                  string
-	Details                                     bool
-	RingBytes                                   uint32
-	MeasureLatency                              bool
-	Lifecycle                                   bool
-	FileCgroup                                  string
-	FileIO                                      bool
-	NetworkCgroup                               string
-	NetworkResults                              bool
-	CredentialCgroup                            string
-	MemoryCgroup                                string
-	IPCCgroup, NamespaceCgroup, ModuleCgroup    string
-	NetNSCgroup, PipeCgroup                     string
-	QueueDepth                                  int
-	HealthInterval                              time.Duration
+	FairQueue                                                   bool
+	EvidenceCgroup, MutationCgroup, SocketCgroup, ContextCgroup string
+	Ancestry                                                    bool
+	SyscallCgroup                                               string
+	EndpointID                                                  string
+	Details                                                     bool
+	RingBytes                                                   uint32
+	MeasureLatency                                              bool
+	Lifecycle                                                   bool
+	FileCgroup                                                  string
+	FileIO                                                      bool
+	NetworkCgroup                                               string
+	NetworkResults                                              bool
+	CredentialCgroup                                            string
+	MemoryCgroup                                                string
+	IPCCgroup, NamespaceCgroup, ModuleCgroup                    string
+	NetNSCgroup, PipeCgroup                                     string
+	QueueDepth                                                  int
+	HealthInterval                                              time.Duration
 }
 
 type Health = collector.Health
@@ -90,6 +90,7 @@ func (cfg Config) Run(ctx context.Context, output collector.Output, health colle
 		id          *uint64
 		file        *os.File
 	}{
+		{path: cfg.EvidenceCgroup, stage: "evidence_scope", id: &objects.evidence},
 		{path: cfg.MutationCgroup, stage: "mutation_scope", id: &objects.files},
 		{path: cfg.SocketCgroup, stage: "socket_scope", id: &objects.sockets},
 		{path: cfg.ContextCgroup, stage: "context_scope", id: &objects.context},
@@ -241,7 +242,7 @@ func (cfg Config) Run(ctx context.Context, output collector.Output, health colle
 	if err != nil {
 		return cleanup(err, "detach", errors.Join(closeMemory(), closeCredentials(), closeNetwork(), closeFiles(), closeLifecycle()))
 	}
-	closeResults, err := attachSyscalls(kernelBTF, &obj, cfg.RingBytes, syscallCgroup)
+	closeResults, err := attachSyscalls(kernelBTF, &obj, cfg.RingBytes, syscallCgroup, syscallCgroup == objects.evidence)
 	if err != nil {
 		return cleanup(err, "detach", errors.Join(closeActivity(), closeMemory(), closeCredentials(), closeNetwork(), closeFiles(), closeLifecycle()))
 	}
@@ -263,6 +264,7 @@ func (cfg Config) Run(ctx context.Context, output collector.Output, health colle
 		{objects.files != 0, []string{"file.operation"}},
 		{objects.sockets != 0, []string{"network.socket", "ipc.unix_socket"}},
 		{objects.context != 0, []string{"process.credential_context", "memory.mapping", "namespace.switch"}},
+		{objects.evidence != 0, events.EvidenceTypes()},
 		{syscallCgroup != 0, []string{"system.syscall_result"}},
 		{cfg.Lifecycle, []string{"process.create", "process.exit"}},
 		{fileCgroup != 0, []string{"file.open"}}, {cfg.FileIO, []string{"file.read", "file.write"}}, {networkCgroup != 0, []string{"network.connect"}}, {cfg.NetworkResults, []string{"network.connect_result"}},

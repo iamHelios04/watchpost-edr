@@ -13,10 +13,12 @@ struct file { struct inode *f_inode; } CORE;
 struct dentry { struct inode *d_inode; } CORE;
 struct renamedata { struct dentry *old_dentry; } CORE;
 struct iattr { unsigned int ia_valid; } CORE;
-struct sock_common { __u16 skc_family, skc_num, skc_dport; } CORE;
+struct cookie_counter { long long counter; };
+struct sock_common { struct cookie_counter skc_cookie; __u16 skc_family, skc_num, skc_dport; } CORE;
 struct sock { struct sock_common __sk_common; __u16 sk_protocol; } CORE;
 struct socket { struct sock *sk; short type; } CORE;
-struct group_info { int ngroups; } CORE;
+struct kernel_gid { __u32 val; };
+struct group_info { int ngroups; struct kernel_gid gid[]; } CORE;
 struct kuid_t { __u32 val; };
 struct cred { struct kuid_t euid; struct group_info *group_info; } CORE;
 struct task_struct___subject { const struct cred *cred; } CORE;
@@ -32,7 +34,7 @@ struct nsproxy {
 	struct uts_namespace *uts_ns;
 } CORE;
 
-const volatile __u64 mutation_scope, socket_scope, context_scope;
+const volatile __u64 mutation_scope, socket_scope, context_scope, evidence_scope;
 
 // Arguments are scalar attributes only. Never submit kernel pointers,
 // paths, memory addresses, payload bytes or command-line arguments.
@@ -242,3 +244,164 @@ int ns_switch(const __u64 *ctx)
 }
 
 char LICENSE[] SEC("license") = "GPL";
+
+/* Evidence is an independent opt-in scope. All entry probes represent
+ * requests or checks, never authorization decisions. */
+static __always_inline int file_identity(struct object_sample *s, const struct inode *inode, __u16 expected)
+{
+	__u16 mode = 0;
+	if (!inode || BPF_CORE_READ_INTO(&mode, inode, i_mode))
+		return submit(s, 1);
+	if ((mode & S_IFMT) != expected)
+		return 0;
+	if (BPF_CORE_READ_INTO(&s->value, inode, i_ino) || !s->value ||
+	    BPF_CORE_READ_INTO(&s->a, inode, i_sb, s_dev))
+		return submit(s, 1);
+	return submit(s, 0);
+}
+
+SEC("fentry/filp_close")
+int file_close_request(const __u64 *ctx)
+{
+	SCOPED(evidence_scope, 26);
+	const struct file *file = (const void *)ctx[0];
+	const struct inode *inode = 0;
+	if (BPF_CORE_READ_INTO(&inode, file, f_inode))
+		return submit(&s, 1);
+	return file_identity(&s, inode, S_IFREG);
+}
+
+SEC("fentry/fifo_open")
+int fifo_request(const __u64 *ctx)
+{
+	SCOPED(evidence_scope, 27);
+	return file_identity(&s, (const void *)ctx[0], S_IFIFO);
+}
+
+SEC("fentry/security_bpf")
+int bpf_check(const __u64 *ctx)
+{
+	SCOPED(evidence_scope, 28);
+	s.a = ctx[0];
+	return submit(&s, 0);
+}
+
+struct kern_ipc_perm { int id; } CORE;
+SEC("fentry/security_shm_shmat")
+int shm_check(const __u64 *ctx)
+{
+	SCOPED(evidence_scope, 29);
+	const struct kern_ipc_perm *perm = (const void *)ctx[0];
+	if (BPF_CORE_READ_INTO(&s.a, perm, id) || s.a > 0x7fffffff)
+		return submit(&s, 1);
+	return submit(&s, 0);
+}
+
+SEC("fentry/access_process_vm")
+int remote_request(const __u64 *ctx)
+{
+	SCOPED(evidence_scope, 30);
+	const struct task_struct *target = (const void *)ctx[0];
+	if (BPF_CORE_READ_INTO(&s.a, target, tgid) || !s.a || s.a > 0x7fffffff)
+		return submit(&s, 1);
+	if (s.a == (bpf_get_current_pid_tgid() >> 32) || (int)ctx[3] <= 0)
+		return 0;
+	s.b = ctx[3];
+	return submit(&s, 0);
+}
+
+SEC("fentry/set_groups")
+int group_request(const __u64 *ctx)
+{
+	SCOPED(evidence_scope, 31);
+	const struct group_info *groups = (const void *)ctx[1];
+	int count = 0;
+	if (BPF_CORE_READ_INTO(&count, groups, ngroups) || count < 0 || count > 65536)
+		return submit(&s, 1);
+	s.value = count;
+	if ((count > 0 && BPF_CORE_READ_INTO(&s.a, groups, gid[0].val)) ||
+	    (count > 1 && BPF_CORE_READ_INTO(&s.b, groups, gid[1].val)) ||
+	    (count > 2 && BPF_CORE_READ_INTO(&s.c, groups, gid[2].val)) ||
+	    (count > 3 && BPF_CORE_READ_INTO(&s.d, groups, gid[3].val)))
+		return submit(&s, 1);
+	return submit(&s, 0);
+}
+
+static __always_inline int tcp_io(const __u64 *ctx, int op, int result)
+{
+	SCOPED(evidence_scope, op);
+	if (result <= 0)
+		return 0;
+	const struct sock *sk = (const void *)ctx[0];
+	__u16 family = 0, local = 0, remote = 0;
+	if (BPF_CORE_READ_INTO(&family, sk, __sk_common.skc_family) ||
+	    BPF_CORE_READ_INTO(&local, sk, __sk_common.skc_num) ||
+	    BPF_CORE_READ_INTO(&remote, sk, __sk_common.skc_dport) ||
+	    BPF_CORE_READ_INTO(&s.value, sk, __sk_common.skc_cookie.counter))
+		return submit(&s, 1);
+	if (family != 2 && family != 10)
+		return 0;
+	s.a = family;
+	s.b = result;
+	s.c = local;
+	s.d = bpf_ntohs(remote);
+	return submit(&s, 0);
+}
+SEC("fexit/tcp_sendmsg")
+int tcp_send(const __u64 *ctx) { return tcp_io(ctx, 32, (int)ctx[3]); }
+SEC("fexit/tcp_recvmsg")
+int tcp_receive(const __u64 *ctx) { return tcp_io(ctx, 33, (int)ctx[5]); }
+
+/* Compare a fixed system-bus address in kernel memory. Do not emit the
+ * supplied address. A path match says nothing about peer authentication. */
+SEC("fentry/unix_stream_connect")
+int system_bus_request(const __u64 *ctx)
+{
+	SCOPED(evidence_scope, 34);
+	const char *addr = (const void *)ctx[1];
+	int len = (int)ctx[2];
+	const char expected[] = "/run/dbus/system_bus_socket";
+	const char legacy[] = "/var/run/dbus/system_bus_socket";
+	char path[sizeof(legacy)] = {};
+	__u16 family = 0;
+	if (!addr || len < (int)sizeof(expected) + 1 || len > 110)
+		return 0;
+	if (bpf_probe_read_kernel(&family, sizeof(family), addr))
+		return submit(&s, 1);
+	if (family != 1)
+		return 0;
+	int size = len - 2;
+	if (size > (int)sizeof(path))
+		size = sizeof(path);
+	if (bpf_probe_read_kernel(path, size, addr + 2))
+		return submit(&s, 1);
+	if (__builtin_memcmp(path, expected, sizeof(expected)) &&
+	    __builtin_memcmp(path, legacy, sizeof(legacy)))
+		return 0;
+	return submit(&s, 0);
+}
+
+/* An exit-entry sample for the leader, not a process death notification. */
+SEC("fentry/do_exit")
+int parent_snapshot(const __u64 *ctx)
+{
+	(void)ctx;
+	SCOPED(evidence_scope, 35);
+	__u64 pid = bpf_get_current_pid_tgid();
+	if ((__u32)pid != (pid >> 32))
+		return 0;
+	const struct task_struct *task = (const void *)bpf_get_current_task();
+	const struct task_struct *parent = 0, *leader = 0, *again = 0;
+	int tgid = 0;
+	if (BPF_CORE_READ_INTO(&parent, task, real_parent) || !parent ||
+	    BPF_CORE_READ_INTO(&s.a, parent, tgid) || s.a > 0x7fffffff)
+		return submit(&s, 1);
+	if (!s.a)
+		return 0;
+	if (BPF_CORE_READ_INTO(&leader, parent, group_leader) || !leader ||
+	    BPF_CORE_READ_INTO(&tgid, leader, tgid) || (__u32)tgid != s.a ||
+	    BPF_CORE_READ_INTO(&s.value, leader, start_boottime) || !s.value ||
+	    BPF_CORE_READ_INTO(&again, task, real_parent) || again != parent)
+		return submit(&s, 1);
+	return submit(&s, 0);
+}

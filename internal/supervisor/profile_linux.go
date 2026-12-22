@@ -17,16 +17,20 @@ import (
 // DurableProfile is configured by the local service owner. Lifecycle observes
 // process events host-wide. All non-process activity requires an exact scope.
 type DurableProfile struct {
-	FairQueue                   bool
-	Mutations, Sockets, Context bool
-	Ancestry                    bool
-	Syscalls                    bool
-	Lifecycle                   bool
-	MeasureLatency              bool
-	MixedCgroup                 string
+	ContainerID, ContainerBoot, ContainerScope string
+	PolicyRevision                             uint64
+	Seal                                       bool
+	FairQueue                                  bool
+	Evidence, Mutations, Sockets, Context      bool
+	Ancestry                                   bool
+	Syscalls                                   bool
+	Lifecycle                                  bool
+	MeasureLatency                             bool
+	MixedCgroup                                string
 }
 
 type captureScope struct {
+	workload *events.Workload
 	ancestry bool
 	args     []string
 	types    []string
@@ -38,7 +42,7 @@ func (p DurableProfile) resolve() (captureScope, error) {
 	if p.Ancestry && !p.Lifecycle {
 		return captureScope{}, errors.New("ancestry requires lifecycle")
 	}
-	if (p.Mutations || p.Sockets || p.Context || p.Syscalls) && p.MixedCgroup == "" {
+	if (p.Evidence || p.Mutations || p.Sockets || p.Context || p.Syscalls) && p.MixedCgroup == "" {
 		return captureScope{}, errors.New("scoped activity requires a mixed cgroup")
 	}
 	var id string
@@ -62,11 +66,23 @@ func (p DurableProfile) resolve() (captureScope, error) {
 		}
 		id = strconv.FormatUint(st.Ino, 10)
 	}
+	if p.ContainerID != "" || p.ContainerBoot != "" || p.ContainerScope != "" {
+		boot, err := os.ReadFile("/proc/sys/kernel/random/boot_id")
+		if err != nil || !events.ValidContainer(p.ContainerID) || !events.ValidUUID(p.ContainerBoot) || strings.TrimSpace(string(boot)) != p.ContainerBoot || id == "" || id != p.ContainerScope || p.PolicyRevision == 0 {
+			return captureScope{}, errors.New("container authorization mismatch")
+		}
+	}
 	return p.scope(id), nil
 }
 
 func (p DurableProfile) scope(id string) captureScope {
 	s := captureScope{ancestry: p.Ancestry, types: []string{"process.exec"}, cgroupID: id}
+	if p.ContainerID != "" {
+		s.workload = &events.Workload{Container: p.ContainerID, Source: "operator_signed_cgroup", Revision: p.PolicyRevision}
+	}
+	if p.Seal {
+		s.args = append(s.args, "-seal-collector")
+	}
 	if p.FairQueue {
 		s.args = append(s.args, "-queue-depth", "64", "-fair-queue")
 	}
@@ -88,6 +104,10 @@ func (p DurableProfile) scope(id string) captureScope {
 			s.types = append(s.types, "process.credential_context", "memory.mapping", "namespace.switch")
 		}
 	}
+	if p.Evidence && id != "" {
+		s.args = append(s.args, "-evidence-cgroup", p.MixedCgroup)
+		s.types = append(s.types, events.EvidenceTypes()...)
+	}
 	if p.Syscalls && id != "" {
 		s.args = append(s.args, "-syscall-cgroup", p.MixedCgroup)
 		s.types = append(s.types, "system.syscall_result")
@@ -108,6 +128,9 @@ func (p DurableProfile) scope(id string) captureScope {
 }
 
 func (s captureScope) allows(e events.Event) bool {
+	if e.Extensions.Linux.Workload != nil {
+		return false
+	}
 	if e.Type == "process.exec" {
 		if e.User != nil || e.Process.Name != "" || e.Process.ExecFilename != "" {
 			return false
@@ -124,4 +147,13 @@ func (s captureScope) allows(e events.Event) bool {
 		return true
 	}
 	return s.cgroupID != "" && e.Extensions.Linux.CgroupID == s.cgroupID
+}
+
+// CheckBinding detects removal or substitution of a signed workload cgroup.
+func (p DurableProfile) CheckBinding() error {
+	if p.ContainerID == "" {
+		return nil
+	}
+	_, err := p.resolve()
+	return err
 }

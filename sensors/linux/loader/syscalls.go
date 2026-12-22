@@ -22,6 +22,7 @@ const syscallSHA256 = "46448c210158f1ff962206445b6476088f0108239b2a51fcdba71214a
 const syscallSize = 40
 
 var syscallHooks = events.SyscallNames()
+var extendedHooks = events.EvidenceSyscalls()
 
 func resultFormat(name, text string) bool {
 	seenName, seenReturn := false, false
@@ -44,14 +45,18 @@ func resultFormat(name, text string) bool {
 	return seenName && seenReturn
 }
 
-func attachSyscalls(types *btf.Spec, obj *execObjects, ring uint32, scope uint64) (func() error, error) {
+func attachSyscalls(types *btf.Spec, obj *execObjects, ring uint32, scope uint64, extended bool) (func() error, error) {
 	if scope == 0 {
 		return func() error { return nil }, nil
 	}
 	if fmt.Sprintf("%x", sha256.Sum256(_SyscallsBytes)) != syscallSHA256 {
 		return nil, &StageError{"syscall_integrity", errors.New("object mismatch")}
 	}
-	for _, hook := range syscallHooks {
+	hooks := syscallHooks
+	if extended {
+		hooks = extendedHooks
+	}
+	for _, hook := range hooks {
 		name := "sys_exit_" + hook
 		raw, err := readSmall("/sys/kernel/tracing/events/syscalls/"+name+"/format", 8192)
 		if err != nil || !resultFormat(name, raw) {
@@ -78,7 +83,7 @@ func attachSyscalls(types *btf.Spec, obj *execObjects, ring uint32, scope uint64
 		}
 		return errors.Join(err, programs.ObserveResult.Close())
 	}
-	for i, hook := range syscallHooks {
+	for i, hook := range hooks {
 		attached, err := link.Tracepoint("syscalls", "sys_exit_"+hook, programs.ObserveResult, &link.TracepointOptions{Cookie: uint64(i + 1)})
 		if err != nil {
 			return nil, cleanup(&StageError{"syscall_attach", err}, "syscall_detach", closeAll())
@@ -94,15 +99,22 @@ func (p profile) normalizeSyscall(b []byte, received time.Time, random io.Reader
 		return events.Event{}, 0, errInvalidRecord
 	}
 	pid, cookie, neg := le.Uint32(b[24:]), le.Uint32(b[28:]), le.Uint32(b[32:])
-	if pid == 0 || pid > math.MaxInt32 || cookie == 0 || cookie > uint32(len(syscallHooks)) || neg > 4095 {
+	hooks := syscallHooks
+	if p.objects.evidence == p.syscallCgroup {
+		hooks = extendedHooks
+	}
+	if pid == 0 || pid > math.MaxInt32 || cookie == 0 || cookie > uint32(len(hooks)) || neg > 4095 {
 		return events.Event{}, 0, errInvalidRecord
 	}
 	e, err := p.newEvent(pid, le.Uint64(b), received, random)
 	if err != nil {
 		return events.Event{}, 0, err
 	}
-	name := syscallHooks[cookie-1]
+	name := hooks[cookie-1]
 	e.SchemaVersion, e.Category, e.Type = events.SyscallVersion, "system", "system.syscall_result"
+	if cookie > uint32(len(syscallHooks)) {
+		e.SchemaVersion = events.EvidenceVersion
+	}
 	e.Syscall = &events.SyscallResult{Name: name, NegativeReturn: neg}
 	e.Action, e.Source, e.Outcome = name, "linux.syscalls.sys_exit_"+name, e.Syscall.Outcome()
 	e.Extensions.Linux.CgroupID = strconv.FormatUint(p.syscallCgroup, 10)
