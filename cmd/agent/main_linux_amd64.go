@@ -5,9 +5,11 @@ import (
 	"encoding/json"
 	"errors"
 	"flag"
+	"helios.local/edr/internal/labconfig"
 	"io"
 	"os"
 	"os/signal"
+	"sync/atomic"
 	"time"
 
 	"golang.org/x/sys/unix"
@@ -51,6 +53,9 @@ func run(args []string) int {
 	serviceExpiry := flags.Int64("service-expiry", 0, "signed release expiry provided by the lab supervisor")
 	ancestry := flags.Bool("process-ancestry", false, "add minimal exec identity and parent to lifecycle observations")
 	lifecycle := flags.Bool("process-lifecycle", false, "observe process creation and group termination in the lab")
+	mutations := flags.String("mutation-cgroup", "", "observe regular file operation requests and vector or iterator transfers")
+	sockets := flags.String("socket-cgroup", "", "observe internet and local socket activity without payloads")
+	taskContext := flags.String("context-cgroup", "", "observe credential, mapping and namespace activity")
 	syscalls := flags.String("syscall-cgroup", "", "observe selected syscall results in this lab cgroup")
 	fileCgroup := flags.String("file-cgroup", "", "observe regular-file opens in this relative lab cgroup")
 	fileIO := flags.Bool("file-io", false, "also observe successful regular-file reads and writes in the chosen cgroup")
@@ -63,6 +68,7 @@ func run(args []string) int {
 	namespaces := flags.String("namespace-cgroup", "", "observe UTS namespace creation")
 	netNS := flags.String("netns-cgroup", "", "observe network namespace creation in this cgroup")
 	modules := flags.String("module-cgroup", "", "observe module lifecycle phases")
+	fair := flags.Bool("fair-queue", false, "round-robin queued output by process within each bounded batch")
 	queue := flags.Int("queue-depth", 0, "bounded user-space output queue")
 	interval := flags.Duration("health-interval", 0, "optional runtime health interval")
 	dropCapabilities := flags.Bool("drop-capabilities", false, "clear Linux capabilities before reporting readiness")
@@ -80,7 +86,7 @@ func run(args []string) int {
 		return 2
 	}
 	cfg := loader.Config{
-		EndpointID: *endpoint, Ancestry: *ancestry, SyscallCgroup: *syscalls, Details: *details, RingBytes: uint32(*ring), MeasureLatency: *measure, Lifecycle: *lifecycle, FileCgroup: *fileCgroup, FileIO: *fileIO, NetworkCgroup: *networkCgroup, NetworkResults: *networkResults, CredentialCgroup: *credentialCgroup, MemoryCgroup: *memoryCgroup, IPCCgroup: *ipc, NamespaceCgroup: *namespaces, ModuleCgroup: *modules, NetNSCgroup: *netNS, PipeCgroup: *pipes, QueueDepth: *queue, HealthInterval: *interval,
+		EndpointID: *endpoint, Ancestry: *ancestry, MutationCgroup: *mutations, SocketCgroup: *sockets, ContextCgroup: *taskContext, SyscallCgroup: *syscalls, Details: *details, RingBytes: uint32(*ring), MeasureLatency: *measure, Lifecycle: *lifecycle, FileCgroup: *fileCgroup, FileIO: *fileIO, NetworkCgroup: *networkCgroup, NetworkResults: *networkResults, CredentialCgroup: *credentialCgroup, MemoryCgroup: *memoryCgroup, IPCCgroup: *ipc, NamespaceCgroup: *namespaces, ModuleCgroup: *modules, NetNSCgroup: *netNS, PipeCgroup: *pipes, QueueDepth: *queue, FairQueue: *fair, HealthInterval: *interval,
 	}
 	now := time.Now()
 	deadline := now.Add(*duration)
@@ -104,10 +110,11 @@ func run(args []string) int {
 			overridden = true
 		}
 	})
+	var lease labconfig.Lease
 	if signedMode {
 		var err error
 		if !overridden {
-			cfg, deadline, err = signedConfig(*signedFD, *keyFD, *endpoint, *minSequence, now, *stateDir, *revision, *installAuthority)
+			cfg, deadline, err = loadSignedConfig(*signedFD, *keyFD, *endpoint, *minSequence, now, *stateDir, *revision, *installAuthority, &lease)
 		}
 		if *installAuthority && !overridden && err == nil {
 			return 0
@@ -121,6 +128,35 @@ func run(args []string) int {
 	defer stop()
 	ctx, cancel := context.WithDeadline(ctx, deadline)
 	defer cancel()
+	var withdrawn atomic.Bool
+	if *stateDir != "" {
+		if err := lease.Check(time.Now()); err != nil {
+			_ = health(loader.Health{State: "failed", Stage: "policy_lease", ErrorClass: "invalid"})
+			return 2
+		}
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			ticker := time.NewTicker(time.Second)
+			defer ticker.Stop()
+			last := time.Now().Unix()
+			for {
+				select {
+				case <-ctx.Done():
+					return
+				case <-ticker.C:
+					at := time.Now()
+					if at.Unix() < last || lease.Check(at) != nil {
+						withdrawn.Store(true)
+						cancel()
+						return
+					}
+					last = at.Unix()
+				}
+			}
+		}()
+		defer func() { cancel(); <-done }()
+	}
 	terminalSent := false
 	var privilegeErr error
 	report := func(h loader.Health) error {
@@ -134,6 +170,12 @@ func run(args []string) int {
 		if privilegeErr != nil {
 			h.Stage, h.ErrorClass = "privilege_drop", "failed"
 		}
+		if withdrawn.Load() {
+			if h.State == "running" {
+				return errors.New("configuration withdrawn")
+			}
+			h.State, h.Stage, h.ErrorClass = "failed", "policy_lease", "withdrawn"
+		}
 		return health(h)
 	}
 	output := func(b []byte, deadline time.Time) error { return pipeWrite(1, b, deadline) }
@@ -143,6 +185,9 @@ func run(args []string) int {
 			stage, class := loader.Failure(err)
 			_ = health(loader.Health{State: "failed", Stage: stage, ErrorClass: class})
 		}
+		return 1
+	}
+	if withdrawn.Load() {
 		return 1
 	}
 	return 0

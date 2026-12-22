@@ -3,6 +3,7 @@
 package labconfig
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"io"
@@ -123,4 +124,40 @@ func readCheckpoint(f *os.File) (checkpoint, error) {
 		return state, errors.New("corrupt configuration state")
 	}
 	return state, nil
+}
+
+// Check reads only the atomically published checkpoint. A writer may be
+// staging its successor. Never treat an incomplete stage as authorization.
+func (l *Lease) Check(now time.Time) (err error) {
+	if l.path == "" || now.Unix() < l.accepted.Observed || now.Unix() >= l.expires {
+		return errors.New("invalid policy lease time")
+	}
+	fd, err := unix.Open(l.path, unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_RDONLY|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return err
+	}
+	defer func() { err = errors.Join(err, unix.Close(fd)) }()
+	var stat unix.Stat_t
+	if err = unix.Fstat(fd, &stat); err != nil {
+		return err
+	}
+	if stat.Uid != uint32(os.Geteuid()) || stat.Mode&0777 != 0700 {
+		return errors.New("insecure policy directory")
+	}
+	current, err := unix.Openat(fd, "config-floor.json", unix.O_RDONLY|unix.O_NONBLOCK|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return err
+	}
+	f := os.NewFile(uintptr(current), "policy lease")
+	state, readErr := readCheckpoint(f)
+	if err := errors.Join(readErr, f.Close()); err != nil {
+		return err
+	}
+	expected := l.accepted
+	if state.Endpoint != expected.Endpoint || state.Audience != expected.Audience || state.Sequence != expected.Sequence ||
+		state.Digest != expected.Digest || !bytes.Equal(state.Authorization, expected.Authorization) ||
+		state.Observed < expected.Observed || state.Observed > now.Unix() {
+		return errors.New("configuration superseded or withdrawn")
+	}
+	return nil
 }

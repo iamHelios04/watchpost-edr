@@ -64,6 +64,20 @@ func InstallAuthority(path string, raw, root []byte, endpoint, audience string, 
 }
 
 func VerifySession(path string, data, root []byte, endpoint, audience string, minimum, revision uint64, now time.Time) (Settings, error) {
+	return (&Lease{}).Verify(path, data, root, endpoint, audience, minimum, revision, now)
+}
+
+// Lease pins the exact signed policy and delegation accepted in the same
+// transaction as the sequence floor. It never contains signing secrets.
+type Lease struct {
+	path     string
+	accepted checkpoint
+	expires  int64
+}
+
+func (l *Lease) Verify(path string, data, root []byte, endpoint, audience string, minimum, revision uint64, now time.Time) (Settings, error) {
+	*l = Lease{}
+	var accepted checkpoint
 	var result Settings
 	err := changeState(path, endpoint, audience, now, func(old checkpoint) (checkpoint, error) {
 		key := root
@@ -100,10 +114,13 @@ func VerifySession(path string, data, root []byte, endpoint, audience string, mi
 		}
 		old.Sequence, old.Digest = s.Sequence, digest
 		result = s
+		accepted = old
 		return old, nil
 	})
 	if err != nil {
 		return Settings{}, err
 	}
+	accepted.Observed = now.Unix()
+	*l = Lease{path: path, accepted: accepted, expires: result.Expires}
 	return result, nil
 }

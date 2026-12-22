@@ -28,8 +28,8 @@ build-lab: build
 stage-lab: build-lab
 	@set -eu; stage=$$(mktemp -d build/helios-lab.XXXXXXXX); \
 	install -m 0755 build/helios-agent build/helios-labspool build/helios-labrelease "$$stage/"; \
-	install -m 0644 packaging/lab/helios-health@.service packaging/lab/helios-health@.timer packaging/lab/helios-diagnostics.service packaging/lab/helios-observe@.service packaging/lab/helios-durable@.service THIRD_PARTY_NOTICES.md "$$stage/"; \
-	(cd "$$stage" && sha256sum helios-agent helios-labspool helios-labrelease helios-health@.service helios-health@.timer helios-diagnostics.service helios-observe@.service helios-durable@.service THIRD_PARTY_NOTICES.md > SHA256SUMS && sha256sum -c SHA256SUMS); \
+	install -m 0644 packaging/lab/helios-rotate-spool@.service packaging/lab/helios-rotate-history@.service packaging/lab/helios-identity@.service packaging/lab/helios-identity@.timer packaging/lab/helios-health@.service packaging/lab/helios-health@.timer packaging/lab/helios-diagnostics.service packaging/lab/helios-observe@.service packaging/lab/helios-durable@.service THIRD_PARTY_NOTICES.md "$$stage/"; \
+	(cd "$$stage" && sha256sum helios-agent helios-labspool helios-labrelease helios-rotate-spool@.service helios-rotate-history@.service helios-identity@.service helios-identity@.timer helios-health@.service helios-health@.timer helios-diagnostics.service helios-observe@.service helios-durable@.service THIRD_PARTY_NOTICES.md > SHA256SUMS && sha256sum -c SHA256SUMS); \
 	printf 'Staged private lab bundle at %s\n' "$$stage"
 
 .PHONY: test-deb

@@ -96,12 +96,26 @@ func manifest(raw, key []byte, now time.Time) (Manifest, error) {
 }
 
 type Installer struct {
-	root *os.Root
-	dir  *os.File
-	key  ed25519.PublicKey
+	catalogue *Catalogue
+	root      *os.Root
+	dir       *os.File
+	key       ed25519.PublicKey
 }
 
-func Open(path string, key ed25519.PublicKey) (_ *Installer, err error) {
+func Open(path string, key ed25519.PublicKey) (*Installer, error) {
+	i, err := openInstaller(path, key)
+	if err != nil {
+		return nil, err
+	}
+	for _, name := range []string{catalogueFile, catalogueStage} {
+		if _, err := i.root.Lstat(name); !errors.Is(err, os.ErrNotExist) {
+			return nil, errors.Join(errors.New("catalogue required"), err, i.Close())
+		}
+	}
+	return i, nil
+}
+
+func openInstaller(path string, key ed25519.PublicKey) (_ *Installer, err error) {
 	if runtime.GOARCH != "amd64" || len(key) != ed25519.PublicKeySize {
 		return nil, errors.New("unsupported release platform or missing public key")
 	}
@@ -267,7 +281,7 @@ func (i *Installer) Install(bundle string, now time.Time) error {
 	if err != nil {
 		return err
 	}
-	names, scanErr := inventory.Readdirnames(maxReleaseDirectories + 3)
+	names, scanErr := inventory.Readdirnames(maxReleaseDirectories + 5)
 	if errors.Is(scanErr, io.EOF) {
 		scanErr = nil
 	}
@@ -279,7 +293,7 @@ func (i *Installer) Install(bundle string, now time.Time) error {
 		switch {
 		case strings.HasPrefix(name, "release-"):
 			count++
-		case name == "state.json", name == ".next-state":
+		case name == "state.json", name == ".next-state", name == catalogueFile, name == catalogueStage:
 		default:
 			return errors.New("unexpected installation root entry")
 		}
@@ -293,7 +307,7 @@ func (i *Installer) Install(bundle string, now time.Time) error {
 	if err != nil {
 		return err
 	}
-	m, err := manifest(raw, i.key, now)
+	m, err := i.approvedManifest(raw, now)
 	if err != nil {
 		return err
 	}
@@ -386,7 +400,7 @@ func (i *Installer) verifyInstalled(id string, now time.Time) error {
 	if err != nil {
 		return err
 	}
-	m, err := manifest(raw, i.key, now)
+	m, err := i.approvedManifest(raw, now)
 	if err != nil {
 		return err
 	}
@@ -403,7 +417,11 @@ func (i *Installer) verifyInstalled(id string, now time.Time) error {
 
 func (i *Installer) Rollback(raw []byte, now time.Time) error {
 	var ticket Rollback
-	if err := verify(raw, i.key, rollbackDomain, &ticket); err != nil {
+	rollbackKey := i.key
+	if i.catalogue != nil {
+		rollbackKey = i.catalogue.RollbackKey
+	}
+	if err := verify(raw, rollbackKey, rollbackDomain, &ticket); err != nil {
 		return err
 	}
 	state, err := i.Status()
@@ -435,7 +453,7 @@ func (i *Installer) OpenActiveAgent(now time.Time) (*os.File, time.Time, error) 
 	if err != nil {
 		return nil, time.Time{}, err
 	}
-	m, err := manifest(raw, i.key, now)
+	m, err := i.approvedManifest(raw, now)
 	if err != nil || m.ID != state.Active {
 		return nil, time.Time{}, errors.New("active release manifest changed")
 	}

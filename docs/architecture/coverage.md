@@ -23,3 +23,7 @@ Process creation establishes a new task or process. An execution attempt request
 Scoped [credential transitions](../development/linux-credentials.md) and [memory protection requests](../development/linux-memory.md) passed on this boot. The [module hook preflight](../development/linux-kernel-activity.md) establishes attachment only.
 
 Scoped socketpair and UTS namespace observations also passed. See the [completion audit](../development/linux-layer1-completion-audit.md) for the exact gaps and attachment-only module evidence.
+
+## 2026-12-22 • Linux development build
+
+The [scoped object groups](../development/linux-service-implementation.md) add eight file, twelve socket and five task context hooks. These are implementation candidates with no runtime evidence. Preserve prior coverage grades until positive, negative and loss controls pass.

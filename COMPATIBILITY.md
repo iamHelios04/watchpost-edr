@@ -44,3 +44,7 @@ The signed durable exec unit passed native verification on an Ubuntu 24.04.5 amd
 Credential 0.14 compiled on amd64 with Clang 18. Offline relocation succeeded against Linux 6.8.0-151-generic. The kernel verifier and guest field tests remain pending. Previous 0.7 JSON can still be read. Use an updated receiver for extended-only transitions.
 
 The optional syscall profile needs 49 named syscall exit tracepoints, signed 64-bit ret at offset 16, matching CO-RE BTF, cgroup v2 and perf tracepoint attachment cookies. Ubuntu amd64 6.8.0-151-generic metadata and offline relocation checked. Native verifier, attach and cookie behavior pending.
+
+## 2026-12-22 • Linux development build
+
+Linux amd64 development build only. The new function hooks require compatible BTF, tracing support and attachment of the entire selected group. No additional kernel, distribution or alternative operating system has been qualified. The optional managed delivery override assumes the Debian binary layout.

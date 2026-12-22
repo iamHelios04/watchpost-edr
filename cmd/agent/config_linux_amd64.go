@@ -48,6 +48,10 @@ func readConfigurationPipe(fd, limit int) ([]byte, error) {
 }
 
 func signedConfig(configFD, keyFD int, endpoint string, sequence uint64, now time.Time, stateDir string, revision uint64, install bool) (loader.Config, time.Time, error) {
+	return loadSignedConfig(configFD, keyFD, endpoint, sequence, now, stateDir, revision, install, new(labconfig.Lease))
+}
+
+func loadSignedConfig(configFD, keyFD int, endpoint string, sequence uint64, now time.Time, stateDir string, revision uint64, install bool, lease *labconfig.Lease) (loader.Config, time.Time, error) {
 	if configFD == keyFD {
 		return loader.Config{}, time.Time{}, errors.New("configuration and trust pipes must be distinct")
 	}
@@ -77,7 +81,7 @@ func signedConfig(configFD, keyFD int, endpoint string, sequence uint64, now tim
 	}
 	var s labconfig.Settings
 	if stateDir != "" {
-		s, err = labconfig.VerifySession(stateDir, envelope, key, endpoint, "linux/amd64", sequence, revision, now)
+		s, err = lease.Verify(stateDir, envelope, key, endpoint, "linux/amd64", sequence, revision, now)
 	} else {
 		s, err = labconfig.Verify(envelope, key, endpoint, "linux/amd64", sequence, now)
 	}
@@ -88,8 +92,8 @@ func signedConfig(configFD, keyFD int, endpoint string, sequence uint64, now tim
 	if expiry := time.Unix(s.Expires, 0); expiry.Before(deadline) {
 		deadline = expiry
 	}
-	return loader.Config{EndpointID: s.Endpoint, Ancestry: s.Ancestry, SyscallCgroup: s.Syscalls, Details: s.Details, Lifecycle: s.Lifecycle,
-		RingBytes: s.RingBytes, QueueDepth: s.QueueDepth, HealthInterval: time.Duration(s.HealthSeconds) * time.Second,
+	return loader.Config{EndpointID: s.Endpoint, Ancestry: s.Ancestry, MutationCgroup: s.Mutations, SocketCgroup: s.Sockets, ContextCgroup: s.Context, SyscallCgroup: s.Syscalls, Details: s.Details, Lifecycle: s.Lifecycle,
+		RingBytes: s.RingBytes, QueueDepth: s.QueueDepth, FairQueue: s.FairQueue, HealthInterval: time.Duration(s.HealthSeconds) * time.Second,
 		FileCgroup: s.File, FileIO: s.FileIO, NetworkCgroup: s.Network, NetworkResults: s.NetworkResults, CredentialCgroup: s.Credential, MemoryCgroup: s.Memory,
 		IPCCgroup: s.IPC, NamespaceCgroup: s.Namespace, ModuleCgroup: s.Module, NetNSCgroup: s.NetNS, PipeCgroup: s.Pipe}, deadline, nil
 }

@@ -1,0 +1,22 @@
+# Optional instance drop-in for helios-durable@UUID.service.
+# This path is for the private Debian package. Use the staged binary path
+# for a manual installation. Keep the settings file under operator control.
+[Unit]
+Wants=helios-identity@%i.timer
+After=helios-identity@%i.timer
+
+[Service]
+EnvironmentFile=/etc/helios-lab/identity/%i/policy
+LoadCredential=delivery-client-ca.pem:/etc/helios-lab/identity/%i/issuer.pem
+LoadCredential=delivery-trust.pub:/etc/helios-lab/identity/%i/receiver.pub
+RestrictAddressFamilies=
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+IPAddressDeny=any
+IPAddressAllow=localhost
+ExecStart=
+ExecStart=/usr/lib/helios/helios-labrelease -root /var/lib/helios-lab/%i -public-key /etc/helios-lab/release.pub -endpoint-id %i -spool-dir /var/lib/helios-lab-spool/%i -drop-collector-capabilities -systemd-notify \
+    -deliver-to ${HELIOS_LOOPBACK_URL} -delivery-peer-uri ${HELIOS_RECEIVER_URI} \
+    -delivery-identity-dir /var/lib/helios-lab-identity/%i \
+    -delivery-client-crl-dir /var/lib/helios-lab-revocations/%i -delivery-client-crl-floor ${HELIOS_MIN_CRL} \
+    -delivery-receiver-trust-dir /var/lib/helios-lab-receiver/%i -delivery-receiver-trust-min ${HELIOS_MIN_RECEIVER_REVISION} \
+    -delivery-crl-floor ${HELIOS_MIN_RECEIVER_CRL} supervise

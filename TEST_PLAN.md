@@ -131,3 +131,11 @@ Run the isolated guest mixed delivery fixture on the new exec object. Require on
 ### Local mixed TLS delivery
 
 Run `go test -race -count=1 ./internal/delivery` for the short fixture. For the minute exercise build `go test -c -o build/delivery.test ./internal/delivery` and run `GOMAXPROCS=1 HELIOS_MIXED_MINUTE=1 /usr/bin/time -v build/delivery.test -test.timeout=100s -test.v -test.run '^TestMixedLoopbackRecovery$'`. Require the initial third to remain queued through HTTP 503, a retry after lost receipt and after an incorrect digest, exact byte equality for every unique ID on disk, matching verified and retired counts, and zero pending. The test receiver is temporary, loopback only, and accepts synthetic data.
+
+### Deferred post-ack history checks
+
+Build and review the new path before enabling it. Verify default-off behavior, minimal field restrictions, separate credentials, duplicate retry after archive sync, original age across outage, eviction and expiry, lock exclusion, corruption, clock reversal, disk exhaustion and source preservation. Exercise parent changes, same-PID reuse, ambiguous timestamps, missing edges, expired anchors, cycles and cross-session exclusion. Measure additional write latency and verify native mixed replay on the guest. No results recorded for this increment.
+
+## 2026-12-22 • Linux development build
+
+Deferred by owner. Exercise all 25 hooks with independent outcomes, out-of-scope controls, invalid ABI, partial attach cleanup and saturation. Cover per-PID ordering, loss receipts, history expiry, interrupted rekey, expired and conflicting catalogues, active configuration revocation, CA overlap and removal, stale CRLs, concurrent renewal, offline restart, package upgrade, service status and network restrictions. Repeat outage, duplicate, disk-full, crash and sustained mixed-load gates on the guest. Use the existing [VirtualBox procedure](docs/development/linux-virtualbox-acceptance.md#manual-virtualbox-power-loss-exercise) for host intervention.

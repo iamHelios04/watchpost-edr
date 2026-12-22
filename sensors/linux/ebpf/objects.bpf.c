@@ -1,0 +1,244 @@
+// SPDX-License-Identifier: GPL-2.0-only
+#include <linux/bpf.h>
+#include <linux/stat.h>
+#include <bpf/bpf_helpers.h>
+#include <bpf/bpf_core_read.h>
+#include <bpf/bpf_endian.h>
+#include "process_record.h"
+
+#define CORE __attribute__((preserve_access_index))
+struct super_block { __u32 s_dev; } CORE;
+struct inode { unsigned long i_ino; __u16 i_mode; struct super_block *i_sb; } CORE;
+struct file { struct inode *f_inode; } CORE;
+struct dentry { struct inode *d_inode; } CORE;
+struct renamedata { struct dentry *old_dentry; } CORE;
+struct iattr { unsigned int ia_valid; } CORE;
+struct sock_common { __u16 skc_family, skc_num, skc_dport; } CORE;
+struct sock { struct sock_common __sk_common; __u16 sk_protocol; } CORE;
+struct socket { struct sock *sk; short type; } CORE;
+struct group_info { int ngroups; } CORE;
+struct kuid_t { __u32 val; };
+struct cred { struct kuid_t euid; struct group_info *group_info; } CORE;
+struct task_struct___subject { const struct cred *cred; } CORE;
+struct ns_common { unsigned int inum; } CORE;
+struct mnt_namespace { struct ns_common ns; } CORE;
+struct ipc_namespace { struct ns_common ns; } CORE;
+struct net { struct ns_common ns; } CORE;
+struct uts_namespace { struct ns_common ns; } CORE;
+struct nsproxy {
+	struct mnt_namespace *mnt_ns;
+	struct ipc_namespace *ipc_ns;
+	struct net *net_ns;
+	struct uts_namespace *uts_ns;
+} CORE;
+
+const volatile __u64 mutation_scope, socket_scope, context_scope;
+
+// Arguments are scalar attributes only. Never submit kernel pointers,
+// paths, memory addresses, payload bytes or command-line arguments.
+struct object_sample {
+	__u64 time, scope, start, value;
+	__u32 pid, kind, a, b, c, d;
+	__u16 version, size;
+	__u32 reserved[2];
+	__u32 pad;
+};
+_Static_assert(sizeof(struct object_sample) == 72, "object ABI");
+
+static __always_inline int submit(struct object_sample *s, int invalid)
+{
+	__u32 zero = 0;
+	struct exec_counters *stats = bpf_map_lookup_elem(&counters, &zero);
+	if (!stats)
+		return 0;
+	__sync_fetch_and_add(&stats->hits, 1);
+	s->pid = bpf_get_current_pid_tgid() >> 32;
+	if (invalid || !s->pid || s->pid > 0x7fffffff) {
+		__sync_fetch_and_add(&stats->discarded, 1);
+		return 0;
+	}
+	s->time = bpf_ktime_get_ns();
+	s->version = 1;
+	s->size = sizeof(*s);
+	const struct task_struct *task = (const void *)bpf_get_current_task();
+	const struct task_struct *leader = 0;
+	__u64 start = 0;
+	if (!BPF_CORE_READ_INTO(&leader, task, group_leader) && leader &&
+	    !BPF_CORE_READ_INTO(&start, leader, start_boottime))
+		s->start = start;
+	if (bpf_ringbuf_output(&events, s, sizeof(*s), 0))
+		__sync_fetch_and_add(&stats->reservation_failures, 1);
+	else
+		__sync_fetch_and_add(&stats->submitted, 1);
+	return 0;
+}
+
+#define SCOPED(scope_id, op) \
+	struct object_sample s = { .scope = bpf_get_current_cgroup_id(), .kind = op }; \
+	if (!(scope_id) || s.scope != (scope_id)) return 0
+
+static __always_inline int file_sample(const __u64 *ctx, __u32 op)
+{
+	SCOPED(mutation_scope, op);
+	const struct inode *inode = 0;
+	const struct dentry *entry = 0;
+	__u16 mode = 0;
+	if (op >= 5) {
+		long result = op <= 6 ? (long)ctx[5] : (long)ctx[4];
+		if (result <= 0)
+			return 0;
+		const struct file *f = (const void *)ctx[0];
+		if (BPF_CORE_READ_INTO(&inode, f, f_inode))
+			return submit(&s, 1);
+		s.b = result;
+		if ((__u64)result != s.b)
+			return submit(&s, 1);
+	} else {
+		if (op == 1) {
+			const struct renamedata *rd = (const void *)ctx[0];
+			if (BPF_CORE_READ_INTO(&entry, rd, old_dentry))
+				return submit(&s, 1);
+		} else if (op == 2) {
+			entry = (const void *)ctx[2];
+		} else if (op == 3) {
+			entry = (const void *)ctx[0];
+		} else {
+			entry = (const void *)ctx[1];
+			const struct iattr *attr = (const void *)ctx[2];
+			if (BPF_CORE_READ_INTO(&s.b, attr, ia_valid))
+				return submit(&s, 1);
+		}
+		if (!entry || BPF_CORE_READ_INTO(&inode, entry, d_inode))
+			return submit(&s, 1);
+	}
+	if (!inode || BPF_CORE_READ_INTO(&mode, inode, i_mode))
+		return submit(&s, 1);
+	if ((mode & S_IFMT) != S_IFREG)
+		return 0;
+	if (BPF_CORE_READ_INTO(&s.value, inode, i_ino) || !s.value ||
+	    BPF_CORE_READ_INTO(&s.a, inode, i_sb, s_dev))
+		return submit(&s, 1);
+	return submit(&s, 0);
+}
+
+#define FILE_HOOK(section, name, op) \
+	SEC(section) int name(const __u64 *ctx) { return file_sample(ctx, op); }
+FILE_HOOK("fentry/vfs_rename", file_rename, 1)
+FILE_HOOK("fentry/vfs_unlink", file_unlink, 2)
+FILE_HOOK("fentry/vfs_link", file_link, 3)
+FILE_HOOK("fentry/notify_change", file_attr, 4)
+FILE_HOOK("fexit/vfs_readv", file_readv, 5)
+FILE_HOOK("fexit/vfs_writev", file_writev, 6)
+FILE_HOOK("fexit/vfs_iter_read", file_iter_read, 7)
+FILE_HOOK("fexit/vfs_iter_write", file_iter_write, 8)
+
+static __always_inline int sock_sample(const __u64 *ctx, __u32 op, int result)
+{
+	SCOPED(socket_scope, op);
+	if (result < 0)
+		return 0;
+	const struct sock *sk = 0;
+	if (op == 16) {
+		sk = (const void *)ctx[0];
+	} else {
+		const struct socket *sock = (const void *)ctx[op == 12 ? 1 : 0];
+		if (!sock || BPF_CORE_READ_INTO(&sk, sock, sk))
+			return submit(&s, 1);
+		if (op >= 18) {
+			short type = 0;
+			if (BPF_CORE_READ_INTO(&type, sock, type))
+				return submit(&s, 1);
+			if (type != 1 && type != 2 && type != 5)
+				return 0;
+			s.a = type;
+			return submit(&s, 0);
+		}
+	}
+	__u16 family = 0, protocol = 0, port = 0, peer = 0;
+	if (!sk || BPF_CORE_READ_INTO(&family, sk, __sk_common.skc_family))
+		return submit(&s, 1);
+	if (family != 2 && family != 10)
+		return 0;
+	if (BPF_CORE_READ_INTO(&protocol, sk, sk_protocol))
+		return submit(&s, 1);
+	if (protocol != 6 && protocol != 17)
+		return 0;
+	if ((op == 14 || op == 15) && protocol != 17)
+		return 0;
+	if (BPF_CORE_READ_INTO(&port, sk, __sk_common.skc_num) ||
+	    BPF_CORE_READ_INTO(&peer, sk, __sk_common.skc_dport))
+		return submit(&s, 1);
+	s.a = family;
+	s.b = protocol;
+	s.c = port;
+	s.d = bpf_ntohs(peer);
+	if (op == 14 || op == 15)
+		s.value = result;
+	return submit(&s, 0);
+}
+
+#define SOCK_HOOK(hook, name, op, argc) \
+	SEC("fexit/" #hook) int name(const __u64 *ctx) { return sock_sample(ctx, op, (int)ctx[argc]); }
+SOCK_HOOK(inet_bind, socket_bind4, 9, 3)
+SOCK_HOOK(inet6_bind, socket_bind6, 10, 3)
+SOCK_HOOK(inet_listen, socket_listen, 11, 2)
+SOCK_HOOK(inet_accept, socket_accept, 12, 4)
+SOCK_HOOK(inet_shutdown, socket_shutdown, 13, 2)
+SOCK_HOOK(sock_sendmsg, udp_send, 14, 2)
+SOCK_HOOK(sock_recvmsg, udp_receive, 15, 3)
+SEC("fentry/tcp_close")
+int socket_close(const __u64 *ctx) { return sock_sample(ctx, 16, 0); }
+SOCK_HOOK(inet_stream_connect, socket_connect, 17, 4)
+SOCK_HOOK(unix_bind, local_bind, 18, 3)
+SOCK_HOOK(unix_stream_connect, local_connect, 19, 4)
+SOCK_HOOK(unix_dgram_connect, local_datagram, 20, 4)
+
+static __always_inline int cred_sample(const __u64 *ctx, __u32 op)
+{
+	SCOPED(context_scope, op);
+	const struct task_struct___subject *task = (const void *)bpf_get_current_task();
+	const struct cred *old = 0, *next = (const void *)ctx[0];
+	if (!next || BPF_CORE_READ_INTO(&old, task, cred) || !old ||
+	    BPF_CORE_READ_INTO(&s.a, old, euid.val) ||
+	    BPF_CORE_READ_INTO(&s.b, next, euid.val) ||
+	    BPF_CORE_READ_INTO(&s.c, old, group_info, ngroups) ||
+	    BPF_CORE_READ_INTO(&s.d, next, group_info, ngroups) ||
+	    s.c > 65536 || s.d > 65536)
+		return submit(&s, 1);
+	return submit(&s, 0);
+}
+SEC("fentry/override_creds")
+int cred_override(const __u64 *ctx) { return cred_sample(ctx, 21); }
+SEC("fentry/revert_creds")
+int cred_restore(const __u64 *ctx) { return cred_sample(ctx, 22); }
+SEC("fentry/commit_creds")
+int cred_groups(const __u64 *ctx) { return cred_sample(ctx, 23); }
+
+SEC("fexit/vm_mmap_pgoff")
+int mapping(const __u64 *ctx)
+{
+	SCOPED(context_scope, 24);
+	if (ctx[6] >= (__u64)-4095)
+		return 0;
+	s.value = ctx[2];
+	s.a = ctx[3] & 7;
+	s.b = ctx[4] & 0x20 ? 1 : 0;
+	return submit(&s, !s.value);
+}
+
+SEC("fentry/switch_task_namespaces")
+int ns_switch(const __u64 *ctx)
+{
+	SCOPED(context_scope, 25);
+	const struct nsproxy *next = (const void *)ctx[1];
+	if (!next || ctx[0] != bpf_get_current_task())
+		return 0;
+	if (BPF_CORE_READ_INTO(&s.a, next, mnt_ns, ns.inum) ||
+	    BPF_CORE_READ_INTO(&s.b, next, ipc_ns, ns.inum) ||
+	    BPF_CORE_READ_INTO(&s.c, next, net_ns, ns.inum) ||
+	    BPF_CORE_READ_INTO(&s.d, next, uts_ns, ns.inum))
+		return submit(&s, 1);
+	return submit(&s, 0);
+}
+
+char LICENSE[] SEC("license") = "GPL";

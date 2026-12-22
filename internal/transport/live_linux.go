@@ -14,10 +14,12 @@ import (
 // EndpointTrust describes an operator-provisioned, direct endpoint issuer.
 // Directory receives signed snapshots through ImportRevocations.
 type EndpointTrust struct {
-	Directory string
-	URI       string
-	Minimum   uint64
-	IssuerPEM []byte
+	Receiver          ReceiverTrust
+	IdentityDirectory string
+	Directory         string
+	URI               string
+	Minimum           uint64
+	IssuerPEM         []byte
 }
 
 // NewLiveLoopbackClient gates each send on a fresh read of the endpoint CRL.
@@ -37,7 +39,19 @@ func NewLiveLoopbackClient(target string, identity *tls.Config, peer *PeerPolicy
 }
 
 func (t EndpointTrust) verifier(pair tls.Certificate) (func(time.Time) error, error) {
-	if _, err := managedURI(t.URI); err != nil || t.Minimum == 0 || t.Directory == "" || len(pair.Certificate) == 0 {
+	if len(pair.Certificate) == 0 {
+		return nil, errors.New("missing endpoint certificate")
+	}
+	check, err := t.checker()
+	if err != nil {
+		return nil, err
+	}
+	return func(now time.Time) error { return check(pair, now) }, nil
+}
+
+// Keep one high-water mark across leaf replacement.
+func (t EndpointTrust) checker() (func(tls.Certificate, time.Time) error, error) {
+	if _, err := managedURI(t.URI); err != nil || t.Minimum == 0 || t.Directory == "" {
 		return nil, errors.New("invalid endpoint trust settings")
 	}
 	der, err := singlePEM(t.IssuerPEM, "CERTIFICATE")
@@ -52,7 +66,7 @@ func (t EndpointTrust) verifier(pair tls.Certificate) (func(time.Time) error, er
 	roots.AddCert(issuer)
 	var mu sync.Mutex
 	var last *x509.RevocationList
-	return func(now time.Time) error {
+	return func(pair tls.Certificate, now time.Time) error {
 		mu.Lock()
 		defer mu.Unlock()
 		dir, err := openPrivateDirectory(t.Directory)

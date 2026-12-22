@@ -1,0 +1,11 @@
+[Unit]
+Description=Schedule HELIOS identity checks for %i
+
+[Timer]
+OnActiveSec=15s
+OnUnitActiveSec=5min
+RandomizedDelaySec=20s
+AccuracySec=5s
+
+[Install]
+WantedBy=timers.target

@@ -1,0 +1,28 @@
+[Unit]
+Description=Rotate encrypted HELIOS spool for %i
+Before=helios-durable@%i.service
+
+[Service]
+Type=oneshot
+User=helios-sensor
+Group=helios-sensor
+UMask=0077
+LoadCredential=previous.key:/etc/helios-lab/spool-keys/%i.previous
+LoadCredential=current.key:/etc/helios-lab/spool-keys/%i.key
+ExecStart=/usr/local/libexec/helios/helios-labrelease rotate-service-key spool %i
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+PrivateDevices=yes
+PrivateNetwork=yes
+PrivateTmp=yes
+ProtectHome=yes
+ProtectSystem=strict
+ReadWritePaths=/var/lib/helios-lab-spool/%i
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX
+LimitCORE=0
+TasksMax=16
+Nice=10
+TimeoutStartSec=15min

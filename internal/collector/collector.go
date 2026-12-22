@@ -68,11 +68,13 @@ type Distribution struct {
 const MaxQueue = 64
 
 type Entry struct {
+	PID      uint32
 	Line     []byte
 	Received time.Time
 }
 
 type Queue struct {
+	fair    bool
 	entries []Entry
 }
 
@@ -85,7 +87,7 @@ func NewQueue(depth int) (*Queue, error) {
 }
 
 func (q *Queue) Add(item Entry) error {
-	if len(q.entries) == cap(q.entries) || len(item.Line) == 0 || len(item.Line) > events.MaxLine {
+	if q.fair && item.PID == 0 || len(q.entries) == cap(q.entries) || len(item.Line) == 0 || len(item.Line) > events.MaxLine {
 		return errors.New("output queue full or invalid event length")
 	}
 	// The caller transfers ownership of the encoded record.
@@ -105,6 +107,9 @@ func (q *Queue) Oldest() time.Time {
 }
 
 func (q *Queue) Drain(write func(Entry) error) (int, error) {
+	if q.fair {
+		return q.drainFair(write)
+	}
 	for i, item := range q.entries {
 		if err := write(item); err != nil {
 			remaining := len(q.entries) - i - 1
@@ -113,5 +118,56 @@ func (q *Queue) Drain(write func(Entry) error) (int, error) {
 		}
 	}
 	q.Reset()
+	return 0, nil
+}
+
+// NewFairQueue preserves per-PID order within a bounded batch. PID is a
+// scheduling hint only. Process identity always comes from the event.
+func NewFairQueue(depth int) (*Queue, error) {
+	if depth < 2 {
+		return nil, errors.New("fair delivery requires at least two slots")
+	}
+	q, err := NewQueue(depth)
+	if err != nil {
+		return nil, err
+	}
+	q.fair = true
+	return q, nil
+}
+
+// drainFair makes one FIFO chain per process and visits each nonempty
+// chain once per round. All scheduling state expires with the batch.
+func (q *Queue) drainFair(write func(Entry) error) (int, error) {
+	var heads, tails, next [MaxQueue]int
+	lanes := make(map[uint32]int, len(q.entries))
+	n := 0
+	for idx, e := range q.entries {
+		lane, ok := lanes[e.PID]
+		if !ok {
+			lane = n
+			n++
+			lanes[e.PID] = lane
+			heads[lane] = idx + 1
+		} else {
+			next[tails[lane]-1] = idx + 1
+		}
+		tails[lane] = idx + 1
+	}
+	remaining := len(q.entries)
+	defer q.Reset()
+	for n > 0 {
+		active := 0
+		for _, head := range heads[:n] {
+			remaining--
+			if err := write(q.entries[head-1]); err != nil {
+				return remaining, err
+			}
+			if forward := next[head-1]; forward != 0 {
+				heads[active] = forward
+				active++
+			}
+		}
+		n = active
+	}
 	return 0, nil
 }

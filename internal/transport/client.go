@@ -43,14 +43,9 @@ func NewLoopbackClient(target string, identity *tls.Config) (*Client, error) {
 }
 
 func newLoopbackClient(target string, identity *tls.Config, verify func(tls.ConnectionState) error) (*Client, error) {
-	parsed, err := url.Parse(target)
-	if err != nil || parsed.Scheme != "https" || parsed.User != nil || parsed.Fragment != "" ||
-		parsed.RawQuery != "" || parsed.Path != "/events" || parsed.Port() == "" {
-		return nil, errors.New("expected a loopback HTTPS event endpoint")
-	}
-	addr, err := netip.ParseAddr(parsed.Hostname())
-	if err != nil || !addr.IsLoopback() || addr.Zone() != "" {
-		return nil, errors.New("transport target is outside the loopback lab")
+	addr, err := loopbackTarget(target)
+	if err != nil {
+		return nil, err
 	}
 	if identity == nil || identity.InsecureSkipVerify || identity.RootCAs == nil ||
 		len(identity.Certificates) != 1 || identity.GetClientCertificate != nil || identity.VerifyPeerCertificate != nil ||
@@ -70,7 +65,7 @@ func newLoopbackClient(target string, identity *tls.Config, verify func(tls.Conn
 		MaxIdleConns: 1, MaxIdleConnsPerHost: 1, MaxConnsPerHost: 1, IdleConnTimeout: 3 * time.Second,
 		TLSHandshakeTimeout: time.Second, ResponseHeaderTimeout: time.Second, MaxResponseHeaderBytes: 8192,
 	}
-	return &Client{target: parsed.String(), client: &http.Client{
+	return &Client{target: target, client: &http.Client{
 		Transport: wire, Timeout: 2 * time.Second,
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}}, nil
@@ -115,4 +110,17 @@ func (c *Client) Send(ctx context.Context, line []byte) error {
 		return errors.New("acknowledgment does not match event")
 	}
 	return nil
+}
+
+func loopbackTarget(target string) (netip.Addr, error) {
+	parsed, err := url.Parse(target)
+	if err != nil || parsed.Scheme != "https" || parsed.User != nil || parsed.Fragment != "" ||
+		parsed.RawQuery != "" || parsed.Path != "/events" || parsed.Port() == "" {
+		return netip.Addr{}, errors.New("expected a loopback HTTPS event endpoint")
+	}
+	addr, err := netip.ParseAddr(parsed.Hostname())
+	if err != nil || !addr.IsLoopback() || addr.Zone() != "" {
+		return netip.Addr{}, errors.New("transport target is outside the loopback lab")
+	}
+	return addr, nil
 }

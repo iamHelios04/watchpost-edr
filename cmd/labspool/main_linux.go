@@ -43,6 +43,7 @@ func main() {
 func run(args []string) (err error) {
 	flags := flag.NewFlagSet("labspool", flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
+	historyEndpoint := flags.String("history-endpoint", "", "endpoint for private retained process history")
 	recovery := flags.String("recovery-dir", "", "empty private directory for authenticated recovery")
 	dir := flags.String("directory", "", "existing private spool directory")
 	keyFD := flags.Int("key-fd", -1, "inherited pipe carrying 32 key bytes")
@@ -54,9 +55,13 @@ func run(args []string) (err error) {
 	cert := flags.String("tls-cert", "", "lab client certificate PEM")
 	private := flags.String("tls-key", "", "private lab client key PEM")
 	ca := flags.String("tls-ca", "", "lab receiver trust roots PEM")
+	receiverDocument := flags.String("receiver-document", "", "signed receiver authority snapshot")
+	receiverKey := flags.String("receiver-key", "", "pinned raw Ed25519 receiver authorization public key")
+	receiverMinimum := flags.Uint64("receiver-min-revision", 0, "minimum authorized receiver revision")
 	peer := flags.String("tls-peer-uri", "", "expected peer URI SAN in managed mode")
 	crl := flags.String("tls-crl", "", "numbered full issuer CRLs in managed mode")
 	crlFloor := flags.Uint64("tls-min-crl", 0, "operator-supplied CRL number floor")
+	revocationsDir := flags.String("revocations-dir", "", "private endpoint CRL state for scheduled maintenance")
 	identityDir := flags.String("identity-dir", "", "existing private endpoint identity directory")
 	identityURI := flags.String("identity-uri", "", "authorized endpoint URI SAN")
 	identityCRL := flags.String("identity-crl", "", "optional full CRL for the local endpoint certificate")
@@ -70,8 +75,30 @@ func run(args []string) (err error) {
 		return errors.New("invalid spool arguments")
 	}
 	command := flags.Arg(0)
+	historyQuery := command == "history-lineage" || command == "history-parents"
+	if (*historyEndpoint != "") != historyQuery {
+		return errors.New("invalid history scope")
+	}
 	if (*recovery != "") != (command == "recover") {
 		return errors.New("invalid recovery destination")
+	}
+	if command == "import-receiver-trust" {
+		if flags.NArg() != 1 || *receiverDocument == "" || *receiverKey == "" || *receiverMinimum == 0 || *peer == "" || *crlFloor == 0 || *identityURI == "" || *dir == "" {
+			return errors.New("invalid receiver trust import")
+		}
+		pub, err := readPEM(*receiverKey, false)
+		if err != nil {
+			return err
+		}
+		raw, err := readPEM(*receiverDocument, false)
+		if err != nil {
+			return err
+		}
+		trust := transport.ReceiverTrust{Directory: *dir, Minimum: *receiverMinimum, Key: pub}
+		return trust.Import(raw, *identityURI, *peer, *crlFloor, time.Now())
+	}
+	if *receiverDocument != "" || *receiverKey != "" || *receiverMinimum != 0 {
+		return errors.New("receiver policy requires explicit import")
 	}
 	if command == "import-revocations" {
 		if flags.NArg() != 1 || *identityDir == "" || *identityCA == "" || *identityCRL == "" {
@@ -94,6 +121,38 @@ func run(args []string) (err error) {
 		}
 		return signIdentity(command, *identityCA, *private, *request, *identityURI, *crl, *cert, *issuerState, *identityLife)
 	}
+	if command == "maintain-identity" {
+		if flags.NArg() != 1 || *identityDir == "" || *revocationsDir == "" || *identityURI == "" || *identityCA == "" || *identityCRL == "" || *identityFloor == 0 || *private != "" || *issuerState != "" || *request != "" {
+			return errors.New("invalid endpoint maintenance arguments")
+		}
+		issuer, err := readPEM(*identityCA, false)
+		if err != nil {
+			return err
+		}
+		snapshot, err := readPEM(*identityCRL, false)
+		if err != nil {
+			return err
+		}
+		var reply []byte
+		var replyErr error
+		if *cert != "" {
+			reply, replyErr = readPEM(*cert, false)
+			if errors.Is(replyErr, os.ErrNotExist) {
+				replyErr = nil
+			}
+			if replyErr != nil {
+				reply = nil
+			}
+		}
+		trust := transport.EndpointTrust{Directory: *revocationsDir, IdentityDirectory: *identityDir, URI: *identityURI, Minimum: *identityFloor, IssuerPEM: issuer}
+		state, err := trust.ReconcileIdentity(snapshot, reply, *renewBefore, time.Now())
+		if err := errors.Join(err, replyErr); err != nil {
+			return err
+		}
+		return json.NewEncoder(os.Stdout).Encode(struct {
+			State string `json:"state"`
+		}{state})
+	}
 	if command == "renew-identity" {
 		if flags.NArg() != 1 || *identityDir == "" || *identityURI == "" || *identityCA == "" || *identityCRL == "" || *identityFloor == 0 || *private != "" || *issuerState != "" || *request != "" {
 			return errors.New("renewal requires endpoint trust and no signing material")
@@ -109,7 +168,7 @@ func run(args []string) (err error) {
 	if *dir == "" || *keyFD < 3 {
 		return errors.New("invalid spool arguments")
 	}
-	if command == "ack" || command == "lineage" {
+	if command == "ack" || command == "lineage" || historyQuery {
 		if flags.NArg() != 2 || !events.ValidUUID(flags.Arg(1)) {
 			return errors.New("invalid acknowledgment")
 		}
@@ -128,6 +187,26 @@ func run(args []string) (err error) {
 		return err
 	}
 	defer clear(key[:])
+	if historyQuery {
+		history, err := spool.OpenHistory(*dir, key[:], *historyEndpoint, 0)
+		clear(key[:])
+		if err != nil {
+			return err
+		}
+		ctx, stop := signal.NotifyContext(context.Background(), unix.SIGINT, unix.SIGTERM)
+		defer stop()
+		var chain any
+		var readErr error
+		if command == "history-parents" {
+			chain, readErr = history.Parents(ctx, flags.Arg(1))
+		} else {
+			chain, readErr = history.Lineage(ctx, flags.Arg(1))
+		}
+		if err := errors.Join(readErr, history.Close()); err != nil {
+			return err
+		}
+		return json.NewEncoder(os.Stdout).Encode(chain)
+	}
 	limits := spool.Limits{Records: *maxRecords, Bytes: *maxBytes, Age: *maxAge}
 	if command == "recover" {
 		ctx, stop := signal.NotifyContext(context.Background(), unix.SIGINT, unix.SIGTERM)

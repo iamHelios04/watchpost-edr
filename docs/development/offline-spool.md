@@ -39,3 +39,22 @@ Specify `-spool-max-records`, `-spool-max-bytes` and optionally `-spool-reserve-
 Stop writers first. With the same dedicated key pipe, limits and retention age as the source, labspool -directory SOURCE -recovery-dir EMPTY -key-fd FD recover opens two different private 0700 directories under exclusive locks. It authenticates and re-encrypts valid published records with the same key and original event IDs and timestamps. The source is untouched. Any rejected, expired or staged entry produces a partial report and a nonzero exit. A failed destination may contain valid copies. Review the receipt before any separate replay and avoid concurrent delivery from two copies. The command cannot reconstruct damaged plaintext or determine whether authentication failed due to an incorrect key.
 
 labspool -directory SOURCE -key-fd FD lineage EVENT_UUID emits a bounded chain of recorded parent observations for an identified exec or creation. Use a private output pipe. The chain is limited to 64 observations within the same endpoint and session. Lookup uses entity identifiers, corroborating PID and prior monotonic timestamps. Missing, ambiguous, inconsistent or cyclic evidence terminates the query. Acknowledged or expired records are not a permanent history. As with ordinary replay, opening the normal spool may recover a staging file.
+
+## Optional process history after acknowledgment (implementation pending validation)
+
+The durable lab launcher accepts `-ancestry-history-dir ABSOLUTE_DIR` only alongside delivery, `-durable-lifecycle` and `-durable-ancestry`. This is disabled by default. Provision a separate empty private directory owned by the service (0700), a unique random 32-byte systemd credential named `history.key`, and an authorized retention policy. Never point this option at the live spool. Do not reuse the delivery key. No packaged unit enables history.
+
+The sender waits for a verified acknowledgment, then retains identified minimal creation, execution and termination records before retiring the queue entry. Other activity is excluded. History preserves the authenticated enqueue timestamp. Its rolling limits are 4,096 records, 8 MiB of ciphertext and 24 hours since enqueue, whichever is reached first. Directory and filesystem overhead are additional. The source queue's free-space reserve also applies here. The drain checks expiry on startup and periodically during operation. Stopping the service suspends deletion until a subsequent drain or query. The terminal receipt distinguishes retained, expired, capacity-evicted, too-old and unidentified events, with remaining usage.
+
+A history write or expiry failure stops draining and reports history_write or history_prune. The original queue entry remains pending if archival failed after a remote receipt. Collection can continue up to the configured queue limits. Investigate the history directory, credentials and free space before restarting. A retry may reach the receiver again. Deduplication by event ID and digest remains necessary. History is supplementary and cannot establish completeness after eviction, outages or capture loss.
+
+### Offline lookup
+
+Stop the lab service first. Supply the original history credential using a private inherited pipe, never an argument or environment variable. The lookup directory must be dedicated to this endpoint. Queries apply expiry and may remove expired records. Handle output as private telemetry.
+
+```sh
+helios-labspool -directory "$history" -history-endpoint "$endpoint" -key-fd 3 history-lineage "$event_id"
+helios-labspool -directory "$history" -history-endpoint "$endpoint" -key-fd 3 history-parents "$event_id"
+```
+
+Use a fresh pipe for each command. The first query follows at most 64 observed ancestors of a creation or exec. The second uses any retained lifecycle event to find the same entity's creation and exec samples in that session, including later observations. A different parent means two sampled edges differed. The transition time, reason and intervening parents remain unknown. Missing parent identity or tied timestamps interrupt comparison. Never infer parent identity from a PID alone.

@@ -17,11 +17,13 @@ import (
 // DurableProfile is configured by the local service owner. Lifecycle observes
 // process events host-wide. All non-process activity requires an exact scope.
 type DurableProfile struct {
-	Ancestry       bool
-	Syscalls       bool
-	Lifecycle      bool
-	MeasureLatency bool
-	MixedCgroup    string
+	FairQueue                   bool
+	Mutations, Sockets, Context bool
+	Ancestry                    bool
+	Syscalls                    bool
+	Lifecycle                   bool
+	MeasureLatency              bool
+	MixedCgroup                 string
 }
 
 type captureScope struct {
@@ -36,8 +38,8 @@ func (p DurableProfile) resolve() (captureScope, error) {
 	if p.Ancestry && !p.Lifecycle {
 		return captureScope{}, errors.New("ancestry requires lifecycle")
 	}
-	if p.Syscalls && p.MixedCgroup == "" {
-		return captureScope{}, errors.New("syscall results require a mixed cgroup")
+	if (p.Mutations || p.Sockets || p.Context || p.Syscalls) && p.MixedCgroup == "" {
+		return captureScope{}, errors.New("scoped activity requires a mixed cgroup")
 	}
 	var id string
 	if p.MixedCgroup != "" {
@@ -65,9 +67,26 @@ func (p DurableProfile) resolve() (captureScope, error) {
 
 func (p DurableProfile) scope(id string) captureScope {
 	s := captureScope{ancestry: p.Ancestry, types: []string{"process.exec"}, cgroupID: id}
+	if p.FairQueue {
+		s.args = append(s.args, "-queue-depth", "64", "-fair-queue")
+	}
 	if p.MeasureLatency {
 		s.measure = true
 		s.args = append(s.args, "-measure-latency")
+	}
+	if id != "" {
+		if p.Mutations {
+			s.args = append(s.args, "-mutation-cgroup", p.MixedCgroup)
+			s.types = append(s.types, "file.operation")
+		}
+		if p.Sockets {
+			s.args = append(s.args, "-socket-cgroup", p.MixedCgroup)
+			s.types = append(s.types, "network.socket", "ipc.unix_socket")
+		}
+		if p.Context {
+			s.args = append(s.args, "-context-cgroup", p.MixedCgroup)
+			s.types = append(s.types, "process.credential_context", "memory.mapping", "namespace.switch")
+		}
 	}
 	if p.Syscalls && id != "" {
 		s.args = append(s.args, "-syscall-cgroup", p.MixedCgroup)

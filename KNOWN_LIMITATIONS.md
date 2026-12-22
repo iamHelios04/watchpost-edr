@@ -29,6 +29,12 @@ The syscall profile is all-or-nothing and can add host hook overhead even when t
 
 The optional health timer samples every 15 seconds. A short restart may occur between checks. Journal retention depends on the host. A VM-wide stall needs an independent external observer. Live timer and reboot validation remain open.
 
-Configuration delegation applies to signed foreground sessions with protected launcher inputs and state. Local checkpoint deletion, restoration, operator root replacement, active-session revocation, trusted clock recovery and automatic distribution need separate protection and tests.
+Configuration delegation applies to signed foreground sessions with protected launcher inputs and state. Local checkpoint deletion, restoration, operator root replacement, supervised policy revocation, trusted clock recovery and automatic distribution need separate protection and tests.
 
 Minimal execution ancestry has local ABI and supervisor checks. The changed exec object still requires native verifier, controlled exec regression and mixed replay on the guest. A missing kernel identity read must remain explicit.
+
+Optional post-ack ancestry compiled and remains untested. The provisional history limits are 24 hours, 4,096 records and 8 MiB ciphertext. History cannot prove continuous parentage, bridge collection sessions or reconstruct evicted records. There is no independent cleanup while the service is stopped or automated history-key rotation. Extra synchronous writes may affect delivery latency and free space. An archive error stops draining until recovery.
+
+## 2026-12-22 • Linux development build
+
+New hook groups, trust snapshots, configuration cancellation, key changes, status and packaging have build-only or source-only evidence. Per-send I/O and extra hooks may affect capacity. Receiver policy changes cannot cancel an in-flight send. Endpoint issuer rollover, independent rollback protection, stopped-history expiry and automated commissioning remain open.

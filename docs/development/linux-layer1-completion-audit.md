@@ -1,5 +1,21 @@
 # Linux Layer 1 completion audit
 
+## 2026-12-22 • Implementation update · 67.50% accepted estimate unchanged
+
+[Build hashes, operational details and limits](linux-service-implementation.md). Generated the new BPF bindings and compiled the agent, spool helper and release launcher offline as the regular user. This includes the previous retained-history work. No tests, VM connection, installation or privileged runtime actions this increment. Earlier test results apply only to their original builds.
+
+| Milestones | Implementation delta | Remaining gate |
+| --- | --- | --- |
+| 1–3 | Prior lifecycle history included in build | Regression, PID reuse, reparent and gap semantics |
+| 4–10 | Optional scoped file, internet and UNIX socket, credential, mapping and namespace hooks | Native outcomes and losses, asynchronous I/O, flow correlation, group membership, broader kernel and IPC activity, container attribution |
+| 11–14 | Profile selection, 0.17 validation, per-PID scheduling and loss receipts | Dynamic degradation, migration corpus, starvation and counter reconciliation |
+| 15–16 | Offline key changes, pressure and delivery health | Interrupted rotation, crash, filesystem recovery and sustained workloads |
+| 17–18 | Foreground authorization monitoring, local CSR maintenance and signed receiver CA updates | Protected floors, issuer changes, managed renewal and denial exercises |
+| 19–20 | Inactive maintenance units, optional delivery override and signed release catalogue | Least privilege, reboot, catalogue rollback, package lifecycle and recovery |
+
+Next implementation gaps include supervised configuration revocation and independent privilege separation. External issuer approval, trust distribution and a receiver that durably deduplicates before acknowledgment require separate interfaces. No production Layer 2 service was added.
+
+
 **2026-12-17 · HELIOS lab · 67.50% estimated completion · Linux Layer 1 acceptance remains open.**
 
 The audit covers the original 20 milestones, the [product and engineering requirements](../../REQUIREMENTS.md), and their [test gates](../../TEST_PLAN.md). The source baseline was `2a48098`. The controlled host was Ubuntu 24.04.5 amd64, Linux 6.8.0-151-generic, systemd 255, two CPU cores. Native testing used fresh, checksum-verified builds in private temporary roots. The final native run also verified lab spool SHA-256 `0c78e77ffad0c0216da7808eac7705186760dac500fe7523093ff45cd183dca9` and release helper SHA-256 `3b89ce427b32a307e5d22957e2875c04a00f12327e310981e16b2a9c3db98339`. The telemetry agent SHA-256 was `d0e8b24c597a32be3844d744ab01d2ce2dd6c699ce9c41f1c1f8212c44cf8b2d`. No kernel module was loaded or unloaded. No installed or enabled system service was added.
@@ -212,3 +228,7 @@ Added opt-in identity correlation without execution paths, names or credentials.
 ### 2026-12-17 · M13–15 and M18 · local mixed outage and replay
 
 The short delivery race suite and vet passed. The 63.22-second synthetic loopback test stored and verified all 600 unique events across four profiles with 10 retries, two duplicate deliveries safely deduplicated, 600 retired and zero pending. See PERFORMANCE.md for the combined CPU and memory measurement. The rebuilt agent also passed the authority and artifact-only signed upgrade and rollback regressions. Two attempts to reach the authorized guest returned an SSH timeout followed by no route to host. Machine identity and sudo could not be verified. No guest changes or privileged NUC sensor operations were performed. Native guest workloads, full two-hour acceptance, scheduling fault attribution and the [VirtualBox power interruption test](linux-virtualbox-acceptance.md#manual-virtualbox-power-loss-exercise) remain open. The local run adds evidence without closing the wider gates. Estimate remains 67.50%.
+
+### M3 and M15 · implementation only, validation deferred by owner
+
+Added optional bounded encrypted post-ack lifecycle history with a separate endpoint-specific key, retention counters, and offline history-lineage and history-parents queries. Parent comparison requires a matching session, process identity and PID. No compilation, tests, VM access or deployment in this increment. Existing acceptance evidence does not cover this code. No score change. Remaining gaps include live reparent event coverage, continuity across sessions, independent deletion while stopped, credential rotation and failure-path validation.

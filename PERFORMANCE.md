@@ -167,3 +167,7 @@ A repeat of the 1,500-record local test with timing enabled took 4.5625 s for th
 A single unprivileged Go test process ran the encrypted spool, drain worker, TLS 1.3 client and mutually authenticated loopback receiver with GOMAXPROCS=1. Generated 600 synthetic records at 100 ms spacing after each append, equally divided between ancestry exec, failed unlink, pipe and network connect. HTTP 503 persisted for the first 200 appends. After recovery the receiver synchronized each unique line before responding, omitted one valid receipt and returned one wrong digest. All 600 unique lines (499,350 bytes) matched exactly on disk. There were 10 unconfirmed attempts including two records committed before a retry. Both retries were deduplicated. All 600 were retired with zero pending. Maximum sampled queue after append was 268 records.
 
 GNU time measured 63.22 seconds elapsed, 6.22 user seconds, 1.46 system seconds, 12% CPU and 17,280 KiB peak RSS for the combined fixture. This is a local delivery regression at a paced rate. It excludes live capture, service overhead, external network conditions and receiver restart. The two-hour native continuity gate remains open.
+
+## 2026-12-22 • Linux development build
+
+No new samples. The earlier 600-event loopback run predates object hooks, optional scheduling, retained ancestry and per-attempt trust refresh. Measure capture, persistence and delivery latency separately with retry counts, disk reserve, CPU, peak RSS and guest scheduling gaps. The historical 1.023-second observation remains unexplained.

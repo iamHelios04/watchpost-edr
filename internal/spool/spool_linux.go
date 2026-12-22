@@ -375,6 +375,10 @@ func rotate(ctx context.Context, path string, previous, next []byte, limits Limi
 		return 0, err
 	}
 	defer func() { err = errors.Join(err, s.Close()) }()
+	return s.reencrypt(ctx, checkpoint)
+}
+
+func (s *Spool) reencrypt(ctx context.Context, checkpoint func(string)) (count int, err error) {
 	for _, id := range s.ordered() {
 		if err := ctx.Err(); err != nil {
 			return count, err
@@ -524,4 +528,21 @@ func (s *Spool) Close() error {
 		s.root = nil
 	}
 	return err
+}
+
+// Pressure is a nonblocking sample for watchdog reporting. Never hold up
+// a heartbeat waiting for a concurrent filesystem synchronization.
+func (s *Spool) Pressure() (string, bool) {
+	if !s.mu.TryLock() {
+		return "", false
+	}
+	defer s.mu.Unlock()
+	switch {
+	case len(s.entries) >= s.limits.Records || s.used >= s.limits.Bytes:
+		return "full", true
+	case len(s.entries)*10 >= s.limits.Records*9 || s.used*10 >= s.limits.Bytes*9:
+		return "high", true
+	default:
+		return "normal", true
+	}
 }

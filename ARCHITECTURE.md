@@ -69,3 +69,11 @@ Durable supervision defaults to execution only. The operator may separately sele
 An optional systemd timer starts a separate dynamic user with an empty capability set. The checker polls a fixed set of [systemd properties](https://man7.org/linux/man-pages/man5/org.freedesktop.systemd1.5.html), limits the query to two seconds and 4096 bytes, and checks CLOCK_MONOTONIC against watchdog and activation timestamps. Only running returns success. Down, stale and unknown return failure and a structured journal message without unit inputs, paths or telemetry. Only the reviewed 5s and 25s watchdog budgets are recognized. A healthy service heartbeat alone cannot prove durable delivery. A paused VM also pauses this local observer. Future remote monitoring needs an independent receipt deadline and missing-host alert.
 
 The [configuration authority](docs/development/lab-trust.md) and configuration sequence share a locked checkpoint. A separate operator root limits the delegated signing key by endpoint, platform, sequence and time. Managed launches require independently protected minimum revisions.
+
+### Optional retained process relationships
+
+The [local history](docs/development/offline-spool.md) uses a separate bounded encrypted directory for minimal process records after verified remote acknowledgment. The launcher supplies a distinct credential. The history key is derived with HMAC-SHA256 over a fixed purpose label and endpoint UUID. The sensor receives neither key. A single delivery worker owns history during collection. Offline ancestry queries take the exclusive directory lock. No cross-session relationship is inferred.
+
+## 2026-12-22 • Linux development build
+
+[ADR 0009](docs/adr/0009-linux-service-controls.md) describes optional scoped object events, per-PID scheduling, authenticated local trust updates and service reporting. Production enrollment and remote ingestion remain outside Layer 1.

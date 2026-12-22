@@ -1,5 +1,10 @@
 # Change history
 
+## Unreleased • 2026-12-22
+
+- Added opt-in object telemetry, bounded process scheduling, per-type durability receipts and service pressure reporting.
+- Added endpoint maintenance, signed receiver trust and release catalogues, offline store key rotation and signed foreground policy cancellation. [Build evidence and constraints](docs/development/linux-service-implementation.md). Runtime checks deferred.
+
 ## Unreleased • 2026-12-16
 
 - Wired the signed Linux exec supervisor to an encrypted persistent spool through a dedicated non-root systemd unit. Added durable receipts and verified guest crash, reboot and retained record identity.
@@ -73,3 +78,4 @@
 - Added signed configuration key delegation, rotation and suspension with persistent revision checks and bounded sequence ranges.
 - Extended clone and termination controls and added minimal execution identity to opt-in durable ancestry collection.
 - Added mixed encrypted queue and mutual-TLS outage regression with synchronized receiver storage, incorrect receipt handling and duplicate reconciliation.
+- Added an opt-in encrypted history for acknowledged process observations and offline ancestry and parent-change queries. Validation deferred.

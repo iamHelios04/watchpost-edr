@@ -28,23 +28,25 @@ const ObjectSHA256 = "9cdecdbaa3412b8c92e63111a349e4a7b0380ebfa98148644e88367780
 const DefaultRing = 256 * 1024
 
 type Config struct {
-	Ancestry                                 bool
-	SyscallCgroup                            string
-	EndpointID                               string
-	Details                                  bool
-	RingBytes                                uint32
-	MeasureLatency                           bool
-	Lifecycle                                bool
-	FileCgroup                               string
-	FileIO                                   bool
-	NetworkCgroup                            string
-	NetworkResults                           bool
-	CredentialCgroup                         string
-	MemoryCgroup                             string
-	IPCCgroup, NamespaceCgroup, ModuleCgroup string
-	NetNSCgroup, PipeCgroup                  string
-	QueueDepth                               int
-	HealthInterval                           time.Duration
+	FairQueue                                   bool
+	MutationCgroup, SocketCgroup, ContextCgroup string
+	Ancestry                                    bool
+	SyscallCgroup                               string
+	EndpointID                                  string
+	Details                                     bool
+	RingBytes                                   uint32
+	MeasureLatency                              bool
+	Lifecycle                                   bool
+	FileCgroup                                  string
+	FileIO                                      bool
+	NetworkCgroup                               string
+	NetworkResults                              bool
+	CredentialCgroup                            string
+	MemoryCgroup                                string
+	IPCCgroup, NamespaceCgroup, ModuleCgroup    string
+	NetNSCgroup, PipeCgroup                     string
+	QueueDepth                                  int
+	HealthInterval                              time.Duration
 }
 
 type Health = collector.Health
@@ -65,24 +67,32 @@ func (cfg Config) Run(ctx context.Context, output collector.Output, health colle
 	if cfg.FileIO && cfg.FileCgroup == "" {
 		return &StageError{"configuration", errors.New("file I/O requires an explicit cgroup")}
 	}
-	if cfg.QueueDepth < 0 || cfg.QueueDepth > collector.MaxQueue ||
+	if cfg.FairQueue && cfg.QueueDepth < 2 || cfg.QueueDepth < 0 || cfg.QueueDepth > collector.MaxQueue ||
 		(cfg.HealthInterval != 0 && (cfg.HealthInterval < time.Second || cfg.HealthInterval > 30*time.Second)) {
 		return &StageError{"configuration", errors.New("invalid queue or health interval")}
 	}
 	var queue *collector.Queue
 	if cfg.QueueDepth != 0 {
-		queue, err = collector.NewQueue(cfg.QueueDepth)
+		newQueue := collector.NewQueue
+		if cfg.FairQueue {
+			newQueue = collector.NewFairQueue
+		}
+		queue, err = newQueue(cfg.QueueDepth)
 		if err != nil {
 			return &StageError{"configuration", err}
 		}
 	}
 	var syscallCgroup, fileCgroup, networkCgroup, credentialCgroup, memoryCgroup uint64
+	var objects objectScopes
 	var activity activityScopes
 	scopes := []struct {
 		path, stage string
 		id          *uint64
 		file        *os.File
 	}{
+		{path: cfg.MutationCgroup, stage: "mutation_scope", id: &objects.files},
+		{path: cfg.SocketCgroup, stage: "socket_scope", id: &objects.sockets},
+		{path: cfg.ContextCgroup, stage: "context_scope", id: &objects.context},
 		{path: cfg.SyscallCgroup, stage: "syscall_scope", id: &syscallCgroup},
 		{path: cfg.FileCgroup, stage: "file_scope", id: &fileCgroup},
 		{path: cfg.NetworkCgroup, stage: "network_scope", id: &networkCgroup},
@@ -124,8 +134,8 @@ func (cfg Config) Run(ctx context.Context, output collector.Output, health colle
 	if err != nil {
 		return &StageError{"sensor_version", err}
 	}
-	p := profile{ancestry: cfg.Ancestry, syscallCgroup: syscallCgroup, activityScopes: activity, details: cfg.Details, lifecycle: cfg.Lifecycle, fileCgroup: fileCgroup, fileIO: cfg.FileIO, networkCgroup: networkCgroup, networkResults: cfg.NetworkResults, credentialCgroup: credentialCgroup, memoryCgroup: memoryCgroup, endpoint: cfg.EndpointID, session: session, sensor: version}
-	if syscallCgroup != 0 || cfg.Details || cfg.Lifecycle || fileCgroup != 0 || networkCgroup != 0 || credentialCgroup != 0 || memoryCgroup != 0 || activity != (activityScopes{}) {
+	p := profile{objects: objects, ancestry: cfg.Ancestry, syscallCgroup: syscallCgroup, activityScopes: activity, details: cfg.Details, lifecycle: cfg.Lifecycle, fileCgroup: fileCgroup, fileIO: cfg.FileIO, networkCgroup: networkCgroup, networkResults: cfg.NetworkResults, credentialCgroup: credentialCgroup, memoryCgroup: memoryCgroup, endpoint: cfg.EndpointID, session: session, sensor: version}
+	if objects != (objectScopes{}) || syscallCgroup != 0 || cfg.Details || cfg.Lifecycle || fileCgroup != 0 || networkCgroup != 0 || credentialCgroup != 0 || memoryCgroup != 0 || activity != (activityScopes{}) {
 		boot, err := readSmall("/proc/sys/kernel/random/boot_id", 128)
 		p.boot = strings.TrimSpace(boot)
 		if err != nil || !events.ValidUUID(p.boot) {
@@ -235,17 +245,24 @@ func (cfg Config) Run(ctx context.Context, output collector.Output, health colle
 	if err != nil {
 		return cleanup(err, "detach", errors.Join(closeActivity(), closeMemory(), closeCredentials(), closeNetwork(), closeFiles(), closeLifecycle()))
 	}
+	closeActivityObjects, err := attachObjects(kernelBTF, &obj, cfg.RingBytes, objects)
+	if err != nil {
+		return cleanup(&StageError{"object_activity", err}, "detach", errors.Join(closeResults(), closeActivity(), closeMemory(), closeCredentials(), closeNetwork(), closeFiles(), closeLifecycle()))
+	}
 	// Attach the host-wide exec source after the optional hooks so their
 	// verifier and attachment work cannot create an exec startup backlog.
 	attached, err := link.Tracepoint("sched", tracepoint, obj.ObserveExec, nil)
 	if err != nil {
-		return cleanup(&StageError{"attach", err}, "detach", errors.Join(closeResults(), closeActivity(), closeMemory(), closeCredentials(), closeNetwork(), closeFiles(), closeLifecycle()))
+		return cleanup(&StageError{"attach", err}, "detach", errors.Join(closeActivityObjects(), closeResults(), closeActivity(), closeMemory(), closeCredentials(), closeNetwork(), closeFiles(), closeLifecycle()))
 	}
 	profiles := []string{"process.exec"}
 	for _, enabled := range []struct {
 		on    bool
 		names []string
 	}{
+		{objects.files != 0, []string{"file.operation"}},
+		{objects.sockets != 0, []string{"network.socket", "ipc.unix_socket"}},
+		{objects.context != 0, []string{"process.credential_context", "memory.mapping", "namespace.switch"}},
 		{syscallCgroup != 0, []string{"system.syscall_result"}},
 		{cfg.Lifecycle, []string{"process.create", "process.exit"}},
 		{fileCgroup != 0, []string{"file.open"}}, {cfg.FileIO, []string{"file.read", "file.write"}}, {networkCgroup != 0, []string{"network.connect"}}, {cfg.NetworkResults, []string{"network.connect_result"}},
@@ -290,7 +307,7 @@ func (cfg Config) Run(ctx context.Context, output collector.Output, health colle
 	} else {
 		runErr = &StageError{"diagnostics", readyErr}
 	}
-	detachErr := errors.Join(closeResults(), closeActivity(), closeMemory(), closeCredentials(), closeNetwork(), closeFiles(), closeLifecycle(), attached.Close())
+	detachErr := errors.Join(closeActivityObjects(), closeResults(), closeActivity(), closeMemory(), closeCredentials(), closeNetwork(), closeFiles(), closeLifecycle(), attached.Close())
 	runErr = cleanup(runErr, "detach", detachErr)
 	drained := false
 	if runErr == nil {
@@ -454,7 +471,7 @@ func consumeWithDelivery(ctx context.Context, reader recordReader, p profile, ou
 		if latency != nil {
 			latency.recordCapture(binary.LittleEndian.Uint64(record.RawSample[:8]), receipt, clockErr)
 		}
-		item := collector.Entry{Line: line, Received: received}
+		item := collector.Entry{PID: event.Process.PID, Line: line, Received: received}
 		if queue == nil {
 			if err := write(item); err != nil {
 				return err

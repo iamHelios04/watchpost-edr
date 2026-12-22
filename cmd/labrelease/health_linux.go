@@ -9,6 +9,7 @@ import (
 	"errors"
 	"io"
 	"os/exec"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -20,6 +21,9 @@ import (
 const properties = "LoadState,ActiveState,SubState,MainPID,Result,NRestarts,WatchdogUSec,WatchdogTimestampMonotonic,ActiveEnterTimestampMonotonic"
 
 type unitReport struct {
+	Capture  string `json:"capture,omitempty"`
+	Pressure string `json:"spool_pressure,omitempty"`
+	Delivery string `json:"delivery,omitempty"`
 	State    string `json:"state"`
 	Restarts uint32 `json:"restarts,omitempty"`
 	AgeUS    uint64 `json:"heartbeat_age_us,omitempty"`
@@ -28,8 +32,24 @@ type unitReport struct {
 func assessUnit(data string, now uint64) unitReport {
 	unknown := unitReport{State: "unknown"}
 	fields := map[string]string{}
+	var status []string
+	statusSeen := false
 	for line := range strings.Lines(data) {
 		key, val, ok := strings.Cut(strings.TrimSuffix(line, "\n"), "=")
+		if ok && key == "StatusText" {
+			if statusSeen {
+				return unknown
+			}
+			statusSeen = true
+			if val == "" {
+				continue
+			}
+			status = strings.Fields(val)
+			if len(status) != 4 || status[0] != "HELIOS" || !slices.Contains([]string{"normal", "loss"}, status[1]) || !slices.Contains([]string{"normal", "high", "full", "unknown"}, status[2]) || !slices.Contains([]string{"disabled", "starting", "idle", "sending", "retrying", "blocked", "stopped"}, status[3]) {
+				return unknown
+			}
+			continue
+		}
 		if !ok || fields[key] != "" || val == "" || !strings.Contains(","+properties+",", ","+key+",") {
 			return unknown
 		}
@@ -64,6 +84,15 @@ func assessUnit(data string, now uint64) unitReport {
 	report.State = "stale"
 	if stamp >= started && report.AgeUS < budget {
 		report.State = "running"
+		if statusSeen && status == nil {
+			return unknown
+		}
+		if status != nil {
+			report.Capture, report.Pressure, report.Delivery = status[1], status[2], status[3]
+			if report.Capture != "normal" || report.Pressure != "normal" || !slices.Contains([]string{"disabled", "sending", "idle"}, report.Delivery) {
+				report.State = "degraded"
+			}
+		}
 	}
 	return report
 }
@@ -84,7 +113,7 @@ func queryUnit(endpoint string) unitReport {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "/usr/bin/systemctl", "--system", "--no-pager", "show", "--property="+properties, "helios-durable@"+endpoint+".service")
+	cmd := exec.CommandContext(ctx, "/usr/bin/systemctl", "--system", "--no-pager", "show", "--property="+properties+",StatusText", "helios-durable@"+endpoint+".service")
 	cmd.Env = []string{"LC_ALL=C"}
 	cmd.WaitDelay = 250 * time.Millisecond
 	var output boundedOutput

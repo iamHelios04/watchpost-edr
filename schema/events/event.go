@@ -49,6 +49,12 @@ const (
 )
 
 type Event struct {
+	FileActivity       *FileActivity       `json:"file_activity,omitempty"`
+	SocketActivity     *SocketActivity     `json:"socket_activity,omitempty"`
+	CredentialActivity *CredentialActivity `json:"credential_activity,omitempty"`
+	Mapping            *Mapping            `json:"mapping,omitempty"`
+	NamespaceSet       *NamespaceSet       `json:"target_namespaces,omitempty"`
+
 	Syscall       *SyscallResult        `json:"syscall,omitempty"`
 	SchemaVersion string                `json:"schema_version"`
 	EventID       string                `json:"event_id"`
@@ -306,7 +312,7 @@ func (e Event) Validate() error {
 	if (e.Syscall != nil) != (e.Type == "system.syscall_result") {
 		return errors.New("unexpected syscall fields")
 	}
-	scoped := e.Syscall != nil || hasFile || hasNetwork || credentialCommit || memoryProtect || ipc || e.Type == "ipc.pipe" || namespace || module
+	scoped := e.hasObject() || e.Syscall != nil || hasFile || hasNetwork || credentialCommit || memoryProtect || ipc || e.Type == "ipc.pipe" || namespace || module
 	if (e.IPC != nil) != ipc || (e.Namespace != nil) != namespace || (e.Module != nil) != module {
 		return errors.New("incorrect activity payload")
 	}
@@ -442,6 +448,9 @@ func (e Event) Validate() error {
 }
 
 func (e Event) validClassification(minor uint64) bool {
+	if e.hasObject() {
+		return e.validObject(minor)
+	}
 	if e.Type == "system.syscall_result" {
 		return e.validSyscall(minor)
 	}
@@ -520,7 +529,7 @@ func (e Event) availability(path string, present bool) error {
 }
 
 func (e Event) Line() ([]byte, error) {
-	if e.SchemaVersion != Version && e.SchemaVersion != LifecycleVersion && e.SchemaVersion != AncestryVersion && e.SchemaVersion != FileVersion && e.SchemaVersion != NetworkVersion && e.SchemaVersion != CredentialVersion && e.SchemaVersion != MemoryVersion && e.SchemaVersion != ActivityVersion && e.SchemaVersion != ExitStatusVersion && e.SchemaVersion != FileIOVersion && e.SchemaVersion != NetNSVersion && e.SchemaVersion != PipeVersion && e.SchemaVersion != ExtendedCredentialVersion && e.SchemaVersion != NetworkResultVersion && e.SchemaVersion != SyscallVersion {
+	if e.SchemaVersion != Version && e.SchemaVersion != LifecycleVersion && e.SchemaVersion != AncestryVersion && e.SchemaVersion != FileVersion && e.SchemaVersion != NetworkVersion && e.SchemaVersion != CredentialVersion && e.SchemaVersion != MemoryVersion && e.SchemaVersion != ActivityVersion && e.SchemaVersion != ExitStatusVersion && e.SchemaVersion != FileIOVersion && e.SchemaVersion != NetNSVersion && e.SchemaVersion != PipeVersion && e.SchemaVersion != ExtendedCredentialVersion && e.SchemaVersion != NetworkResultVersion && e.SchemaVersion != SyscallVersion && e.SchemaVersion != ObjectVersion {
 		return nil, errors.New("cannot emit another schema version")
 	}
 	if err := e.Validate(); err != nil {

@@ -26,7 +26,7 @@ func TestOfflineCORE(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, load := range []func() (*ebpf.CollectionSpec, error){loadExec, loadLife, loadFiles, loadNetwork, loadCredentials, loadMemory, loadActivity, loadSyscalls} {
+	for _, load := range []func() (*ebpf.CollectionSpec, error){loadExec, loadLife, loadFiles, loadNetwork, loadCredentials, loadMemory, loadActivity, loadSyscalls, loadObjects} {
 		spec, err := load()
 		if err != nil {
 			t.Fatal(err)

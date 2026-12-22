@@ -51,16 +51,19 @@ type PersistenceLatency struct {
 }
 
 type Durability struct {
-	Latency     *PersistenceLatency     `json:"latency,omitempty"`
-	Persisted   uint64                  `json:"persisted"`
-	Unconfirmed uint64                  `json:"unconfirmed"`
-	Failure     string                  `json:"failure,omitempty"`
-	UnknownTail bool                    `json:"unknown_tail"`
-	Session     string                  `json:"session_id,omitempty"`
-	HealthGaps  int                     `json:"health_gaps,omitempty"`
-	Recovered   int                     `json:"recovered_partial_writes"`
-	Kernel      *collector.KernelCounts `json:"kernel,omitempty"`
-	Collector   *collector.Counts       `json:"collector,omitempty"`
+	PersistedByType map[string]uint64       `json:"persisted_by_type,omitempty"`
+	UnconfirmedType string                  `json:"unconfirmed_type,omitempty"`
+	CountedLoss     bool                    `json:"counted_loss,omitempty"`
+	Latency         *PersistenceLatency     `json:"latency,omitempty"`
+	Persisted       uint64                  `json:"persisted"`
+	Unconfirmed     uint64                  `json:"unconfirmed"`
+	Failure         string                  `json:"failure,omitempty"`
+	UnknownTail     bool                    `json:"unknown_tail"`
+	Session         string                  `json:"session_id,omitempty"`
+	HealthGaps      int                     `json:"health_gaps,omitempty"`
+	Recovered       int                     `json:"recovered_partial_writes"`
+	Kernel          *collector.KernelCounts `json:"kernel,omitempty"`
+	Collector       *collector.Counts       `json:"collector,omitempty"`
 }
 
 type DurableSink interface {
@@ -197,6 +200,7 @@ func once(ctx context.Context, executable *os.File, endpoint string, duration ti
 				receipt.durability.Failure = "heartbeat_missing"
 			}
 			if result.Durable != nil {
+				receipt.durability.CountedLoss = result.Durable.CountedLoss
 				receipt.durability.Kernel = result.Durable.Kernel
 				receipt.durability.Collector = result.Durable.Collector
 				if receipt.durability.Latency != nil && result.Durable.Latency != nil {
@@ -312,6 +316,9 @@ func once(ctx context.Context, executable *os.File, endpoint string, duration ti
 					return result, errors.New("supervisor receipt did not reconcile")
 				}
 				result.Reconciled = true
+				if terminal.State == "degraded" {
+					return result, errors.New("collector reported counted event loss")
+				}
 				return result, nil
 			}
 			if terminal != nil {
@@ -368,20 +375,27 @@ func once(ctx context.Context, executable *os.File, endpoint string, duration ti
 						return result, errors.New("durable write stalled")
 					}
 					if notify != nil {
-						if err := notify("WATCHDOG=1"); err != nil {
+						message := "WATCHDOG=1"
+						if durable != nil && (h.Kernel.ReservationFailures != 0 || h.Kernel.Discarded != 0 || h.Counts != nil && h.Counts.Invalid != 0) {
+							message += "\nSTATUS=HELIOS capture_loss"
+						}
+						if err := notify(message); err != nil {
 							return result, err
 						}
 					}
 					arm(heartbeatTimeout)
 				}
-			case "stopped":
+			case "stopped", "degraded":
+				if h.State == "degraded" && (durable == nil || h.Kernel == nil || h.Counts == nil || h.Kernel.ReservationFailures == 0 && h.Kernel.Discarded == 0 && h.Counts.Invalid == 0) {
+					return result, errors.New("unexplained degraded collector")
+				}
 				if !h.Reconciled {
 					cancel()
 					return result, errors.New("collector terminal accounting is unresolved")
 				}
 				terminal = &h
 				if durable != nil {
-					result.Durable = &Durability{Kernel: h.Kernel, Collector: h.Counts}
+					result.Durable = &Durability{Kernel: h.Kernel, Collector: h.Counts, CountedLoss: h.State == "degraded"}
 					if durable.scope.measure {
 						result.Durable.Latency = &PersistenceLatency{Sensor: h.Latency}
 					}
@@ -454,11 +468,16 @@ func observe(ctx context.Context, pipe io.Reader, endpoint string, ready <-chan 
 			writeSince.Store(nil)
 			if err != nil {
 				result.durability.Unconfirmed++
+				result.durability.UnconfirmedType = e.Type
 				result.durability.Failure = persistenceClass(err)
 				result.err = err
 				return result
 			}
 			result.durability.Persisted++
+			if result.durability.PersistedByType == nil {
+				result.durability.PersistedByType = make(map[string]uint64)
+			}
+			result.durability.PersistedByType[e.Type]++
 			if stats := result.durability.Latency; stats != nil {
 				appends.Record(uint64(time.Since(now)))
 				var ts unix.Timespec

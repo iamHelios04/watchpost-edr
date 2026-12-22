@@ -15,6 +15,7 @@ import (
 )
 
 type profile struct {
+	objects                                                   objectScopes
 	ancestry                                                  bool
 	syscallCgroup                                             uint64
 	activityScopes                                            activityScopes
@@ -161,6 +162,10 @@ func (p profile) setParent(e *events.Event, o observation) uint64 {
 var errInvalidRecord = errors.New("invalid native record")
 
 func (p profile) decodeAndNormalize(b []byte, received time.Time, random io.Reader) (events.Event, uint64, bool, error) {
+	if len(b) == objectSize {
+		e, missing, err := p.normalizeObject(b, received, random)
+		return e, missing, false, err
+	}
 	if len(b) == syscallSize {
 		e, missing, err := p.normalizeSyscall(b, received, random)
 		return e, missing, false, err
