@@ -1,5 +1,21 @@
 # Linux Layer 1 completion audit
 
+## 2026-12-22 • Service follow-up after 1b505ef
+
+The last accepted estimate remains **67.50%**. [Implementation, exact limits and build hashes](linux-service-followup.md). Generated the BPF bindings and compiled the three Linux binaries offline. Python package transactions and systemd templates have source-only status. Testing was explicitly deferred. No guest access, service changes or new benchmark evidence.
+
+| Milestones | New implementation | Remaining engineering or validation |
+| --- | --- | --- |
+| 1–3 | Leader exit-entry parent snapshot, bounded live parent comparisons, cross-session history timeline | Direct reparent timing, collection gaps, PID reuse and lifecycle regressions |
+| 4–10 | Ten opt-in evidence hooks, extended syscall results and signed cgroup attribution | Asynchronous completion correlation, complete flow lifetime, group lists beyond the prefix, container lifecycle discovery and native field checks |
+| 11–14 | New profile negotiation, 0.18 validation and scoped workload provenance | Migration fixtures, malformed input, capability degradation, counter and overhead validation |
+| 15–16 | Exact payload retirement, shared decode, bounded storage retries and history maintenance | Long outage, real disk saturation, interruptions, sustained throughput and latency outlier investigation |
+| 17–18 | Supervised policy cancellation, delivery expiry and operator-approved issuer transition | Independent protected state, recovery exercises and external issuer provisioning |
+| 19–20 | Collector syscall restrictions, conditional boot key recovery and isolated signed package transactions | Independent loader/service identities, key custody, package rollback, reboot and sudden power loss |
+
+The owner requested coding without tests. No acceptance gate moved. A production receiver, fleet issuer and orchestrator integration are separate external dependencies. No Layer 2 implementation.
+
+
 ## 2026-12-22 • Implementation update · 67.50% accepted estimate unchanged
 
 [Build hashes, operational details and limits](linux-service-implementation.md). Generated the new BPF bindings and compiled the agent, spool helper and release launcher offline as the regular user. This includes the previous retained-history work. No tests, VM connection, installation or privileged runtime actions this increment. Earlier test results apply only to their original builds.
@@ -13,7 +29,7 @@
 | 17–18 | Foreground authorization monitoring, local CSR maintenance and signed receiver CA updates | Protected floors, issuer changes, managed renewal and denial exercises |
 | 19–20 | Inactive maintenance units, optional delivery override and signed release catalogue | Least privilege, reboot, catalogue rollback, package lifecycle and recovery |
 
-Next implementation gaps include supervised configuration revocation and independent privilege separation. External issuer approval, trust distribution and a receiver that durably deduplicates before acknowledgment require separate interfaces. No production Layer 2 service was added.
+At that checkpoint, supervised configuration revocation and independent privilege separation remained open. External issuer approval, trust distribution and a receiver that durably deduplicates before acknowledgment require separate interfaces. No production Layer 2 service was added.
 
 
 **2026-12-17 · HELIOS lab · 67.50% estimated completion · Linux Layer 1 acceptance remains open.**

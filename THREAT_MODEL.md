@@ -42,3 +42,7 @@ Parent relationships can reveal sensitive activity even without names or paths. 
 ## 2026-12-22 • Linux development build
 
 An attacker with service UID access can deny delivery, restore old signed state or access local keys. Revision floors constrain replay only when protected independently. A removed and re-added CA lacks intervening local CRL history. A verifier-approved probe can still misclassify an internal operation. Reject incompatible prototypes and independently compare fields against controlled ground truth.
+
+### 2026-12-22 • Service follow-up
+
+Workload labels are assertions bound to a specific host boot and cgroup ID. A dishonest operator or transient scope change can cause misattribution. Socket cookies and shared memory IDs require context. Avoid treating a path match as peer identity. The private package transaction trusts the operator to approve inert bytes and the isolated database owner to preserve rollback state.

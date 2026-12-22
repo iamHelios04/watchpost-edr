@@ -58,3 +58,7 @@ helios-labspool -directory "$history" -history-endpoint "$endpoint" -key-fd 3 hi
 ```
 
 Use a fresh pipe for each command. The first query follows at most 64 observed ancestors of a creation or exec. The second uses any retained lifecycle event to find the same entity's creation and exec samples in that session, including later observations. A different parent means two sampled edges differed. The transition time, reason and intervening parents remain unknown. Missing parent identity or tied timestamps interrupt comparison. Never infer parent identity from a PID alone.
+
+### 2026-12-22 • Service follow-up
+
+The live sender uses HeadEvent and AckExact. Retirement compares authenticated local bytes to the sent line while holding the store lock. The optional timeline query correlates exact entity keys across sessions while preserving gaps. See [storage recovery](linux-service-followup.md#offline-recovery).

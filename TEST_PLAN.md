@@ -139,3 +139,7 @@ Build and review the new path before enabling it. Verify default-off behavior, m
 ## 2026-12-22 • Linux development build
 
 Deferred by owner. Exercise all 25 hooks with independent outcomes, out-of-scope controls, invalid ABI, partial attach cleanup and saturation. Cover per-PID ordering, loss receipts, history expiry, interrupted rekey, expired and conflicting catalogues, active configuration revocation, CA overlap and removal, stale CRLs, concurrent renewal, offline restart, package upgrade, service status and network restrictions. Repeat outage, duplicate, disk-full, crash and sustained mixed-load gates on the guest. Use the existing [VirtualBox procedure](docs/development/linux-virtualbox-acceptance.md#manual-virtualbox-power-loss-exercise) for host intervention.
+
+### 2026-12-22 • Service follow-up
+
+Deferred exercises include ten additional tracing hooks and all extended result cookies, truncated group lists, spoofed workload labels, parent gaps, collector filter failures and teardown, policy withdrawal under load, issuer replacement, substituted spool bytes, ENOSPC before and after rename, scheduled prune contention, key recovery and isolated package transitions. No test was executed for this change.

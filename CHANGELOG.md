@@ -2,6 +2,9 @@
 
 ## Unreleased • 2026-12-22
 
+- Added optional schema 0.18 evidence, signed workload labels, supervised policy withdrawal and collector restrictions.
+- Added endpoint issuer recovery, timeline queries, exact byte retirement, storage retries, stopped-history maintenance and isolated signed package transactions. [Build-only status](docs/development/linux-service-followup.md).
+
 - Added opt-in object telemetry, bounded process scheduling, per-type durability receipts and service pressure reporting.
 - Added endpoint maintenance, signed receiver trust and release catalogues, offline store key rotation and signed foreground policy cancellation. [Build evidence and constraints](docs/development/linux-service-implementation.md). Runtime checks deferred.
 

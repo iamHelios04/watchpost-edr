@@ -27,3 +27,7 @@ Scoped socketpair and UTS namespace observations also passed. See the [completio
 ## 2026-12-22 • Linux development build
 
 The [scoped object groups](../development/linux-service-implementation.md) add eight file, twelve socket and five task context hooks. These are implementation candidates with no runtime evidence. Preserve prior coverage grades until positive, negative and loss controls pass.
+
+### 2026-12-22 • Service follow-up
+
+Ten new optional hooks and additional exit tracepoints are implemented for the [evidence scope](../development/linux-service-followup.md). Entry observations, positive transfer results, signed operator assertions and inferred relationships must remain distinct. Native validation is pending for every new hook.

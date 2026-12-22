@@ -48,3 +48,7 @@ The optional syscall profile needs 49 named syscall exit tracepoints, signed 64-
 ## 2026-12-22 • Linux development build
 
 Linux amd64 development build only. The new function hooks require compatible BTF, tracing support and attachment of the entire selected group. No additional kernel, distribution or alternative operating system has been qualified. The optional managed delivery override assumes the Debian binary layout.
+
+### 2026-12-22 • Service follow-up
+
+The opt-in evidence group adds ten internal kernel hooks. The expanded syscall list is selected only with matching evidence and syscall cgroups. Missing tracepoints, incompatible BTF, unsupported seccomp synchronization or group attachment failures are startup errors. No native compatibility claim for these changes.

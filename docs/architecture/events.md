@@ -86,3 +86,7 @@ Opt in with `-syscall-cgroup helios-lab-UUID`, signed settings field `syscalls`,
 ## 2026-12-22 • Linux development build
 
 Optional JSON 0.17 types are file.operation, network.socket, ipc.unix_socket, process.credential_context, memory.mapping and namespace.switch. Tag, phase, hook and action must agree. An entry observation cannot establish a successful syscall. Preserve the original event ID and exact serialized bytes during retry. See [field semantics](../development/linux-service-implementation.md).
+
+### 2026-12-22 • Service follow-up
+
+[Schema 0.18](../development/linux-service-followup.md) adds scoped evidence, extended syscall classifications and optional operator-signed workload attribution. Parent snapshots observe leader exit entry independently of group termination. Group prefixes explicitly report truncation. Existing capture time and acknowledgment identity are preserved.

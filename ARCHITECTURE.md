@@ -77,3 +77,7 @@ The [local history](docs/development/offline-spool.md) uses a separate bounded e
 ## 2026-12-22 • Linux development build
 
 [ADR 0009](docs/adr/0009-linux-service-controls.md) describes optional scoped object events, per-PID scheduling, authenticated local trust updates and service reporting. Production enrollment and remote ingestion remain outside Layer 1.
+
+### 2026-12-22 • Service follow-up
+
+A signed durable session now binds the expanded launcher arguments to the endpoint. The supervisor adds operator-provided workload attribution after canonical validation and before encrypted persistence. The collector can restrict its own system calls after attachment. See [service follow-up](docs/development/linux-service-followup.md).

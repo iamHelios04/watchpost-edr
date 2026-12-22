@@ -38,3 +38,7 @@ Optional post-ack ancestry compiled and remains untested. The provisional histor
 ## 2026-12-22 • Linux development build
 
 New hook groups, trust snapshots, configuration cancellation, key changes, status and packaging have build-only or source-only evidence. Per-send I/O and extra hooks may affect capacity. Receiver policy changes cannot cancel an in-flight send. Endpoint issuer rollover, independent rollback protection, stopped-history expiry and automated commissioning remain open.
+
+### 2026-12-22 • Service follow-up
+
+The [new implementation](docs/development/linux-service-followup.md) supersedes earlier descriptions of missing stopped-history maintenance, supervised policy withdrawal and issuer replacement. These paths remain untested. Group membership is a four-ID prefix. TCP cookies can be unavailable. Bus path matches cannot identify authenticated peers. Container identity requires an operator assertion. A sustained full store still stops collection after bounded retries. The isolated package tool cannot repair a damaged dpkg database.

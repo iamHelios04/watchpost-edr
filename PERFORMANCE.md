@@ -171,3 +171,7 @@ GNU time measured 63.22 seconds elapsed, 6.22 user seconds, 1.46 system seconds,
 ## 2026-12-22 • Linux development build
 
 No new samples. The earlier 600-event loopback run predates object hooks, optional scheduling, retained ancestry and per-attempt trust refresh. Measure capture, persistence and delivery latency separately with retry counts, disk reserve, CPU, peak RSS and guest scheduling gaps. The historical 1.023-second observation remains unexplained.
+
+### 2026-12-22 • Service follow-up
+
+The sender shares the validated head decode. Retirement still authenticates the file and compares the exact accepted bytes. Short capacity retries add up to 775 ms of programmed wait before failure, excluding scheduler and I/O time. They postdate the historical outlier. No new measurements or throughput claims.

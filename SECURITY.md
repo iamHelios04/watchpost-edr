@@ -36,3 +36,7 @@ The guest durable unit reads a root-provisioned key through systemd credentials.
 ## 2026-12-22 • Linux development build
 
 Keep operator policy, minimum revisions and signing keys outside endpoint-writable state. The optional managed delivery example admits IP sockets and requires effective loopback filtering. Keep receiver, identity, revocation, history and spool directories separate. Treat CSRs, namespace IDs, port metadata and retained history as sensitive. Never use the new build for customer deployment.
+
+### 2026-12-22 • Service follow-up
+
+Isolate the policy and transition verification keys from the endpoint issuer. Protect unit files, arguments, revision floors and package transaction state independently. Collector syscall filtering applies only after attachment. Review residual access through inherited handles and shared service ownership before enabling a service.
