@@ -30,7 +30,9 @@ The disposable Ubuntu 24.04.5 VirtualBox guest answered verified SSH and passwor
 
 The 90.18-second active durable service arm matched all 261 controlled execs. The service used 4.65% of one core and a 54,554,624-byte peak cgroup memory. Host CPU changed from 1.566% to 3.715%. The baseline completed 198 controlled execs, so the 2.149 percentage-point difference is an observation from unequal workloads. The short mixed path reconciled 178 persisted records with capture-to-sync p95 bounded by 57.023 ms, append-to-sync p95 bounded by 16.777 ms and a 2.360 ms maximum capture-to-reader delay.
 
-The two-hour continuity trial began at 14:40 UTC under a bounded transient VM unit. It requires 36,000 offline launches, confirmation of every pre-reconnect ID, continued collection during replay and terminal reconciliation. Passing a progress checkpoint does not pass the full gate.
+The continuity trial started at 14:40:26 UTC and exited with status 1 at 14:56:11 UTC. At 14:55:39 the supervisor reported heartbeat_missing with 3,494 records pending and an unknown capture tail. systemd restarted the service at 14:55:44 and the replacement collected 50 more records before another missed heartbeat. The last receipt showed 3,544 pending records occupying 3,105,057 ciphertext bytes. The workload last reported 2,645 controlled launches. The receiver stayed offline, so no replay took place. The fixture removed its spool and BPF resources during cleanup.
+
+The independent guest timing probe observed 30 intervals of at least one second and a maximum of 2.742 seconds. The guest kernel separately reported an 18.659-second clocksource readout interval after the collection failure. The heartbeat deadline explains why the service stopped. These observations alone cannot identify what delayed the guest. The 36,000-launch continuity gate remains open. Compare the guest timestamps with VirtualBox host logs before another long trial.
 
 ## Artifacts
 
