@@ -42,3 +42,7 @@ New hook groups, trust snapshots, configuration cancellation, key changes, statu
 ### 2026-12-22 • Service follow-up
 
 The [new implementation](docs/development/linux-service-followup.md) supersedes earlier descriptions of missing stopped-history maintenance, supervised policy withdrawal and issuer replacement. These paths remain untested. Group membership is a four-ID prefix. TCP cookies can be unavailable. Bus path matches cannot identify authenticated peers. Container identity requires an operator assertion. A sustained full store still stops collection after bounded retries. The isolated package tool cannot repair a damaged dpkg database.
+
+## 2026-12-23 • Native validation
+
+The latest guest checks passed short delivery recovery, workload scoping, package lifecycle, policy withdrawal and service reboot. The two-hour run and host-driven power cuts remain separate gates. The file close hook reports flush entry and does not establish release of the final reference. UDP observations report protocol hook results rather than verified delivery or destination attribution.

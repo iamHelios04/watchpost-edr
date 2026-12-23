@@ -52,3 +52,7 @@ Linux amd64 development build only. The new function hooks require compatible BT
 ### 2026-12-22 • Service follow-up
 
 The opt-in evidence group adds ten internal kernel hooks. The expanded syscall list is selected only with matching evidence and syscall cgroups. Missing tracepoints, incompatible BTF, unsupported seccomp synchronization or group attachment failures are startup errors. No native compatibility claim for these changes.
+
+## 2026-12-23 • Native validation
+
+The disposable Ubuntu 24.04.5 VirtualBox guest ran 6.8.0-155-generic with BTF. The exec and selected optional profiles passed native regressions. This adds evidence for one kernel build. A missing internal hook or incompatible prototype still fails the selected profile.

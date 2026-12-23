@@ -143,3 +143,7 @@ Deferred by owner. Exercise all 25 hooks with independent outcomes, out-of-scope
 ### 2026-12-22 • Service follow-up
 
 Deferred exercises include ten additional tracing hooks and all extended result cookies, truncated group lists, spoofed workload labels, parent gaps, collector filter failures and teardown, policy withdrawal under load, issuer replacement, substituted spool bytes, ENOSPC before and after rename, scheduled prune contention, key recovery and isolated package transitions. No test was executed for this change.
+
+## 2026-12-23 • Native validation
+
+The kernel preflight for the guest delivery fixture requires --expected-kernel. Offline backlog comparisons exclude .pending files and independently require durable receiver IDs. Terminal retirement checks reconcile authenticated pending records separately. The intentional outage reports degraded delivery with normal capture. See the [run evidence](docs/development/linux-acceptance-2026-12-23.md).

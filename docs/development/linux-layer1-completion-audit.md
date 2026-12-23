@@ -1,8 +1,15 @@
 # Linux Layer 1 completion audit
 
+## 2026-12-23 • Ubuntu -155 native acceptance
+
+**70.00% audited.** The network and IPC milestones advance from 0.50 to 0.75 each. Native tests matched IPv4 and IPv6 UDP results, TCP lifecycle and transfer observations, UNIX and FIFO activity, a System V shared-memory ID and a conventional D-Bus connection request. Scope, field accuracy and teardown were checked. Complete network flow correlation, richer IPC outcomes and broader environments remain open. The other milestone scores retain their preceding weights. The updated total is 14.00 out of 20.
+
+Fresh evidence covers controlled exec and lifecycle observations, exact durable replay, short outage and receiver restart, kernel module removal, service boot and crash recovery, ext4 exhaustion, encrypted key replacement, signed policy withdrawal and private package changes. The first native runs exposed verifier, UDP send and file close coverage defects and a hidden spool staging entry in the delivery fixture. All four were corrected and rerun. The two-hour continuity trial is in progress. Sudden power-loss needs the VirtualBox host. [Test evidence, measurements and limits](linux-acceptance-2026-12-23.md)
+
+
 ## 2026-12-22 • Service follow-up after 1b505ef
 
-The last accepted estimate remains **67.50%**. [Implementation, exact limits and build hashes](linux-service-followup.md). Generated the BPF bindings and compiled the three Linux binaries offline. Python package transactions and systemd templates have source-only status. Testing was explicitly deferred. No guest access, service changes or new benchmark evidence.
+The accepted estimate at this checkpoint was **67.50%**. [Implementation, exact limits and build hashes](linux-service-followup.md). Generated the BPF bindings and compiled the three Linux binaries offline. Python package transactions and systemd templates have source-only status. Testing was explicitly deferred. No guest access, service changes or new benchmark evidence.
 
 | Milestones | New implementation | Remaining engineering or validation |
 | --- | --- | --- |
@@ -38,7 +45,7 @@ The audit covers the original 20 milestones, the [product and engineering requir
 
 For the estimate, each milestone has equal weight. A score of 1 means the explicitly scoped gate passed, 0.75 means a substantial verified implementation has acceptance gaps, 0.50 means a bounded subset passed, and 0.25 means preflight or simulated verification only. A score of 0 would mean absent. The sum is 13.50 out of 20. The prior estimate was 13.25 out of 20. This is a planning estimate, with no implication about production or platform certification.
 
-## Milestone evidence and open requirements
+## Historical milestone matrix and open requirements • 2026-12-17
 
 | # | Milestone / score | Verified evidence | Incomplete, pending or unsupported |
 | --- | --- | --- | --- |

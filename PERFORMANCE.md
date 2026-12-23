@@ -175,3 +175,7 @@ No new samples. The earlier 600-event loopback run predates object hooks, option
 ### 2026-12-22 • Service follow-up
 
 The sender shares the validated head decode. Retirement still authenticates the file and compares the exact accepted bytes. Short capacity retries add up to 775 ms of programmed wait before failure, excluding scheduler and I/O time. They postdate the historical outlier. No new measurements or throughput claims.
+
+## 2026-12-23 • Native validation
+
+A 90.18-second active durable arm matched 261 controlled execs. Peak cgroup memory was 54,554,624 bytes and service CPU was 4.65% of one core. The baseline matched 198 controlled execs. These unequal loads leave comparative overhead acceptance open. The mixed loopback run had a 2.360 ms maximum capture-to-reader delay and a 57.023 ms maximum capture-to-sync delay. The historical 1.023-second outlier has no proven cause. See [the run record](docs/development/linux-acceptance-2026-12-23.md).

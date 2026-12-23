@@ -82,3 +82,7 @@
 - Extended clone and termination controls and added minimal execution identity to opt-in durable ancestry collection.
 - Added mixed encrypted queue and mutual-TLS outage regression with synchronized receiver storage, incorrect receipt handling and duplicate reconciliation.
 - Added an opt-in encrypted history for acknowledged process observations and offline ancestry and parent-change queries. Validation deferred.
+
+## 2026-12-23 • Native validation
+
+- Fixed D-Bus probe verification, IPv4 and IPv6 UDP send coverage and ordinary regular-file close observation on Ubuntu -155. Added native telemetry, service withdrawal and signed package regression fixtures. Corrected the outage fixture to count published records and reconcile authenticated pending shutdown records.
