@@ -13,7 +13,7 @@ import time
 
 import deb
 
-ENV = {"PATH": "/usr/bin:/bin", "LC_ALL": "C"}
+ENV = {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LC_ALL": "C"}
 DOMAIN = b"HELIOS private dpkg transaction v1\0"
 
 

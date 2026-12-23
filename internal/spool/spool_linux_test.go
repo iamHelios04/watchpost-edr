@@ -103,8 +103,18 @@ func TestEncryptedRestartReplayAndAcknowledgment(t *testing.T) {
 	if n, err := s.SendPending(now, func([]byte) error { return mock }); n != 0 || !errors.Is(err, mock) || len(s.entries) != 1 {
 		t.Fatalf("failed receipt lost pending item: %d %v", n, err)
 	}
-	if err := s.Ack(id); err != nil {
+	mismatch := bytes.Replace(line, []byte(`"pid":1`), []byte(`"pid":2`), 1)
+	if bytes.Equal(mismatch, line) {
+		t.Fatal("fixture did not change the payload")
+	}
+	if err := s.AckExact(id, mismatch); err == nil || s.Usage().Records != 1 {
+		t.Fatal("a different payload retired the accepted event ID")
+	}
+	if err := s.AckExact(id, line); err != nil {
 		t.Fatal(err)
+	}
+	if err := s.AckExact(id, line); err == nil {
+		t.Fatal("missing record falsely confirmed retirement")
 	}
 	if len(s.entries) != 0 || s.used != 0 {
 		t.Fatal("acknowledgment did not release quota")

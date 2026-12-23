@@ -60,6 +60,7 @@ const (
 	objectsProgSystemBusRequest = "system_bus_request"
 	objectsProgTcpReceive       = "tcp_receive"
 	objectsProgTcpSend          = "tcp_send"
+	objectsProgUdp6Send         = "udp6_send"
 	objectsProgUdpReceive       = "udp_receive"
 	objectsProgUdpSend          = "udp_send"
 	objectsVarContextScope      = "context_scope"
@@ -143,6 +144,7 @@ type objectsProgramSpecs struct {
 	SystemBusRequest *ebpf.ProgramSpec `ebpf:"system_bus_request"`
 	TcpReceive       *ebpf.ProgramSpec `ebpf:"tcp_receive"`
 	TcpSend          *ebpf.ProgramSpec `ebpf:"tcp_send"`
+	Udp6Send         *ebpf.ProgramSpec `ebpf:"udp6_send"`
 	UdpReceive       *ebpf.ProgramSpec `ebpf:"udp_receive"`
 	UdpSend          *ebpf.ProgramSpec `ebpf:"udp_send"`
 }
@@ -243,6 +245,7 @@ type objectsPrograms struct {
 	SystemBusRequest *ebpf.Program `ebpf:"system_bus_request"`
 	TcpReceive       *ebpf.Program `ebpf:"tcp_receive"`
 	TcpSend          *ebpf.Program `ebpf:"tcp_send"`
+	Udp6Send         *ebpf.Program `ebpf:"udp6_send"`
 	UdpReceive       *ebpf.Program `ebpf:"udp_receive"`
 	UdpSend          *ebpf.Program `ebpf:"udp_send"`
 }
@@ -282,6 +285,7 @@ func (p *objectsPrograms) Close() error {
 		p.SystemBusRequest,
 		p.TcpReceive,
 		p.TcpSend,
+		p.Udp6Send,
 		p.UdpReceive,
 		p.UdpSend,
 	)

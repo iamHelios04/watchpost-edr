@@ -17,7 +17,7 @@ import (
 	"helios.local/edr/schema/events"
 )
 
-const objectsSHA256 = "dbda001ff534dbd10a105a80f31902f3b30e5a5e5dfb300a3cee00d828224297"
+const objectsSHA256 = "b5ed6df05975a202ebe14d1c445ebf2f60bb374fa902ccb82ddd029e2bbd6319"
 const objectSize = 72
 
 type objectScopes struct{ files, sockets, context, evidence uint64 }
@@ -26,7 +26,7 @@ func (s objectScopes) scope(tag uint32) uint64 {
 	switch {
 	case tag >= 1 && tag <= 8:
 		return s.files
-	case tag >= 9 && tag <= 20:
+	case tag >= 9 && tag <= 20 || tag == 36:
 		return s.sockets
 	case tag >= 21 && tag <= 25:
 		return s.context
@@ -45,10 +45,10 @@ var objectPrototypes = [...]struct {
 	{}, {1, "0renamedata"}, {4, "2dentry"}, {5, "0dentry"}, {4, "1dentry 2iattr"},
 	{5, "0file"}, {5, "0file"}, {4, "0file"}, {4, "0file"},
 	{3, "0socket"}, {3, "0socket"}, {2, "0socket"}, {4, "1socket"}, {2, "0socket"},
-	{2, "0socket"}, {3, "0socket"}, {2, "0sock"}, {4, "0socket"},
+	{3, "0sock"}, {3, "0socket"}, {2, "0sock"}, {4, "0socket"},
 	{3, "0socket"}, {4, "0socket"}, {4, "0socket"},
 	{1, "0cred"}, {1, "0cred"}, {1, "0cred"}, {6, "0file"}, {2, "0task_struct 1nsproxy"},
-	{2, "0file"}, {2, "0inode"}, {3, ""}, {3, "0kern_ipc_perm"}, {5, "0task_struct"}, {2, "0cred 1group_info"}, {3, "0sock"}, {5, "0sock"}, {4, "1sockaddr"}, {1, ""},
+	{2, "0file"}, {2, "0inode"}, {3, ""}, {3, "0kern_ipc_perm"}, {5, "0task_struct"}, {2, "0cred 1group_info"}, {3, "0sock"}, {5, "0sock"}, {4, "1sockaddr"}, {1, ""}, {3, "0sock"},
 }
 
 func checkObjectHook(types *btf.Spec, tag uint32, h events.ObjectHook) error {
@@ -187,7 +187,7 @@ func (p profile) normalizeObject(raw []byte, received time.Time, random io.Reade
 	e.SchemaVersion, e.Type, e.Action, e.Outcome, e.Source = events.ObjectVersion, h.Type, h.Action, h.Outcome(), h.Source()
 	e.Category, _, _ = strings.Cut(h.Type, ".")
 	e.Extensions.Linux.CgroupID = strconv.FormatUint(scope, 10)
-	if tag >= 26 {
+	if tag >= 26 && tag <= 35 {
 		e.SchemaVersion = events.EvidenceVersion
 		x := new(events.Evidence)
 		e.Evidence = x
@@ -264,7 +264,7 @@ func (p profile) normalizeObject(raw []byte, received time.Time, random io.Reade
 				return invalid()
 			}
 			e.SocketActivity = &events.SocketActivity{Family: map[uint32]string{2: "ipv4", 10: "ipv6"}[a], Protocol: map[uint32]string{6: "tcp", 17: "udp"}[b], LocalPort: uint16(c), ConnectedPort: uint16(d)}
-			if tag == 14 || tag == 15 {
+			if tag == 14 || tag == 15 || tag == 36 {
 				n := uint32(value)
 				e.SocketActivity.ResultBytes = &n
 			} else if value != 0 {

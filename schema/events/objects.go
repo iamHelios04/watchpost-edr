@@ -62,7 +62,7 @@ var objectHooks = [...]ObjectHook{
 	{"network.socket", "listen", "inet_listen", "fexit"},
 	{"network.socket", "accept", "inet_accept", "fexit"},
 	{"network.socket", "shutdown", "inet_shutdown", "fexit"},
-	{"network.socket", "send", "sock_sendmsg", "fexit"},
+	{"network.socket", "send", "udp_sendmsg", "fexit"},
 	{"network.socket", "receive", "sock_recvmsg", "fexit"},
 	{"network.socket", "close", "tcp_close", "fentry"},
 	{"network.socket", "connect", "inet_stream_connect", "fexit"},
@@ -74,7 +74,7 @@ var objectHooks = [...]ObjectHook{
 	{"process.credential_context", "commit", "commit_creds", "fentry"},
 	{"memory.mapping", "map", "vm_mmap_pgoff", "fexit"},
 	{"namespace.switch", "switch", "switch_task_namespaces", "fentry"},
-	{"file.close_request", "close", "filp_close", "fentry"},
+	{"file.close_request", "close", "filp_flush", "fentry"},
 	{"ipc.fifo_open", "open", "fifo_open", "fentry"},
 	{"kernel.bpf_check", "check", "security_bpf", "fentry"},
 	{"ipc.shared_memory_check", "attach", "security_shm_shmat", "fentry"},
@@ -84,6 +84,7 @@ var objectHooks = [...]ObjectHook{
 	{"network.tcp_transfer", "receive", "tcp_recvmsg", "fexit"},
 	{"ipc.system_bus_request", "connect", "unix_stream_connect", "fentry"},
 	{"process.parent_snapshot", "sample", "do_exit", "fentry"},
+	{"network.socket", "send", "udpv6_sendmsg", "fexit"},
 }
 
 func LookupObjectHook(tag uint32) (ObjectHook, bool) {
@@ -120,10 +121,12 @@ func (e Event) validObject(minor uint64) bool {
 		return false
 	}
 	for i, h := range objectHooks[1:] {
-		if e.Type != h.Type || e.Action != h.Action || e.Source != h.Source() || e.Outcome != h.Outcome() {
+		legacyUDP := h.Function == "udp_sendmsg" && e.Source == "linux.fexit.sock_sendmsg"
+		legacyClose := h.Function == "filp_flush" && e.Source == "linux.fentry.filp_close"
+		if e.Type != h.Type || e.Action != h.Action || (!legacyUDP && !legacyClose && e.Source != h.Source()) || e.Outcome != h.Outcome() {
 			continue
 		}
-		if i+1 >= 26 {
+		if i+1 >= 26 && i+1 <= 35 {
 			return minor >= 18 && strings.HasPrefix(e.Type, e.Category+".") && e.validEvidence()
 		}
 		if e.Evidence != nil {

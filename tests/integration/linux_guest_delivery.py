@@ -76,10 +76,10 @@ def receiver(directory, port, endpoint, drop_receipt):
             if drop_receipt:
                 os._exit(91)
             data = json.dumps({"event_id": identifier, "sha256": digest}, separators=(",", ":")).encode()
-            self.send_response(200)
-            self.send_header("Content-Length", str(len(data)))
-            self.end_headers()
             try:
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
                 self.wfile.write(data)
             except OSError:
                 pass
@@ -254,13 +254,13 @@ def verify_mixed(records, pids, inode, scope_id):
     assert len(counts) == 2 and all(count == expected for count in counts.values())
 
 
-def exercise(endpoint, total, watchdog_regression, limited_cpu, mixed):
+def exercise(endpoint, total, watchdog_regression, limited_cpu, mixed, expected_kernel):
     long_run = total >= 18000
     import linux_guest_service as fixture
 
     assert os.geteuid() == 0
     assert fixture.run("systemd-detect-virt", capture=True).strip() == "oracle"
-    assert fixture.run("uname", "-r", capture=True).strip() == "6.8.0-151-generic"
+    assert fixture.run("uname", "-r", capture=True).strip() == expected_kernel, "guest kernel differs from the approved test target"
     assert uuid.UUID(endpoint).version == 4
     fixture.UNIT_FILE = fixture.UNIT_FILE.with_name("helios-durable@.service")
     unit = fixture.unit(endpoint)
@@ -308,7 +308,18 @@ def exercise(endpoint, total, watchdog_regression, limited_cpu, mixed):
             return proc
 
         def queued():
-            return {entry.stem.split("-", 1)[1] for entry in spool.glob("*.evt")}
+            # pathlib globs also match hidden .pending-*.evt staging files.
+            # Only the published timestamp-prefixed records form a backlog.
+            result = set()
+            with os.scandir(spool) as entries:
+                for entry in entries:
+                    if entry.name.startswith(".") or not entry.name.endswith(".evt"):
+                        continue
+                    stamp, _, identifier = entry.name[:-4].partition("-")
+                    assert len(stamp) == 19 and stamp.isascii() and stamp.isdecimal()
+                    assert uuid.UUID(identifier).version == 4
+                    result.add(identifier)
+            return result
 
         def read_db(sql):
             with closing(sqlite3.connect(f"file:{dbdir / 'accepted.sqlite'}?mode=ro", uri=True)) as reader:
@@ -331,8 +342,13 @@ def exercise(endpoint, total, watchdog_regression, limited_cpu, mixed):
                     user=receiver_user.pw_uid, group=receiver_user.pw_gid, extra_groups=(),
                     capture_output=True, timeout=4, cwd="/",
                 )
-                return (probe_result.returncode == (0 if state == "running" else 1)
-                        and json.loads(probe_result.stdout)["state"] == state)
+                health = json.loads(probe_result.stdout)
+                if state == "outage":
+                    return (probe_result.returncode == 1 and health["state"] == "degraded"
+                            and health.get("capture") == "normal"
+                            and health.get("spool_pressure") == "normal"
+                            and health.get("delivery") == "retrying")
+                return probe_result.returncode == (0 if state == "running" else 1) and health["state"] == state
 
             if watchdog_regression and not observed("down"):
                 raise RuntimeError("independent check missed stopped unit")
@@ -361,7 +377,7 @@ def exercise(endpoint, total, watchdog_regression, limited_cpu, mixed):
                     raise RuntimeError("collector changed invocation during the delivery test")
 
             if watchdog_regression:
-                wait_for(lambda: observed("running"), 10, "no independent heartbeat")
+                wait_for(lambda: observed("outage"), 10, "no independent heartbeat with delivery retry health")
                 fixture.run("systemctl", "kill", "--kill-whom=all", "--signal=SIGSTOP", unit)
                 try:
                     time.sleep(12)
@@ -399,7 +415,9 @@ def exercise(endpoint, total, watchdog_regression, limited_cpu, mixed):
                     for entry in entries:
                         if entry.name.endswith(".evt") and entry.name[:-4].partition("-")[2] in backlog:
                             return False
-                return True
+                # Directory enumeration can race with new appends and retirement.
+                # Also require the receiver's durable ID witness before passing.
+                return backlog <= {row[0] for row in read_db("SELECT id FROM events")}
 
             wait_for(drained, 5400 if long_run else 25, "offline backlog did not drain")
             late = False
@@ -449,7 +467,17 @@ def exercise(endpoint, total, watchdog_regression, limited_cpu, mixed):
             delivery = terminal["delivery"]
             durability = terminal["durability"]
             assert terminal["reconciled"] and delivery["reconciled"]
-            assert delivery["unconfirmed_attempts"] >= 2 and delivery["durably_retired"] == len(records)
+            pending = queued()
+            assert delivery["unconfirmed_attempts"] >= 2
+            assert delivery["pending"]["records"] == len(pending) and not (backlog & pending)
+            # Stop can cancel an in-flight response after the receiver has
+            # committed. Those exact IDs must still exist in the spool.
+            assert delivery["durably_retired"] == len(records.keys() - pending)
+            replay = fixture.spool_command(endpoint, "replay")
+            replayed = {row["event_id"]: row for row in map(json.loads, replay.stdout.splitlines())}
+            assert replayed.keys() == pending
+            for identifier in pending & records.keys():
+                assert replayed[identifier] == json.loads(records[identifier])
             assert durability["kernel"]["reservation_failures"] == durability["kernel"]["discarded"] == 0
             if mixed:
                 latency = durability["latency"]
@@ -511,6 +539,7 @@ def main():
         return
     parser = argparse.ArgumentParser()
     parser.add_argument("endpoint")
+    parser.add_argument("--expected-kernel", required=True, help="kernel release observed during SSH preflight")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--one-hour", dest="total", action="store_const", const=18000)
     mode.add_argument("--two-hours", dest="total", action="store_const", const=36000)
@@ -529,7 +558,7 @@ def main():
     witness = threading.Thread(target=timing_witness, args=(stop_sampling,))
     witness.start()
     try:
-        exercise(args.endpoint, args.total, args.watchdog_regression, args.limited_cpu, args.mixed)
+        exercise(args.endpoint, args.total, args.watchdog_regression, args.limited_cpu, args.mixed, args.expected_kernel)
     finally:
         stop_sampling.set()
         witness.join()

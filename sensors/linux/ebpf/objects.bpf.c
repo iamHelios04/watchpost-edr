@@ -140,7 +140,7 @@ static __always_inline int sock_sample(const __u64 *ctx, __u32 op, int result)
 	if (result < 0)
 		return 0;
 	const struct sock *sk = 0;
-	if (op == 16) {
+	if (op == 16 || op == 14 || op == 36) {
 		sk = (const void *)ctx[0];
 	} else {
 		const struct socket *sock = (const void *)ctx[op == 12 ? 1 : 0];
@@ -165,7 +165,11 @@ static __always_inline int sock_sample(const __u64 *ctx, __u32 op, int result)
 		return submit(&s, 1);
 	if (protocol != 6 && protocol != 17)
 		return 0;
-	if ((op == 14 || op == 15) && protocol != 17)
+	/* The IPv6 entry point may call IPv4 for mapped peers. Count the
+	 * outer operation once and describe the socket's address family. */
+	if ((op == 14 && family != 2) || (op == 36 && family != 10))
+		return 0;
+	if ((op == 14 || op == 15 || op == 36) && protocol != 17)
 		return 0;
 	if (BPF_CORE_READ_INTO(&port, sk, __sk_common.skc_num) ||
 	    BPF_CORE_READ_INTO(&peer, sk, __sk_common.skc_dport))
@@ -174,7 +178,7 @@ static __always_inline int sock_sample(const __u64 *ctx, __u32 op, int result)
 	s.b = protocol;
 	s.c = port;
 	s.d = bpf_ntohs(peer);
-	if (op == 14 || op == 15)
+	if (op == 14 || op == 15 || op == 36)
 		s.value = result;
 	return submit(&s, 0);
 }
@@ -186,7 +190,8 @@ SOCK_HOOK(inet6_bind, socket_bind6, 10, 3)
 SOCK_HOOK(inet_listen, socket_listen, 11, 2)
 SOCK_HOOK(inet_accept, socket_accept, 12, 4)
 SOCK_HOOK(inet_shutdown, socket_shutdown, 13, 2)
-SOCK_HOOK(sock_sendmsg, udp_send, 14, 2)
+SOCK_HOOK(udp_sendmsg, udp_send, 14, 3)
+SOCK_HOOK(udpv6_sendmsg, udp6_send, 36, 3)
 SOCK_HOOK(sock_recvmsg, udp_receive, 15, 3)
 SEC("fentry/tcp_close")
 int socket_close(const __u64 *ctx) { return sock_sample(ctx, 16, 0); }
@@ -260,7 +265,7 @@ static __always_inline int file_identity(struct object_sample *s, const struct i
 	return submit(s, 0);
 }
 
-SEC("fentry/filp_close")
+SEC("fentry/filp_flush")
 int file_close_request(const __u64 *ctx)
 {
 	SCOPED(evidence_scope, 26);
@@ -359,24 +364,26 @@ int system_bus_request(const __u64 *ctx)
 {
 	SCOPED(evidence_scope, 34);
 	const char *addr = (const void *)ctx[1];
-	int len = (int)ctx[2];
+	__u32 len = ctx[2];
 	const char expected[] = "/run/dbus/system_bus_socket";
 	const char legacy[] = "/var/run/dbus/system_bus_socket";
-	char path[sizeof(legacy)] = {};
+	char path[sizeof(legacy)];
 	__u16 family = 0;
-	if (!addr || len < (int)sizeof(expected) + 1 || len > 110)
+	if (!addr || len < sizeof(expected) + 2 || len > 110)
 		return 0;
 	if (bpf_probe_read_kernel(&family, sizeof(family), addr))
 		return submit(&s, 1);
 	if (family != 1)
 		return 0;
-	int size = len - 2;
-	if (size > (int)sizeof(path))
-		size = sizeof(path);
-	if (bpf_probe_read_kernel(path, size, addr + 2))
+	if (bpf_probe_read_kernel(path, sizeof(expected), addr + 2))
 		return submit(&s, 1);
-	if (__builtin_memcmp(path, expected, sizeof(expected)) &&
-	    __builtin_memcmp(path, legacy, sizeof(legacy)))
+	if (!__builtin_memcmp(path, expected, sizeof(expected)))
+		return submit(&s, 0);
+	if (len < sizeof(legacy) + 2)
+		return 0;
+	if (bpf_probe_read_kernel(path, sizeof(legacy), addr + 2))
+		return submit(&s, 1);
+	if (__builtin_memcmp(path, legacy, sizeof(legacy)))
 		return 0;
 	return submit(&s, 0);
 }

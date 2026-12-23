@@ -28,7 +28,7 @@ def check(condition, reason):
 
 
 class Session:
-    def __init__(self, binary, *, details=False, ring=262144, duration=30, small_pipe=False, measure=False, lifecycle=False, file_cgroup="", network_cgroup="", network_results=False, credential_cgroup="", memory_cgroup="", syscall_cgroup="", activity_group="", delivery=False, drop_capabilities=False, file_io=False, netns_cgroup="", pipe_cgroup="", ipc_cgroup="", byte_limit=BYTE_LIMIT):
+    def __init__(self, binary, *, details=False, ring=262144, duration=30, small_pipe=False, measure=False, lifecycle=False, file_cgroup="", network_cgroup="", network_results=False, credential_cgroup="", memory_cgroup="", syscall_cgroup="", activity_group="", delivery=False, drop_capabilities=False, file_io=False, netns_cgroup="", pipe_cgroup="", ipc_cgroup="", byte_limit=BYTE_LIMIT, object_scope="", object_profiles=()):
         args = ["/usr/bin/setpriv", "--no-new-privs", "--bounding-set=" + CAPS, binary,
                 "-endpoint-id", ENDPOINT, "-duration", f"{duration}s", "-ring-bytes", str(ring)]
         if drop_capabilities:
@@ -53,6 +53,10 @@ class Session:
             args.extend(["-syscall-cgroup", syscall_cgroup])
         if memory_cgroup:
             args.extend(["-memory-cgroup", memory_cgroup])
+        for profile in object_profiles:
+            if profile not in ("mutation", "socket", "context", "evidence") or not object_scope:
+                raise ValueError("invalid scoped object profile")
+            args.extend([f"-{profile}-cgroup", object_scope])
         if delivery:
             args.extend(["-queue-depth", "8", "-health-interval", "1s"])
         if activity_group:

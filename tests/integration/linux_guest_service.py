@@ -458,6 +458,8 @@ def remove(endpoint, stage, durable):
     owned = service_bpf_ids(endpoint)
     run("systemctl", "disable", "--now", unit(endpoint))
     ids = check_bpf_cleanup(owned)
+    if service_property(endpoint, "ActiveState") == "failed":
+        run("systemctl", "reset-failed", unit(endpoint))
     if not durable and state["initial_boot"] == Path("/proc/sys/kernel/random/boot_id").read_text().strip():
         assert all(not (values - set(state["initial_bpf"][kind])) for kind, values in ids.items())
     # Only the checked fixture instance and exact files installed by this test.

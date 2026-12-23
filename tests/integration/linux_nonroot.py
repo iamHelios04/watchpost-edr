@@ -1,23 +1,26 @@
 """Exercise the non-root runtime boundary in a disposable systemd unit."""
+import argparse
 import json
+import pwd
 from pathlib import Path
 import select
 import subprocess
-import sys
 import uuid
 
 from linux_exec_failures import bpf_ids
 
 
-def main(binary):
+def main(binary, user):
+    if pwd.getpwnam(user).pw_uid == 0:
+        raise ValueError("requires a non-root account")
     unit = f"helios-lab-nonroot-{uuid.uuid4().hex}.service"
     caps = "CAP_BPF CAP_PERFMON CAP_SYS_PTRACE CAP_DAC_READ_SEARCH"
     before = bpf_ids()
     with subprocess.Popen([
         "systemd-run", "--pipe", "--wait", "--collect", "--quiet", "--unit", unit,
-        "--uid=helios", "--property", f"AmbientCapabilities={caps}",
+        f"--uid={user}", "--property", f"AmbientCapabilities={caps}",
         "--property", f"CapabilityBoundingSet={caps}", "--property", "NoNewPrivileges=yes",
-        "--property", "LimitCORE=0", "--property", "RuntimeMaxSec=12s",
+        "--property", "LimitCORE=0", "--property", "RuntimeMaxSec=12s", "--property", "TimeoutStopSec=4s",
         str(Path(binary).resolve()), "-endpoint-id", "aa001122-7788-4999-8abc-001122334455",
         "-duration", "6s", "-health-interval", "1s", "-drop-capabilities",
     ], stdout=subprocess.PIPE, stderr=subprocess.PIPE) as proc:
@@ -38,7 +41,7 @@ def main(binary):
                 assert int(status["NoNewPrivs"]) == 1
             witness = subprocess.Popen(["/usr/bin/true"])
             assert witness.wait(timeout=2) == 0
-            rows, reports = proc.communicate(timeout=10)
+            rows, reports = proc.communicate(timeout=18)
             events = [json.loads(row) for row in rows.splitlines()]
             states = [json.loads(row) for row in reports.splitlines()]
             assert proc.returncode == 0 and states[-1]["state"] == "stopped" and states[-1]["reconciled"]
@@ -52,4 +55,8 @@ def main(binary):
 
 
 if __name__ == "__main__":
-    main(sys.argv[1])
+    parser = argparse.ArgumentParser()
+    parser.add_argument("binary")
+    parser.add_argument("--user", default="helios")
+    args = parser.parse_args()
+    main(args.binary, args.user)

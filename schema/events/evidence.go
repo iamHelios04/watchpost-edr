@@ -32,7 +32,7 @@ type TCPTransfer struct {
 
 func EvidenceTypes() []string {
 	var types []string
-	for _, h := range objectHooks[26:] {
+	for _, h := range objectHooks[26:36] {
 		if len(types) == 0 || types[len(types)-1] != h.Type {
 			types = append(types, h.Type)
 		}

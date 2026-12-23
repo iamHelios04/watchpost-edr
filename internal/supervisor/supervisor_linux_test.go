@@ -48,9 +48,11 @@ func TestDurableReceiptCountsOnlySyncedRecords(t *testing.T) {
 		name         string
 		sinkErr      error
 		wrongSession bool
+		recoverAfter int
 	}{
 		{name: "synced"},
 		{name: "full", sinkErr: spool.ErrFull},
+		{name: "capacity recovers", recoverAfter: 2},
 		{name: "different session", wrongSession: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -87,10 +89,19 @@ func TestDurableReceiptCountsOnlySyncedRecords(t *testing.T) {
 			}
 			defer f.Close()
 			var calls int
+			var firstWrite time.Time
 			durable := &durableSession{expiry: time.Now().Add(3 * time.Second), recovered: 1, sink: testSink(func(saved []byte, at time.Time) error {
 				calls++
 				if string(saved) != string(line) || at.IsZero() {
 					t.Error("sink did not receive the validated line and storage time")
+				}
+				if calls == 1 {
+					firstWrite = at
+				} else if !at.Equal(firstWrite) {
+					t.Error("retry changed the storage timestamp")
+				}
+				if calls <= tc.recoverAfter {
+					return spool.ErrFull
 				}
 				return tc.sinkErr
 			})}
@@ -105,13 +116,13 @@ func TestDurableReceiptCountsOnlySyncedRecords(t *testing.T) {
 					t.Fatalf("wrong session reached the spool: %+v (%v)", d, err)
 				}
 			case tc.sinkErr != nil:
-				if !errors.Is(err, tc.sinkErr) || calls != 1 || result.Reconciled || !d.UnknownTail ||
+				if !errors.Is(err, tc.sinkErr) || calls != 6 || d.StorageRetries != 5 || d.StorageRecoveries != 0 || result.Reconciled || !d.UnknownTail ||
 					d.Unconfirmed != 1 || d.Persisted != 0 || d.Failure != "spool_full" {
 					t.Fatalf("failed write was not accounted for: %+v (%v)", d, err)
 				}
 			default:
-				if err != nil || calls != 1 || !result.Reconciled || d.UnknownTail || d.Persisted != 1 ||
-					d.Unconfirmed != 0 || d.Collector == nil || d.Collector.Written != d.Persisted {
+				if err != nil || calls != 1+tc.recoverAfter || d.StorageRetries != uint64(tc.recoverAfter) || !result.Reconciled || d.UnknownTail || d.Persisted != 1 ||
+					d.Unconfirmed != 0 || (d.StorageRecoveries == 1) != (tc.recoverAfter != 0) || d.Collector == nil || d.Collector.Written != d.Persisted {
 					t.Fatalf("storage and collector did not reconcile: %+v (%v)", d, err)
 				}
 			}
