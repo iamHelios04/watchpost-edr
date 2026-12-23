@@ -2,14 +2,22 @@ package transport
 
 import (
 	"bytes"
+	"context"
 	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/sha256"
+	"crypto/tls"
 	"crypto/x509"
 	"encoding/json"
 	"encoding/pem"
+	"fmt"
+	"io"
+	"log"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -195,5 +203,132 @@ func TestReceiverTrustOverlapAndRollback(t *testing.T) {
 	}
 	if err = trust.Import(originals[2], endpoint, receiver, 1, now.Add(time.Minute)); err == nil {
 		t.Fatal("expired receiver authorization accepted")
+	}
+}
+
+func TestManagedSenderReloadsReceiverPolicy(t *testing.T) {
+	const endpoint = "spiffe://helios.lab/rotation-test"
+	const peer = "spiffe://helios.lab/receiver"
+	const id = "aa001122-7788-4999-8abc-001122334455"
+	now := time.Now().Truncate(time.Second)
+	dir := func() string {
+		t.Helper()
+		p := t.TempDir()
+		if err := os.Chmod(p, 0700); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	issuer, issuerPEM := rotationIssuer(t, 730)
+	client := EndpointTrust{URI: endpoint, Directory: dir(), IdentityDirectory: dir(), Minimum: 1, IssuerPEM: issuerPEM}
+	list, err := issuer.Revocations(nil, nil, now.Add(-2*time.Second))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if state, err := client.ReconcileIdentity(list, nil, time.Minute, now); err != nil || state != "requested" {
+		t.Fatalf("endpoint commissioning returned %q, %v", state, err)
+	}
+	csr, err := os.ReadFile(filepath.Join(client.IdentityDirectory, "request.pem"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	leaf, err := issuer.Issue(csr, endpoint, now, 10*time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if state, err := client.ReconcileIdentity(list, leaf, time.Minute, now); err != nil || state != "activated" {
+		t.Fatalf("endpoint activation returned %q, %v", state, err)
+	}
+	serverIdentity := func(serial int64) (ReceiverAuthority, tls.Certificate) {
+		t.Helper()
+		authority, root := rotationIssuer(t, serial)
+		list, err := authority.Revocations(nil, nil, now.Add(-2*time.Second))
+		if err != nil {
+			t.Fatal(err)
+		}
+		pair, _, _ := certificate(t, serial+1, authority.cert, authority.key, x509.ExtKeyUsageServerAuth)
+		return ReceiverAuthority{Certificate: root, CRL: list}, pair
+	}
+	old, oldCert := serverIdentity(740)
+	next, newCert := serverIdentity(742)
+	var active atomic.Pointer[tls.Certificate]
+	active.Store(&oldCert)
+	var accepted atomic.Int32
+	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if len(r.TLS.VerifiedChains) == 0 {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		data, err := io.ReadAll(io.LimitReader(r.Body, 4096))
+		if err != nil {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		accepted.Add(1)
+		_ = json.NewEncoder(w).Encode(Ack{EventID: id, SHA256: fmt.Sprintf("%x", sha256.Sum256(data))})
+	}))
+	roots := x509.NewCertPool()
+	roots.AddCert(issuer.cert)
+	server.Config.ErrorLog = log.New(io.Discard, "", 0)
+	server.TLS = &tls.Config{
+		Certificates: []tls.Certificate{oldCert}, ClientAuth: tls.RequireAndVerifyClientCert, ClientCAs: roots,
+	}
+	// httptest uses an IP address. With no SNI the TLS stack can use the
+	// first certificate directly, so select the active key in the config.
+	server.TLS.GetConfigForClient = func(*tls.ClientHelloInfo) (*tls.Config, error) {
+		return &tls.Config{Certificates: []tls.Certificate{*active.Load()}, ClientAuth: tls.RequireAndVerifyClientCert,
+			ClientCAs: roots, MinVersion: tls.VersionTLS13}, nil
+	}
+	server.StartTLS()
+	defer server.Close()
+	operator, signer, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	client.Receiver = ReceiverTrust{Directory: dir(), Minimum: 1, Key: operator}
+	sender, err := NewManagedReceiverSender(server.URL+"/events", peer, 1, client)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sender.Close()
+	line := []byte(`{"schema_version":"0.2","event_id":"aa001122-7788-4999-8abc-001122334455","session_id":"aa001122-7788-4999-8abc-001122334456","category":"process","type":"process.exec","action":"exec","outcome":"success","source":"linux.sched.sched_process_exec","sensor_version":"synthetic","observed_at":"2026-12-16T00:00:00Z","time":{"monotonic_ns":"1","clock":"CLOCK_MONOTONIC","quality":"monotonic_only"},"host":{"os":"linux","arch":"amd64"},"process":{"pid":1},"extensions":{"linux":{"version":"1","pid_scope":"initial_pid_namespace"}},"field_status":{"process.ppid":"unsupported","process.entity_id":"redacted","process.name":"redacted","process.exec_filename":"redacted","user.uid":"redacted","user.gid":"redacted"}}` + "\n")
+	send := func(allowed bool) {
+		t.Helper()
+		err := sender.Send(context.Background(), line)
+		if (err == nil) != allowed {
+			t.Fatalf("send allowed=%v: %v", allowed, err)
+		}
+	}
+	publish := func(revision uint64, authorities ...ReceiverAuthority) {
+		t.Helper()
+		bundle := ReceiverBundle{Revision: revision, Endpoint: endpoint, Receiver: peer, NotBefore: now.Unix() - 1,
+			Expires: now.Unix() + 120, Authorities: authorities}
+		if err := client.Receiver.Import(rotationPermit(t, signer, receiverDomain, bundle), endpoint, peer, 1, now); err != nil {
+			t.Fatal(err)
+		}
+	}
+	send(false)
+	publish(1, old)
+	send(true)
+	active.Store(&newCert)
+	send(false)
+	publish(2, old, next)
+	send(true)
+	active.Store(&oldCert)
+	send(true)
+	publish(3, next)
+	send(false)
+	active.Store(&newCert)
+	send(true)
+	revoked, err := issuer.Revocations(list, leaf, now.Add(-time.Second))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = ImportRevocations(client.Directory, issuerPEM, revoked, now); err != nil {
+		t.Fatal(err)
+	}
+	send(false)
+	if accepted.Load() != 4 {
+		t.Fatalf("receiver got %d authorized posts", accepted.Load())
 	}
 }
