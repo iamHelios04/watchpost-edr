@@ -254,7 +254,7 @@ def verify_mixed(records, pids, inode, scope_id):
     assert len(counts) == 2 and all(count == expected for count in counts.values())
 
 
-def exercise(endpoint, total, watchdog_regression, limited_cpu, mixed, expected_kernel):
+def exercise(endpoint, total, watchdog_regression, limited_cpu, mixed, expected_kernel, diagnostic=False):
     long_run = total >= 18000
     import linux_guest_service as fixture
 
@@ -374,7 +374,12 @@ def exercise(endpoint, total, watchdog_regression, limited_cpu, mixed, expected_
             original_invocation = fixture.service_property(endpoint, "InvocationID")
             def same_invocation():
                 if fixture.service_property(endpoint, "InvocationID") != original_invocation:
+                    print(json.dumps({"alert": "service_invocation_changed", "unix_seconds": round(time.time(), 3)}),
+                          flush=True)
                     raise RuntimeError("collector changed invocation during the delivery test")
+
+            if diagnostic:
+                print(json.dumps({"diagnostic_ready": True, "unix_seconds": round(time.time(), 3)}), flush=True)
 
             if watchdog_regression:
                 wait_for(lambda: observed("outage"), 10, "no independent heartbeat with delivery retry health")
@@ -390,7 +395,7 @@ def exercise(endpoint, total, watchdog_regression, limited_cpu, mixed, expected_
             started = time.monotonic()
             if mixed:
                 mixed_pids.append(mixed_launch(scope, sample))
-            pids = launches(total, 0.2, same_invocation if long_run else None)
+            pids = launches(total, 0.2, same_invocation if long_run or diagnostic else None)
             offline_seconds = time.monotonic() - started
             same_invocation()
             wait_for(lambda: len(queued()) >= total, 15, "events were not persisted during outage")
@@ -511,10 +516,16 @@ def exercise(endpoint, total, watchdog_regression, limited_cpu, mixed, expected_
                 wait_for(lambda: observed("running"), 10, "independent heartbeat did not recover")
                 journal = fixture.run("journalctl", "-b", "-u", unit, "-o", "cat", "--no-pager", capture=True)
                 receipts = [json.loads(line) for line in journal.splitlines() if line.startswith('{"attempts":')]
-                assert any(row["durability"].get("failure") == "heartbeat_missing" and
-                           row["durability"]["unknown_tail"] for row in receipts)
+                failure = next((row["durability"] for row in reversed(receipts)
+                                if row["durability"].get("failure") == "heartbeat_missing"
+                                and row["durability"]["unknown_tail"]), None)
+                assert failure is not None
+                expiry = failure["heartbeat_expiry"]
+                assert expiry["trigger"] == "timer" and expiry["deadline_overrun_ms"] >= 0
+                assert not expiry["awaiting_fresh_sample"]
                 print(json.dumps({"guest_pause_seconds": 12, "same_invocation_after_pause": True,
-                                  "stalled_collector_restarted": True, "unknown_tail_reported": True}))
+                                  "stalled_collector_restarted": True, "unknown_tail_reported": True,
+                                  "heartbeat_expiry": expiry}), flush=True)
         finally:
             probe.close()
             if child is not None:
@@ -544,6 +555,7 @@ def main():
     mode.add_argument("--one-hour", dest="total", action="store_const", const=18000)
     mode.add_argument("--two-hours", dest="total", action="store_const", const=36000)
     parser.set_defaults(total=25)
+    mode.add_argument("--diagnostic", action="store_true", help="short 180-launch outage with a timing witness")
     mode.add_argument("--watchdog-regression", action="store_true")
     parser.add_argument("--limited-cpu", action="store_true",
                         help="restrict the guest service to CPUs 0 and 1 with one Go execution slot per process")
@@ -558,7 +570,9 @@ def main():
     witness = threading.Thread(target=timing_witness, args=(stop_sampling,))
     witness.start()
     try:
-        exercise(args.endpoint, args.total, args.watchdog_regression, args.limited_cpu, args.mixed, args.expected_kernel)
+        total = 180 if args.diagnostic else args.total
+        exercise(args.endpoint, total, args.watchdog_regression, args.limited_cpu, args.mixed,
+                 args.expected_kernel, diagnostic=args.diagnostic)
     finally:
         stop_sampling.set()
         witness.join()

@@ -51,7 +51,17 @@ type PersistenceLatency struct {
 	Sensor        *collector.LatencySummary `json:"sensor,omitempty"`
 }
 
+// HeartbeatExpiry records what the supervisor saw when it stopped waiting.
+type HeartbeatExpiry struct {
+	At                    string `json:"at"`
+	Trigger               string `json:"trigger"`
+	DeadlineOverrunMS     int64  `json:"deadline_overrun_ms"`
+	PersistenceInFlightMS *int64 `json:"persistence_in_flight_ms,omitempty"`
+	AwaitingFreshSample   bool   `json:"awaiting_fresh_sample"`
+}
+
 type Durability struct {
+	HeartbeatExpiry   *HeartbeatExpiry        `json:"heartbeat_expiry,omitempty"`
 	ParentChanges     uint64                  `json:"observed_parent_changes,omitempty"`
 	ParentGaps        uint64                  `json:"parent_comparison_gaps,omitempty"`
 	StorageRetries    uint64                  `json:"storage_retries,omitempty"`
@@ -185,6 +195,7 @@ func once(ctx context.Context, executable *os.File, endpoint string, duration ti
 	var receipt observed
 	var writeSince atomic.Pointer[time.Time]
 	var healthGaps int
+	var expired *HeartbeatExpiry
 	go func() {
 		defer close(eventDone)
 		receipt = observe(runCtx, eventPipe, endpoint, ready, durable, &writeSince)
@@ -201,6 +212,7 @@ func once(ctx context.Context, executable *os.File, endpoint string, duration ti
 			receipt.durability.UnknownTail = !result.Reconciled
 			receipt.durability.Recovered = durable.recovered
 			receipt.durability.HealthGaps = healthGaps
+			receipt.durability.HeartbeatExpiry = expired
 			if receipt.durability.Failure == "" && errors.Is(runErr, errHeartbeatMissing) {
 				receipt.durability.Failure = "heartbeat_missing"
 			}
@@ -269,6 +281,19 @@ func once(ctx context.Context, executable *os.File, endpoint string, duration ti
 		arm(heartbeatTimeout)
 		return true
 	}
+	recordExpiry := func(trigger string, now time.Time) {
+		if durable == nil {
+			return
+		}
+		expired = &HeartbeatExpiry{At: now.UTC().Format(time.RFC3339Nano), Trigger: trigger,
+			DeadlineOverrunMS:   max(0, now.Sub(heartbeatDeadline).Milliseconds()),
+			AwaitingFreshSample: !resumeAt.IsZero(),
+		}
+		if began := writeSince.Load(); began != nil {
+			elapsed := max(0, now.Sub(*began).Milliseconds())
+			expired.PersistenceInFlightMS = &elapsed
+		}
+	}
 	for {
 		select {
 		case <-stop:
@@ -279,13 +304,15 @@ func once(ctx context.Context, executable *os.File, endpoint string, duration ti
 			}
 			arm(5 * time.Second)
 		case <-timer.C:
-			if recoverPause(time.Now()) {
+			now := time.Now()
+			if recoverPause(now) {
 				continue
 			}
 			cancel()
 			if stopping {
 				return result, errors.New("collector shutdown timed out")
 			}
+			recordExpiry("timer", now)
 			return result, errHeartbeatMissing
 		case err := <-failed:
 			return result, err
@@ -366,6 +393,7 @@ func once(ctx context.Context, executable *os.File, endpoint string, duration ti
 				}
 				now := time.Now()
 				if !stopping && !now.Before(heartbeatDeadline) && !recoverPause(now) {
+					recordExpiry("late_sample", now)
 					return result, errHeartbeatMissing
 				}
 				if !resumeAt.IsZero() {

@@ -34,6 +34,16 @@ The continuity trial started at 14:40:26 UTC and exited with status 1 at 14:56:1
 
 The independent guest timing probe observed 30 intervals of at least one second and a maximum of 2.742 seconds. The guest kernel separately reported an 18.659-second clocksource readout interval after the collection failure. The heartbeat deadline explains why the service stopped. These observations alone cannot identify what delayed the guest. The 36,000-launch continuity gate remains open. Compare the guest timestamps with VirtualBox host logs before another long trial.
 
+## Short heartbeat diagnostic
+
+The short guest trial exercised 180 offline launches over 46.63 seconds and 20 controlled launches during replay. The receiver recovered all 498 published outage records and accepted 543 unique records in total. The lost acknowledgment was retried and the conflicting duplicate was rejected. Terminal accounting reconciled 544 new records plus two initial records with 543 retired and three retained. The same collector invocation reported one recovered health gap, zero kernel reservation failures and zero native discards.
+
+An independent NUC observer recorded the receive times of guest monotonic samples and emitted a silence alert after 3.005 seconds. The guest observer then measured a 7.569-second interval and the NUC had measured a 7.559-second receive gap. The guest's local witness reported a 6.861-second sampling gap near the same time. The separate timings show a delay outside the collector's heartbeat path. They do not identify its source at the VirtualBox host. The NUC lacks host access. Compare the previous failure at 14:55:39 and 14:56:02 UTC and the diagnostic gap ending at 18:34:12 UTC with VBox.log and the host's sleep, scheduling and storage logs. Select the guest on the VirtualBox host with `VBoxManage list runningvms` and read the matching log with `VBoxManage showvminfo "<VM UUID>" --log=0`. [Oracle VirtualBox log command](https://docs.oracle.com/en/virtualization/virtualbox/7.2/user/vboxmanage.html#vboxmanage-showvminfo)
+
+The controlled regression preserved the same invocation through a deliberate 12-second pause of both service processes. Stopping only the collector triggered the supervisor timer at 18:35:03.946 UTC, with a zero-millisecond rounded overrun and an unknown capture tail. The independent NUC observer saw the manager restart counter reach one. Both test runs exited zero and removed their fixture service and BPF resources.
+
+The updated launcher adds the observed UTC time, expiry trigger, deadline overrun, a pending fresh-sample flag and the age of any observed in-progress durable write to failed heartbeat receipts. The existing watchdog deadlines are unchanged. The guest-verified launcher SHA-256 was `ad258c41cab20a07c344f31cf1838529971d03d2393e2ddd6770c8702925c666`. Private observer logs are in `build/heartbeat-diagnostic/` on the NUC. The audit stays at 70%, with full continuity pending.
+
 ## Artifacts
 
 | Artifact | SHA-256 |

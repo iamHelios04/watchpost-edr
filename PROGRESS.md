@@ -1,5 +1,9 @@
 # Project status • 2026-12-23
 
+## 2026-12-23 • Short heartbeat diagnostic
+
+A 180-launch outage and 20-launch recovery passed with all 498 original spool IDs delivered and the same service invocation. A concurrent NUC witness emitted a three-second silence alert and the guest measured a 7.569-second sample gap. One health gap was recovered. The launcher now records timing details on heartbeat expiry. The long gate stays open and the audited estimate is 70%. [Diagnostic evidence](docs/development/linux-acceptance-2026-12-23.md#short-heartbeat-diagnostic)
+
 ## 2026-12-23 • Ubuntu -155 native acceptance
 
 **70.00% audited.** The network and IPC milestones advance from 0.50 to 0.75 each. Native tests matched IPv4 and IPv6 UDP results, TCP lifecycle and transfer observations, UNIX and FIFO activity, a System V shared-memory ID and a conventional D-Bus connection request. Scope, field accuracy and teardown were checked. Complete network flow correlation, richer IPC outcomes and broader environments remain open. The other milestone scores retain their preceding weights. The updated total is 14.00 out of 20.
