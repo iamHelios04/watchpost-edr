@@ -65,6 +65,9 @@ func run(args []string) (err error) {
 	if len(args) == 3 && args[0] == "rotate-service-key" {
 		return rotateServiceKey(args[1], args[2])
 	}
+	if len(args) == 1 && args[0] == "report-service-stop" {
+		return reportServiceStop(os.Getenv("SERVICE_RESULT"), os.Stdout)
+	}
 	if len(args) == 2 && args[0] == "check-service" {
 		return checkService(args[1], os.Stdout)
 	}
@@ -322,11 +325,27 @@ func superviseDurably(ctx context.Context, executable *os.File, endpoint string,
 		return err
 	}
 	defer clear(key)
-	store, err := spool.Open(path, key, limits)
+	started := time.Now()
+	inventoryCtx, cancelInventory := context.WithDeadline(ctx, expiry)
+	store, err := spool.OpenForEndpoint(inventoryCtx, path, key, limits, endpoint)
+	cancelInventory()
 	if err != nil {
 		return err
 	}
 	defer func() { err = errors.Join(err, store.Close()) }()
+	initial := store.Usage()
+	if initial.Records > 0 || store.Recovered > 0 {
+		// Write the aggregate inventory before capture starts. A subsequent
+		// abrupt termination can prevent the normal terminal report.
+		reopened := struct {
+			Initial   spool.Usage `json:"reopened_spool"`
+			Recovered int         `json:"recovered_partial_writes"`
+			ElapsedMS int64       `json:"inventory_ms"`
+		}{initial, store.Recovered, time.Since(started).Milliseconds()}
+		if err := json.NewEncoder(os.Stderr).Encode(reopened); err != nil {
+			return err
+		}
+	}
 	reportHealth := func(state, sending string) error {
 		capture := "normal"
 		if strings.Contains(state, "STATUS=HELIOS capture_loss") {
@@ -368,7 +387,6 @@ func superviseDurably(ctx context.Context, executable *os.File, endpoint string,
 	}
 	clear(key)
 	drain := delivery.NewWithHistory(store, client, endpoint, history)
-	initial := store.Usage()
 	sendCtx, stopSending := context.WithDeadline(ctx, expiry)
 	defer stopSending()
 	var finished chan delivery.Receipt

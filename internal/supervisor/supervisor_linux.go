@@ -213,8 +213,13 @@ func once(ctx context.Context, executable *os.File, endpoint string, duration ti
 			receipt.durability.Recovered = durable.recovered
 			receipt.durability.HealthGaps = healthGaps
 			receipt.durability.HeartbeatExpiry = expired
-			if receipt.durability.Failure == "" && errors.Is(runErr, errHeartbeatMissing) {
-				receipt.durability.Failure = "heartbeat_missing"
+			if receipt.durability.Failure == "" {
+				switch {
+				case errors.Is(runErr, errStartupTimeout):
+					receipt.durability.Failure = "startup_timeout"
+				case errors.Is(runErr, errHeartbeatMissing):
+					receipt.durability.Failure = "heartbeat_missing"
+				}
 			}
 			if result.Durable != nil {
 				receipt.durability.CountedLoss = result.Durable.CountedLoss
@@ -322,8 +327,12 @@ func once(ctx context.Context, executable *os.File, endpoint string, duration ti
 				cancel()
 				return result, errors.New("collector shutdown timed out")
 			}
-			recordExpiry("timer", now)
 			cancel()
+			if session == "" {
+				recordExpiry("startup", now)
+				return result, errStartupTimeout
+			}
+			recordExpiry("timer", now)
 			return result, errHeartbeatMissing
 		case err := <-failed:
 			return result, err
@@ -369,6 +378,10 @@ func once(ctx context.Context, executable *os.File, endpoint string, duration ti
 				return result, errors.New("health emitted after terminal status")
 			}
 			if session == "" {
+				if now := time.Now(); !stopping && !now.Before(heartbeatDeadline) {
+					recordExpiry("startup", now)
+					return result, errStartupTimeout
+				}
 				if h.State != "running" || !events.ValidUUID(h.SessionID) {
 					cancel()
 					return result, errors.New("collector did not reach readiness")
@@ -459,6 +472,7 @@ func once(ctx context.Context, executable *os.File, endpoint string, duration ti
 }
 
 var errHeartbeatMissing = errors.New("collector heartbeat missing")
+var errStartupTimeout = errors.New("collector readiness deadline expired")
 
 func recoverablePause(overrun time.Duration, witnessed bool) bool {
 	return overrun >= 0 && overrun <= maximumPauseOverrun &&

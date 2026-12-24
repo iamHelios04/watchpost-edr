@@ -249,24 +249,12 @@ func RotateEndpoint(ctx context.Context, path string, previous, next []byte, end
 	if err != nil {
 		return 0, err
 	}
-	s, err := open(path, next, limits, old)
+	s, err := open(ctx, path, next, limits, old, endpoint)
 	if err != nil {
 		return 0, err
 	}
 	defer func() { err = errors.Join(err, s.Close()) }()
-	for id, entry := range s.entries {
-		if err := ctx.Err(); err != nil {
-			return 0, err
-		}
-		line, err := s.read(id, entry)
-		if err != nil {
-			return 0, err
-		}
-		event, err := events.ParseLine(line)
-		if err != nil || event.Host.EndpointID != endpoint {
-			return 0, errors.New("unexpected endpoint during rotation")
-		}
-	}
+	// The inventory and every subsequent read enforce the endpoint binding.
 	count, err = s.reencrypt(ctx, nil)
 	if err != nil {
 		return count, err

@@ -15,18 +15,20 @@ import (
 	"time"
 
 	"golang.org/x/sys/unix"
+	"helios.local/edr/internal/linuxcaps"
 	"helios.local/edr/schema/events"
 )
 
 const properties = "LoadState,ActiveState,SubState,MainPID,Result,NRestarts,WatchdogUSec,WatchdogTimestampMonotonic,ActiveEnterTimestampMonotonic"
 
 type unitReport struct {
-	Capture  string `json:"capture,omitempty"`
-	Pressure string `json:"spool_pressure,omitempty"`
-	Delivery string `json:"delivery,omitempty"`
-	State    string `json:"state"`
-	Restarts uint32 `json:"restarts,omitempty"`
-	AgeUS    uint64 `json:"heartbeat_age_us,omitempty"`
+	PriorCaptureUnknown bool   `json:"prior_capture_unknown,omitempty"`
+	Capture             string `json:"capture,omitempty"`
+	Pressure            string `json:"spool_pressure,omitempty"`
+	Delivery            string `json:"delivery,omitempty"`
+	State               string `json:"state"`
+	Restarts            uint32 `json:"restarts,omitempty"`
+	AgeUS               uint64 `json:"heartbeat_age_us,omitempty"`
 }
 
 func assessUnit(data string, now uint64) unitReport {
@@ -62,7 +64,7 @@ func assessUnit(data string, now uint64) unitReport {
 	if err != nil {
 		return unknown
 	}
-	report := unitReport{State: "down", Restarts: uint32(restarts)}
+	report := unitReport{State: "down", Restarts: uint32(restarts), PriorCaptureUnknown: restarts > 0}
 	if fields["LoadState"] != "loaded" || fields["ActiveState"] != "active" || fields["SubState"] != "running" || fields["Result"] != "success" {
 		return report
 	}
@@ -134,4 +136,23 @@ func checkService(endpoint string, out io.Writer) error {
 		return errors.New("durable unit unhealthy")
 	}
 	return nil
+}
+
+// systemd invokes this process independently of the main service. A watchdog
+// kill can prevent the supervisor from emitting its own terminal receipt.
+func reportServiceStop(result string, out io.Writer) error {
+	if err := linuxcaps.Clear(); err != nil {
+		return err
+	}
+	switch result {
+	case "success":
+		return nil
+	case "watchdog", "timeout", "oom-kill", "signal", "core-dump", "exit-code", "resources", "protocol":
+	default:
+		result = "unknown"
+	}
+	return json.NewEncoder(out).Encode(struct {
+		ServiceFailure    string `json:"service_failure"`
+		CaptureContinuity string `json:"capture_continuity"`
+	}{result, "unknown"})
 }

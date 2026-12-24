@@ -1,5 +1,18 @@
 # Linux Layer 1 completion audit
 
+## 2026-12-24 • Restart recovery changes
+
+**70.00% accepted (14.00/20).** Offline compilation completed as the regular development user. The owner paused testing. The new code, service template and fixture have no runtime evidence. Earlier results apply to the builds listed with them.
+
+- **Milestones 14–16 and 19.** A replacement service checks the endpoint on every authenticated queue record before admission. It reads directory listings in batches of 256 and builds the ordered index once. A nonempty reopen or partial-stage cleanup emits counts, ciphertext bytes and elapsed inventory time. Systemd can emit an independent failure record when the main process dies before its terminal receipt. The checker flags prior capture uncertainty when the manager reports automatic restarts. The startup deadline now produces `startup_timeout` separately from a missed runtime heartbeat.
+- **Milestones 15 and 18.** On detecting a service interruption during a long offline workload, the fixture stops generating launches and records the published IDs visible at detection. If the replacement becomes ready, the fixture attempts authenticated loopback replay and reports delivery and controlled PID discrepancies. It retains the original continuity failure even if replay reconciles. The temporary fixture still removes its lab service, credentials and data at teardown. An inventory taken after a stall cannot establish the number of events missed during the stall.
+- **Open cause.** The NUC workspace contains neither a matching VirtualBox host log nor access to the host manager. The guest CPU stalls, the 36,000-launch continuity gate and sudden power interruption remain unresolved. The watchdog deadlines and signed release expiry still apply.
+
+| Local artifact | SHA-256 |
+| --- | --- |
+| helios-agent | `eeb859792c2fd015dcf7f55816513c8b11749ab2c53415ecc7f8d49666f620af` |
+| helios-labspool | `c1dab380be5f1c48ce14f852ddf2d5b7149f79cb2cdd2c58cf9fca01a065fbcb` |
+| helios-labrelease | `9dafd7308f26e6911613c7ace09d3144594827c51111382da1c621b1126ee04f` |
 
 ## 2026-12-24 • Second sustained outage attempt
 

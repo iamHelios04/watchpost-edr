@@ -95,6 +95,8 @@ Run `linux_guest_delivery.py <fresh-endpoint-uuid> --expected-kernel <preflight-
 
 Use `--restart-replay` to verify recovery while the receiver stays offline. The fixture stops only its collector, expects the normal heartbeat deadline to trigger a restart, compares the published ciphertext before and after, then requires all pre-reconnect IDs to be acknowledged. It requires an explicit unknown capture tail during the interruption. Use `--mixed-tcp-flow` to include scoped active-open flow observations in the short mixed replay. Both are independent checks with the full continuity gate preserved.
 
+Long runs now stop launching work when they detect a service interruption during the outage. They record the completed launch count and the published queue visible at detection. If systemd brings up another invocation, the fixture checks the offline queue again before starting the receiver. Diagnostic replay checks ID coverage, the lost receipt, conflicting duplicates, and the replacement's terminal accounting. The report includes the number of controlled PIDs with missing or duplicate observations. A reconciled diagnostic replay still exits with a continuity failure. Cleanup removes the disposable queue and credentials. Only the aggregate evidence survives.
+
 Add `--two-hours` for 36,000 controlled launches paced at five per second with the receiver offline. The fixture reports aggregate progress every five minutes and checks available memory, temperature where readable, and free disk space. After enabling the receiver, it verifies the pre-reconnection ID set and observes new launches under the same collector invocation. Run this separately from other telemetry or performance trials. Allow time for catch-up and retain the final receipt.
 
 

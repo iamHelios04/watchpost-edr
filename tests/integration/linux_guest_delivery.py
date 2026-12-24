@@ -122,12 +122,12 @@ def make_identity(root, receiver_dir, endpoint, gid):
         target.chmod(0o440)
 
 
-def wait_for(test, seconds, message):
+def wait_for(test, seconds, message, interval=0.1):
     end = time.monotonic() + seconds
     while time.monotonic() < end:
         if test():
             return
-        time.sleep(0.1)
+        time.sleep(interval)
     raise RuntimeError(message)
 
 
@@ -162,8 +162,13 @@ def timing_witness(stop):
                       "guest_gaps_over_1s": gaps}), flush=True)
 
 
-def launches(total, interval, check_service=None):
-    pids = set()
+class ServiceInterrupted(RuntimeError):
+    """A service restart invalidates the entire continuity measurement."""
+
+
+def launches(total, interval, check_service=None, *, completed=None):
+    # Keep the independent PID witness available if a later check interrupts us.
+    pids = set() if completed is None else completed
     start = time.monotonic()
     next_slot = start
     for index in range(total):
@@ -223,7 +228,7 @@ with socket.socket() as client:
                     proc.kill()
 
 
-def verify_mixed(records, pids, inode, scope_id, tcp_flow):
+def verify_mixed(records, pids, inode, scope_id, tcp_flow=False):
     expected = Counter({"process.create": 1, "process.exec": 1, "process.exit": 1,
                         "file.open": 1, "file.read": 1, "file.write": 1,
                         "network.connect": 1, "ipc.pipe": 1, "ipc.socketpair": 1})
@@ -383,11 +388,14 @@ def exercise(endpoint, total, watchdog_regression, limited_cpu, mixed, expected_
                 assert main > 1 and os.sched_getaffinity(main) == {0, 1}
                 print(json.dumps({"service_cpus": [0, 1], "supervisor_gomaxprocs": 1}), flush=True)
             original_invocation = fixture.service_property(endpoint, "InvocationID")
+            assert original_invocation
+
             def same_invocation():
-                if fixture.service_property(endpoint, "InvocationID") != original_invocation:
-                    print(json.dumps({"alert": "service_invocation_changed", "unix_seconds": round(time.time(), 3)}),
+                if (fixture.service_property(endpoint, "InvocationID") != original_invocation or
+                        fixture.service_property(endpoint, "ActiveState") != "active"):
+                    print(json.dumps({"alert": "service_interrupted", "unix_seconds": round(time.time(), 3)}),
                           flush=True)
-                    raise RuntimeError("collector changed invocation during the delivery test")
+                    raise ServiceInterrupted("collector interrupted during the delivery test")
 
             if diagnostic:
                 print(json.dumps({"diagnostic_ready": True, "unix_seconds": round(time.time(), 3)}), flush=True)
@@ -406,11 +414,36 @@ def exercise(endpoint, total, watchdog_regression, limited_cpu, mixed, expected_
             started = time.monotonic()
             if mixed:
                 mixed_pids.append(mixed_launch(scope, sample))
-            pids = launches(total, 0.2, same_invocation if long_run or diagnostic else None)
+            pids = set()
+            continuity_failed = False
+            try:
+                launches(total, 0.2, same_invocation if long_run or diagnostic else None, completed=pids)
+                same_invocation()
+                wait_for(lambda: len(queued()) >= total, 15, "events were not persisted during outage")
+                same_invocation()
+            except ServiceInterrupted:
+                if not long_run:
+                    raise
+                # Stop generating work. Keep the receiver offline until the
+                # replacement has reopened the spool. Continuity stays failed
+                # even if every saved event subsequently reaches the receiver.
+                continuity_failed = True
+                saved_ids = queued()
+                print(json.dumps({"continuity_failed": True, "completed_launches": len(pids),
+                                  "published_at_interruption": len(saved_ids)}), flush=True)
+                wait_for(lambda: fixture.service_property(endpoint, "ActiveState") == "active" and
+                         fixture.service_property(endpoint, "InvocationID") not in ("", original_invocation),
+                         125, "service did not restart for diagnostic replay", interval=1)
+                threads = fixture.live_check(endpoint)
+                original_invocation = fixture.service_property(endpoint, "InvocationID")
+                assert original_invocation
+                wait_for(lambda: observed("outage"), 10, "restarted collector did not report offline delivery")
             offline_seconds = time.monotonic() - started
-            same_invocation()
-            wait_for(lambda: len(queued()) >= total, 15, "events were not persisted during outage")
             backlog = queued()
+            if continuity_failed:
+                print(json.dumps({"diagnostic_replay_backlog": len(backlog),
+                                  "missing_after_restart": len(saved_ids - backlog)}), flush=True)
+                assert backlog and saved_ids <= backlog
             if restart_replay:
                 group = fixture.service_property(endpoint, "ControlGroup")
                 main = int(fixture.service_property(endpoint, "MainPID"))
@@ -448,8 +481,9 @@ def exercise(endpoint, total, watchdog_regression, limited_cpu, mixed, expected_
             allocated = allocated_spool_bytes(spool)
             assert allocated <= 256 * 1024 * 1024
 
-            print(json.dumps({"offline_complete": total, "backlog": len(backlog),
-                              "allocated_bytes": allocated}), flush=True)
+            if not continuity_failed:
+                print(json.dumps({"offline_complete": total, "backlog": len(backlog),
+                                  "allocated_bytes": allocated}), flush=True)
             probe.close()
             child = start_receiver("drop")
             assert child.wait(timeout=15) == 91
@@ -458,8 +492,19 @@ def exercise(endpoint, total, watchdog_regression, limited_cpu, mixed, expected_
             child = start_receiver("normal")
             if mixed:
                 mixed_pids.append(mixed_launch(scope, sample))
-            recovery_pids = launches(20, 0.15)
+            recovery_pids = set() if continuity_failed else launches(20, 0.15)
+            next_progress = time.monotonic() + 30
+
             def drained():
+                nonlocal next_progress
+                if child.poll() is not None:
+                    raise RuntimeError("receiver stopped during replay")
+                if long_run and time.monotonic() >= next_progress:
+                    [(received_count,)] = read_db("SELECT count(*) FROM events")
+                    print(json.dumps({"replay_receiver_records": received_count,
+                                      "continuity_failed": continuity_failed}), flush=True)
+                    same_invocation()
+                    next_progress = time.monotonic() + 30
                 # Avoid materializing the whole queue on every poll during replay.
                 with os.scandir(spool) as entries:
                     for entry in entries:
@@ -469,7 +514,15 @@ def exercise(endpoint, total, watchdog_regression, limited_cpu, mixed, expected_
                 # Also require the receiver's durable ID witness before passing.
                 return backlog <= {row[0] for row in read_db("SELECT id FROM events")}
 
-            wait_for(drained, 5400 if long_run else 25, "offline backlog did not drain")
+            try:
+                wait_for(drained, 5400 if long_run else 25, "offline backlog did not drain",
+                         interval=1 if long_run else 0.1)
+            except (RuntimeError, subprocess.SubprocessError):
+                received_ids = {row[0] for row in read_db("SELECT id FROM events")}
+                print(json.dumps({"replay_interrupted": True, "offline_records": len(backlog),
+                                  "offline_ids_delivered": len(backlog & received_ids),
+                                  "offline_ids_still_queued": len(backlog & queued())}), flush=True)
+                raise
             late = False
             try:
                 wait_for(lambda: len(queued()) <= 1, 10, "live backlog did not catch up")
@@ -483,7 +536,8 @@ def exercise(endpoint, total, watchdog_regression, limited_cpu, mixed, expected_
                 # Preserve aggregate evidence before cleanup. Always fail the continuity gate.
                 received = dict(read_db("SELECT id, body FROM events"))
                 counts = Counter(e["process"]["pid"] for e in map(json.loads, received.values()) if e["type"] == "process.exec")
-                print(json.dumps({"same_service_invocation": unchanged, "receiver_unique_records": len(received),
+                print(json.dumps({"same_service_invocation": unchanged and not continuity_failed and not restart_replay,
+                                  "receiver_unique_records": len(received),
                                   "missing_offline_ids": len(backlog - received.keys()),
                                   "controlled_pid_mismatches": sum(counts[pid] != 1 for pid in pids | recovery_pids)}),
                       flush=True)
@@ -494,7 +548,9 @@ def exercise(endpoint, total, watchdog_regression, limited_cpu, mixed, expected_
             fixture.check_bpf_cleanup(owned)
             records = dict(read_db("SELECT id, body FROM events"))
             stored_pids = Counter(e["process"]["pid"] for e in map(json.loads, records.values()) if e["type"] == "process.exec")
-            assert all(stored_pids[pid] == 1 for pid in pids | recovery_pids)
+            mismatches = sum(stored_pids[pid] != 1 for pid in pids | recovery_pids)
+            if not continuity_failed:
+                assert mismatches == 0
             if mixed:
                 verify_mixed(records, mixed_pids, str(sample.stat().st_ino), str(scope.stat().st_ino), tcp_flow)
             assert backlog <= records.keys()
@@ -528,6 +584,13 @@ def exercise(endpoint, total, watchdog_regression, limited_cpu, mixed, expected_
             assert replayed.keys() == pending
             for identifier in pending & records.keys():
                 assert replayed[identifier] == records[identifier]
+            if continuity_failed:
+                print(json.dumps({"continuity_failed": True, "diagnostic_replay_complete": True,
+                                  "offline_ids_delivered": len(backlog),
+                                  "receiver_unique_records": len(records),
+                                  "controlled_pid_mismatches": mismatches,
+                                  "replacement_terminal": terminal}, sort_keys=True), flush=True)
+                raise ServiceInterrupted("replay reconciled after restart, continuity failed")
             assert durability["kernel"]["reservation_failures"] == durability["kernel"]["discarded"] == 0
             if mixed:
                 latency = durability["latency"]

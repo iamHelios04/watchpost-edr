@@ -52,6 +52,7 @@ type Spool struct {
 	sealer    cipher.AEAD
 	previous  cipher.AEAD
 	limits    Limits
+	endpoint  string
 	entries   map[string]entry
 	order     recordOrder
 	used      int64
@@ -92,7 +93,16 @@ type entry struct {
 }
 
 func Open(path string, key []byte, limits Limits) (*Spool, error) {
-	return open(path, key, limits, nil)
+	return open(context.Background(), path, key, limits, nil, "")
+}
+
+// OpenForEndpoint verifies the entire backlog against the service identity
+// before the writer or sender can use it. Offline tools keep their own scope.
+func OpenForEndpoint(ctx context.Context, path string, key []byte, limits Limits, endpoint string) (*Spool, error) {
+	if !events.ValidUUID(endpoint) {
+		return nil, errors.New("invalid spool endpoint")
+	}
+	return open(ctx, path, key, limits, nil, endpoint)
 }
 
 func newSealer(key []byte) (cipher.AEAD, error) {
@@ -106,12 +116,16 @@ func newSealer(key []byte) (cipher.AEAD, error) {
 	return cipher.NewGCMWithRandomNonce(block)
 }
 
-func open(path string, key []byte, limits Limits, previous cipher.AEAD) (_ *Spool, err error) {
+func open(ctx context.Context, path string, key []byte, limits Limits, previous cipher.AEAD, endpoint string) (*Spool, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	s, err := lockDirectory(path, key, limits, previous)
 	if err != nil {
 		return nil, err
 	}
-	if err = s.inventory(); err != nil {
+	s.endpoint = endpoint
+	if err = s.inventory(ctx); err != nil {
 		return nil, errors.Join(err, s.Close())
 	}
 	return s, nil
@@ -155,9 +169,12 @@ func lockDirectory(path string, key []byte, limits Limits, previous cipher.AEAD)
 	return s, nil
 }
 
-func (s *Spool) inventory() error {
-	pending, err := s.scanInventory(context.Background())
+func (s *Spool) inventory(ctx context.Context) error {
+	pending, err := s.scanInventory(ctx)
 	if err != nil {
+		return err
+	}
+	if err := ctx.Err(); err != nil {
 		return err
 	}
 	if pending != "" {
@@ -169,50 +186,70 @@ func (s *Spool) inventory() error {
 
 // scanInventory authenticates published records without changing the directory.
 func (s *Spool) scanInventory(ctx context.Context) (string, error) {
-	files, err := s.dir.ReadDir(MaxRecords + 2)
-	if err != nil && !errors.Is(err, io.EOF) {
-		return "", err
-	}
-	if len(files) > MaxRecords+1 {
-		return "", errors.New("spool inventory exceeds limit")
-	}
-	pending := ""
-	for _, file := range files {
+	// Keep directory entries transient even when recovering a full queue.
+	// Build the ordered index once after every published file authenticates.
+	var pending string
+	for {
 		if err := ctx.Err(); err != nil {
 			return "", err
 		}
-		name := file.Name()
-		final := strings.TrimPrefix(name, pendingPrefix)
-		id, when, err := parseName(final)
+		files, err := s.dir.ReadDir(256)
+		if errors.Is(err, io.EOF) {
+			break
+		}
 		if err != nil {
 			return "", err
 		}
-		info, err := file.Info()
-		if err != nil {
-			return "", err
-		}
-		if !privateFile(info) || info.Size() > maxEncrypted {
-			return "", errors.New("unexpected spool entry")
-		}
-		if final != name {
-			if pending != "" {
-				return "", errors.New("multiple incomplete spool writes")
+		for _, file := range files {
+			if err := ctx.Err(); err != nil {
+				return "", err
 			}
-			pending = name
-			continue
+			if strings.HasPrefix(file.Name(), pendingPrefix) {
+				if pending != "" {
+					return "", errors.New("multiple incomplete spool writes")
+				}
+				pending = file.Name()
+			}
+			if err := s.indexEntry(file); err != nil {
+				return "", err
+			}
 		}
-		if _, duplicate := s.entries[id]; duplicate || info.Size() < int64(s.sealer.Overhead()) {
-			return "", errors.New("corrupt spool inventory")
-		}
-		e := entry{name: name, size: info.Size(), when: when}
-		if _, err := s.read(id, e); err != nil {
-			return "", err
-		}
-		s.entries[id] = e
-		heap.Push(&s.order, id)
-		s.used += e.size
 	}
+	heap.Init(&s.order)
 	return pending, nil
+}
+
+func (s *Spool) indexEntry(file os.DirEntry) error {
+	name := file.Name()
+	final := strings.TrimPrefix(name, pendingPrefix)
+	id, when, err := parseName(final)
+	if err != nil {
+		return err
+	}
+	info, err := file.Info()
+	if err != nil {
+		return err
+	}
+	if !privateFile(info) || info.Size() > maxEncrypted {
+		return errors.New("unexpected spool entry")
+	}
+	if final != name {
+		return nil
+	}
+	if len(s.entries) >= MaxRecords {
+		return errors.New("spool inventory exceeds limit")
+	}
+	if _, duplicate := s.entries[id]; duplicate || info.Size() < int64(s.sealer.Overhead()) {
+		return errors.New("corrupt spool inventory")
+	}
+	e := entry{name: name, size: info.Size(), when: when}
+	if _, err := s.read(id, e); err != nil {
+		return err
+	}
+	s.entries[id] = e
+	s.order.Push(id)
+	s.used += e.size
+	return nil
 }
 
 func (s *Spool) discardPendingStage(name string) error {
@@ -281,6 +318,9 @@ func (s *Spool) decodeRecord(id string, e entry, out *events.Event) ([]byte, boo
 	if err != nil || event.EventID != id {
 		return nil, false, errors.New("invalid authenticated event")
 	}
+	if s.endpoint != "" && event.Host.EndpointID != s.endpoint {
+		return nil, false, errors.New("spool endpoint mismatch")
+	}
 	if out != nil {
 		*out = event
 	}
@@ -298,6 +338,9 @@ func (s *Spool) append(line []byte, now time.Time, checkpoint func(string)) (err
 	event, err := events.ParseLine(line)
 	if err != nil {
 		return errors.New("invalid spool event")
+	}
+	if s.endpoint != "" && event.Host.EndpointID != s.endpoint {
+		return errors.New("spool endpoint mismatch")
 	}
 	if old, exists := s.entries[event.EventID]; exists {
 		saved, err := s.read(event.EventID, old)
@@ -412,7 +455,7 @@ func rotate(ctx context.Context, path string, previous, next []byte, limits Limi
 	if err != nil {
 		return 0, err
 	}
-	s, err := open(path, next, limits, old)
+	s, err := open(ctx, path, next, limits, old, "")
 	if err != nil {
 		return 0, err
 	}

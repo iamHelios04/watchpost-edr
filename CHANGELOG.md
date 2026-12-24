@@ -2,6 +2,8 @@
 
 ## Unreleased • 2026-12-24
 
+- Bound spool startup directory reads and verify the endpoint before the service resumes. Report interrupted service exits separately from startup timeouts and current health.
+- Attempt diagnostic replay after an interrupted sustained outage and preserve the failed continuity result.
 - Added optional active-open TCP state tracking and additional namespace identity to schema 0.19.
 - Added durable module lifecycle, UTS/network namespace creation and TCP flow selection.
 - Require a completed directory sync before replay after an uncertain spool directory update. Randomize bounded reconnect delays.

@@ -17,6 +17,7 @@ StateDirectoryMode=0700
 User=helios-sensor
 Group=helios-sensor
 ExecStart=/usr/local/libexec/helios/helios-labrelease -root /var/lib/helios-lab/%i -public-key /etc/helios-lab/release.pub -endpoint-id %i -spool-dir /var/lib/helios-lab-spool/%i -drop-collector-capabilities -systemd-notify supervise
+ExecStopPost=/usr/local/libexec/helios/helios-labrelease report-service-stop
 Restart=on-failure
 RestartSec=5s
 TimeoutStopSec=8s

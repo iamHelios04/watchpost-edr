@@ -85,3 +85,7 @@ A signed durable session now binds the expanded launcher arguments to the endpoi
 ### Scoped observations and spool synchronization
 
 Active-open TCP flow correlation retains a bounded map per attachment and attributes subsequent state transitions to the original cgroup and process. The event schema carries the socket cookie and opening timestamp. The spool gates readout on directory synchronization after uncertain local updates and authenticates the saved bytes before delivery. The receiver acknowledgment remains necessary before retirement. [Event contract](docs/architecture/events.md#linux-schema-019)
+
+### Service interruption reporting
+
+The durable launcher authenticates the backlog and checks every endpoint ID before resuming. It reports aggregate reopened records, bytes and recovered stages before starting the collector. The service template invokes the matching launcher's `report-service-stop` command after stop. This separate process clears its capabilities and emits a bounded failure category with unknown capture continuity for an unsuccessful service result. Its journal entry can survive a missed terminal receipt. A whole-machine outage can prevent either report. The checker exposes `prior_capture_unknown` when systemd reports automatic restarts, independently of current heartbeat freshness. [Systemd service result semantics](https://man7.org/linux/man-pages/man5/systemd.exec.5.html)

@@ -1,5 +1,10 @@
 # Project status • 2026-12-24
 
+## 2026-12-24 • Restart recovery changes, build only
+
+The service now verifies each queued record against the configured endpoint before starting capture, inventories the spool in batches, and logs aggregate reopening counts. The durable unit has a separate post-stop failure reporter. The health checker flags uncertainty about prior capture after a manager restart. A startup timeout has its own failure classification.
+
+The sustained outage fixture previously removed its disposable queue immediately after detecting a new service invocation. It now attempts replay with the replacement while preserving the failed continuity result. All three Linux binaries compiled locally. The owner paused testing. The cause of the guest CPU stalls remains open and the audited estimate stays at 70%. [Implementation and limits](docs/development/linux-layer1-completion-audit.md#2026-12-24--restart-recovery-changes)
 
 ## 2026-12-24 • Second sustained outage attempt
 
