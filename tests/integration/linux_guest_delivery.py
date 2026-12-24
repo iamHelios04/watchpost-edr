@@ -223,13 +223,14 @@ with socket.socket() as client:
                     proc.kill()
 
 
-def verify_mixed(records, pids, inode, scope_id):
+def verify_mixed(records, pids, inode, scope_id, tcp_flow):
     expected = Counter({"process.create": 1, "process.exec": 1, "process.exit": 1,
                         "file.open": 1, "file.read": 1, "file.write": 1,
                         "network.connect": 1, "ipc.pipe": 1, "ipc.socketpair": 1})
     counts = {pid: Counter() for pid in pids}
     entities = {pid: set() for pid in pids}
     parents = {pid: set() for pid in pids}
+    flows = {pid: [] for pid in pids}
     for body in records.values():
         event = json.loads(body)
         pid = event["process"]["pid"]
@@ -247,14 +248,22 @@ def verify_mixed(records, pids, inode, scope_id):
             assert process["ppid"] == os.getpid() and process["parent_entity_id"]
             parents[pid].add(process["parent_entity_id"])
             assert "name" not in process and "exec_filename" not in process and "user" not in event
-        counts[pid][kind] += 1
+        if kind == "network.tcp_flow" and tcp_flow:
+            flows[pid].append(event["evidence"]["tcp_flow"])
+        else:
+            counts[pid][kind] += 1
     assert all(len(keys) == 1 for keys in entities.values())
     assert len(set().union(*entities.values())) == len(pids)
     assert len(set().union(*parents.values())) == 1
     assert len(counts) == 2 and all(count == expected for count in counts.values())
+    if tcp_flow:
+        for rows in flows.values():
+            assert len({(row["linux_socket_cookie"], row["opened_monotonic_ns"]) for row in rows}) == 1
+            assert sum(row["previous_linux_tcp_state"] == 7 and row["next_linux_tcp_state"] == 2 for row in rows) == 1
+            assert sum(row["next_linux_tcp_state"] == 1 for row in rows) == 1
 
 
-def exercise(endpoint, total, watchdog_regression, limited_cpu, mixed, expected_kernel, diagnostic=False):
+def exercise(endpoint, total, watchdog_regression, limited_cpu, mixed, expected_kernel, diagnostic=False, restart_replay=False, tcp_flow=False):
     long_run = total >= 18000
     import linux_guest_service as fixture
 
@@ -332,6 +341,8 @@ def exercise(endpoint, total, watchdog_regression, limited_cpu, mixed, expected_
                 created_scope = True
                 sample.write_bytes(b"xx")
                 extra = f"-durable-latency -durable-lifecycle -durable-ancestry -durable-mixed-cgroup {scope.name} "
+                if tcp_flow:
+                    extra += "-durable-tcp-flow "
             fixture.install(endpoint, stage, True, release_seconds=4 * 3600, state_dir=private)
             service = unit
             fixture.run("systemctl", "stop", unit)
@@ -400,6 +411,40 @@ def exercise(endpoint, total, watchdog_regression, limited_cpu, mixed, expected_
             same_invocation()
             wait_for(lambda: len(queued()) >= total, 15, "events were not persisted during outage")
             backlog = queued()
+            if restart_replay:
+                group = fixture.service_property(endpoint, "ControlGroup")
+                main = int(fixture.service_property(endpoint, "MainPID"))
+                assert group.startswith("/") and main > 1
+                processes = Path("/sys/fs/cgroup") / group.lstrip("/") / "cgroup.procs"
+                [collector] = {int(pid) for pid in processes.read_text().split()} - {main}
+                owned_before_restart = fixture.service_bpf_ids(endpoint)
+                assert owned_before_restart["map"] and owned_before_restart["prog"]
+                # The receiver is still offline and published files cannot be retired.
+                saved = {entry for entry in spool.glob("*.evt")
+                         if not entry.name.startswith(".") and entry.stem[20:] in backlog}
+                assert len(saved) == len(backlog)
+                before = {entry: hashlib.sha256(entry.read_bytes()).digest() for entry in saved}
+                os.kill(collector, signal.SIGSTOP)
+                stopped_invocation = original_invocation
+                wait_for(lambda: fixture.service_property(endpoint, "ActiveState") == "active" and
+                         fixture.service_property(endpoint, "InvocationID") != stopped_invocation,
+                         24, "systemd did not restart during the outage")
+                threads = fixture.live_check(endpoint)
+                fixture.check_bpf_cleanup(owned_before_restart)
+                original_invocation = fixture.service_property(endpoint, "InvocationID")
+                assert all(hashlib.sha256(entry.read_bytes()).digest() == digest
+                           for entry, digest in before.items())
+                journal = fixture.run("journalctl", "-b", "-u", unit, "-o", "cat", "--no-pager", capture=True)
+                receipts = [json.loads(line) for line in journal.splitlines() if line.startswith('{"attempts":')]
+                assert any(row["durability"].get("failure") == "heartbeat_missing" and
+                           row["durability"]["unknown_tail"] for row in receipts)
+                # Pre-restart records and any additional committed records must
+                # all replay after reconnection. The new invocation must stay live.
+                assert backlog <= queued()
+                backlog = queued()
+                print(json.dumps({"restarted_before_reconnect": True,
+                                  "unchanged_pre_restart_records": len(before),
+                                  "unknown_tail_reported": True}), flush=True)
             allocated = allocated_spool_bytes(spool)
             assert allocated <= 256 * 1024 * 1024
 
@@ -451,7 +496,7 @@ def exercise(endpoint, total, watchdog_regression, limited_cpu, mixed, expected_
             stored_pids = Counter(e["process"]["pid"] for e in map(json.loads, records.values()) if e["type"] == "process.exec")
             assert all(stored_pids[pid] == 1 for pid in pids | recovery_pids)
             if mixed:
-                verify_mixed(records, mixed_pids, str(sample.stat().st_ino), str(scope.stat().st_ino))
+                verify_mixed(records, mixed_pids, str(sample.stat().st_ino), str(scope.stat().st_ino), tcp_flow)
             assert backlog <= records.keys()
             duplicate_ids = {row[0] for row in read_db("SELECT id FROM duplicates")}
             assert interrupted in duplicate_ids
@@ -479,10 +524,10 @@ def exercise(endpoint, total, watchdog_regression, limited_cpu, mixed, expected_
             # committed. Those exact IDs must still exist in the spool.
             assert delivery["durably_retired"] == len(records.keys() - pending)
             replay = fixture.spool_command(endpoint, "replay")
-            replayed = {row["event_id"]: row for row in map(json.loads, replay.stdout.splitlines())}
+            replayed = {json.loads(line)["event_id"]: line for line in replay.stdout.splitlines(keepends=True)}
             assert replayed.keys() == pending
             for identifier in pending & records.keys():
-                assert replayed[identifier] == json.loads(records[identifier])
+                assert replayed[identifier] == records[identifier]
             assert durability["kernel"]["reservation_failures"] == durability["kernel"]["discarded"] == 0
             if mixed:
                 latency = durability["latency"]
@@ -495,7 +540,8 @@ def exercise(endpoint, total, watchdog_regression, limited_cpu, mixed, expected_
                               "offline_spool_records": len(backlog), "offline_allocated_bytes": allocated,
                               "offline_seconds": round(offline_seconds, 2),
                               "receiver_unique_records": len(records), "lost_receipt_retried": True,
-                              "conflicting_duplicate_rejected": True, "same_service_invocation": True,
+                              "conflicting_duplicate_rejected": True, "same_service_invocation": not restart_replay,
+                              "same_invocation_during_replay": True,
                               "capability_free_threads": threads, "terminal": terminal}, sort_keys=True))
 
             if watchdog_regression:
@@ -557,9 +603,12 @@ def main():
     parser.set_defaults(total=25)
     mode.add_argument("--diagnostic", action="store_true", help="short 180-launch outage with a timing witness")
     mode.add_argument("--watchdog-regression", action="store_true")
+    mode.add_argument("--restart-replay", action="store_true",
+                      help="restart the stalled collector while offline and verify backlog replay")
     parser.add_argument("--limited-cpu", action="store_true",
                         help="restrict the guest service to CPUs 0 and 1 with one Go execution slot per process")
     mode.add_argument("--mixed", action="store_true", help="short scoped mixed workload and host process lifecycle")
+    mode.add_argument("--mixed-tcp-flow", action="store_true", help="short mixed workload with active-open TCP flow replay")
     args = parser.parse_args()
     def stop(signum, _frame):
         raise SystemExit(128 + signum)
@@ -571,8 +620,9 @@ def main():
     witness.start()
     try:
         total = 180 if args.diagnostic else args.total
-        exercise(args.endpoint, total, args.watchdog_regression, args.limited_cpu, args.mixed,
-                 args.expected_kernel, diagnostic=args.diagnostic)
+        exercise(args.endpoint, total, args.watchdog_regression, args.limited_cpu, args.mixed or args.mixed_tcp_flow,
+                 args.expected_kernel, diagnostic=args.diagnostic, restart_replay=args.restart_replay,
+                 tcp_flow=args.mixed_tcp_flow)
     finally:
         stop_sampling.set()
         witness.join()

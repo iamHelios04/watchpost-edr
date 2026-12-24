@@ -179,3 +179,7 @@ The sender shares the validated head decode. Retirement still authenticates the 
 ## 2026-12-23 • Native validation
 
 A 90.18-second active durable arm matched 261 controlled execs. Peak cgroup memory was 54,554,624 bytes and service CPU was 4.65% of one core. The baseline matched 198 controlled execs. These unequal loads leave comparative overhead acceptance open. The mixed loopback run had a 2.360 ms maximum capture-to-reader delay and a 57.023 ms maximum capture-to-sync delay. The historical 1.023-second outlier has no proven cause. See [the run record](docs/development/linux-acceptance-2026-12-23.md).
+
+### 2026-12-24 • One-minute mixed loopback regression
+
+The local bounded synthetic run retired 600 unique events through the temporary TLS receiver in 63.41 seconds. It exercised 11 retries and two duplicate retries, peaked at 256 sampled queued records, and committed 499,350 bytes at the receiver. The combined test fixture used 5.99 user CPU seconds and 1.39 system CPU seconds, or 11% of one CPU by GNU time, with 15,744 KiB maximum RSS. All 600 were retired. The representative native mixed workload and the two-hour outage remain separate gates.

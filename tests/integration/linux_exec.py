@@ -54,7 +54,7 @@ class Session:
         if memory_cgroup:
             args.extend(["-memory-cgroup", memory_cgroup])
         for profile in object_profiles:
-            if profile not in ("mutation", "socket", "context", "evidence") or not object_scope:
+            if profile not in ("mutation", "socket", "context", "evidence", "tcp-flow") or not object_scope:
                 raise ValueError("invalid scoped object profile")
             args.extend([f"-{profile}-cgroup", object_scope])
         if delivery:

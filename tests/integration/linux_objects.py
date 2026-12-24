@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check high-value schema 0.17 and 0.18 observations on the disposable guest."""
+"""Check high-value scoped object and evidence observations on the disposable guest."""
 import argparse
 from collections import Counter
 import ctypes
@@ -84,11 +84,16 @@ def operate(directory, group=None, *, extended_evidence=False):
             with mmap.mmap(-1, 4096, flags=mmap.MAP_PRIVATE | mmap.MAP_ANONYMOUS):
                 pass
             os.setgroups([0, 100, 101, 102, 103])
+            names = ("uts", "mnt", "ipc", "net", "cgroup", "pid_for_children", "time", "time_for_children")
             with subprocess.Popen(["/usr/bin/unshare", "--uts", "/usr/bin/stat", "-Lc", "%i",
-                                   "/proc/self/ns/uts"], stdout=subprocess.PIPE) as namespaced:
+                                   *(f"/proc/self/ns/{name}" for name in names)],
+                                  stdout=subprocess.PIPE) as namespaced:
                 output, _ = namespaced.communicate(timeout=3)
                 check(namespaced.returncode == 0, "namespace witness")
-                namespace = (namespaced.pid, int(output))
+                inodes = dict(zip(names, map(int, output.split()), strict=True))
+                inodes["mount"] = inodes.pop("mnt")
+                inodes["network"] = inodes.pop("net")
+                namespace = (namespaced.pid, inodes)
             observations = {"namespace": namespace}
             if extended_evidence:
                 observations["segment"] = shared_memory()
@@ -130,9 +135,10 @@ def main():
             check(all(e["extensions"]["linux"]["cgroup_id"] == str(group.stat().st_ino) and
                       "private-" not in json.dumps(e) for e in rows), "scope or privacy mismatch")
             if profile == "context":
-                ns_pid, uts = witness["namespace"]
+                ns_pid, inodes = witness["namespace"]
                 switches = [e for e in rows if e["process"]["pid"] == ns_pid and e["type"] == "namespace.switch"]
-                check(any(e["target_namespaces"]["uts"] == uts for e in switches), "wrong UTS namespace inode")
+                check(any(e["schema_version"] == "0.19" and e["target_namespaces"] == inodes for e in switches),
+                      "incoming namespace identity differs from the procfs witness")
             if profile == "evidence":
                 check(any(e["process"]["pid"] == witness["bpf_pid"] and e["type"] == "kernel.bpf_check"
                           for e in rows), "missing read-only BPF check")

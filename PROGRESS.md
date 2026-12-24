@@ -1,5 +1,9 @@
 # Project status • 2026-12-24
 
+## 2026-12-24 • Verified replay after a controlled collector restart
+
+During a receiver outage, the Ubuntu VM kept all 29 previously published records byte-for-byte through a controlled collector restart. It subsequently delivered all 49 records queued before reconnect and retired 72 in total with verified acknowledgments. The interrupted collector reported an unknown capture tail. A separate short mixed run with TCP flow enabled replayed all 100 outage records and durably delivered 181 unique records, including ten flow observations. The audit remains 70%. The two-hour case and host-side diagnosis of the 52-second guest stall remain open. [Evidence](docs/development/linux-layer1-completion-audit.md#2026-12-24--recovery-verification)
+
 ## 2026-12-24 • Native regression and continuity attempt
 
 Local Go tests, vet, one-job builds, and the Ubuntu 6.8.0-155-generic scoped namespace regression passed for `5c87d48`. The two-hour outage trial ended after about 42 minutes and at least 8,693 controlled launches. A guest CPU stalled for 52 seconds and systemd restarted the test service on its 25-second watchdog. The replacement found 9,306 published records. The run ended before replay. The accepted score remains 70%. [Evidence and next gate](docs/development/linux-layer1-completion-audit.md#2026-12-24--native-regression-and-continuity-attempt)

@@ -309,3 +309,66 @@ func TestRotationResumesAfterProcessCrash(t *testing.T) {
 		t.Fatalf("rotation reset existing record age: %v", err)
 	}
 }
+
+// A closed sync descriptor models a failed directory barrier while leaving
+// the underlying file operations and lock available to the test.
+func TestFailedDirectorySyncBlocksReplay(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "queue")
+	if err := os.Mkdir(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	var key [32]byte
+	limits := Limits{Records: 2, Bytes: 8192, Age: time.Hour}
+	s, err := Open(dir, key[:], limits)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	good := s.dir
+	unavailable, err := os.Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := unavailable.Close(); err != nil {
+		t.Fatal(err)
+	}
+	failSync := func() { s.dir = unavailable }
+	restoreSync := func() { s.dir = good }
+	defer restoreSync()
+
+	now := time.Now()
+	line := fixture(t, committedID)
+	failSync()
+	if err := s.Append(line, now); !errors.Is(err, os.ErrClosed) {
+		t.Fatalf("expected failed directory sync after publishing: %v", err)
+	}
+	if s.Usage().Records != 1 {
+		t.Fatal("visible record missing from capacity accounting")
+	}
+	if id, data, err := s.Head(); !errors.Is(err, os.ErrClosed) || id != "" || data != nil {
+		t.Fatalf("head available before directory sync: id=%q err=%v", id, err)
+	}
+	replayed := 0
+	err = s.Replay(now, func([]byte) error {
+		replayed++
+		return nil
+	})
+	if !errors.Is(err, os.ErrClosed) || replayed != 0 {
+		t.Fatalf("offline replay crossed failed sync: records=%d err=%v", replayed, err)
+	}
+	restoreSync()
+	if id, data, err := s.Head(); err != nil || id != committedID || !bytes.Equal(data, line) {
+		t.Fatalf("wrong record after directory sync recovered: id=%q err=%v", id, err)
+	}
+	failSync()
+	if err := s.AckExact(committedID, line); !errors.Is(err, os.ErrClosed) {
+		t.Fatalf("retirement did not report failed directory sync: %v", err)
+	}
+	if _, _, err := s.Head(); !errors.Is(err, os.ErrClosed) {
+		t.Fatalf("retirement appeared settled before directory sync: %v", err)
+	}
+	restoreSync()
+	if id, data, err := s.Head(); err != nil || id != "" || data != nil {
+		t.Fatalf("wrong queue state after retirement sync: id=%q err=%v", id, err)
+	}
+}

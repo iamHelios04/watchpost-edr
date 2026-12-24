@@ -1,5 +1,21 @@
 # Linux Layer 1 completion audit
 
+## 2026-12-24 • Recovery verification
+
+**70.00% accepted (14.00/20).** The approved Ubuntu VirtualBox guest ran kernel 6.8.0-155-generic with checksum-verified binaries from `5c87d48`. The following runs used isolated fixture state. No system module or host power action was performed.
+
+| Check | Result |
+| --- | --- |
+| Delivery after interruption | Passed. A controlled collector-only stop invoked the missing-heartbeat path and systemd restarted during the receiver outage. All 29 previously published ciphertext files matched byte-for-byte after restart. All 49 records present before reconnection arrived. The test retired 72 total with verified acknowledgments and authenticated the two records remaining at stop. The original invocation recorded an unknown capture tail, and the replacement stayed active through replay. A repeat with exact-byte comparison at offline replay preserved 41 ciphertext files, replayed all 61 queued IDs and retired 84 records with verified acknowledgments. |
+| Normal and expanded mixed delivery | Passed. The normal rerun replayed all 95 offline records and acknowledged 172 unique records. The TCP flow variant replayed all 100 offline records, acknowledged 181 unique records and retired ten TCP flow observations. Both verified all 45 controlled execs, deduplicated the lost acknowledgment and rejected a conflicting duplicate. No counted kernel loss. The TCP flow variant measured capture-to-sync p95 bounded by 268.435 ms and a maximum of 287.196 ms over 188 persisted records. |
+| Native flow and namespaces | Passed within the tested scope. IPv4 and IPv6 each produced one established and one refused active open, with four cookie and opening-time lifetimes, correct opener and cgroup, no passive or out-of-scope flow and zero counted loss. The namespace switch matched eight inode values from procfs, including the four new fields. |
+| Spool faults | Passed. Guest process-kill recovery passed at the file sync, rename and directory sync checkpoints. Local and guest descriptor-fault checks verified that online and offline replay are blocked while directory sync fails, and that the exact bytes and retirement state are available after synchronization recovers. |
+| Trust and packaging | Passed. The guest enforced signed policy withdrawal, denied restart and cleaned up BPF handles. Local offline identity issuance, renewal, revocation and downgrade denial passed. Signed install, upgrade and rollback used distinct binaries. Isolated Debian package tests passed signature, tamper, transaction and removal checks. A host needrestart hook could not touch its host marker during the unprivileged package regression. |
+
+A 63.41-second local synthetic mixed transport run retired all 600 unique records with 11 retries and two duplicate retries. The combined fixture used 11% of one CPU and peaked at 15,744 KiB RSS. These are local loopback measurements. [Performance evidence](../../PERFORMANCE.md)
+
+The recovery fixture checks staging inputs before creating the guest service account. The new restart mode is independent of the unchanged requirement for 36,000 launches under a single invocation. Host logs for the 07:35:40 UTC stall remain unavailable from the guest and NUC. Full outage continuity, sustained representative workloads, broader telemetry and the [host-controlled power interruption](linux-virtualbox-acceptance.md#manual-virtualbox-power-loss-exercise) remain open. The acceptance criteria and watchdog thresholds were preserved.
+
 ## 2026-12-24 • Native regression and continuity attempt
 
 The accepted estimate stays at **70.00% (14.00/20)**. For commit `5c87d48`, local `make test build-lab` passed, including Go tests, vet and all three builds. The transferred binaries passed SHA-256 verification in the disposable Ubuntu VirtualBox guest on kernel 6.8.0-155-generic. The scoped context regression matched the UTS inode and reconciled 78 submissions with zero kernel discards and zero reservation failures. The optional TCP flow verifier and independent checks of all new namespace fields are still pending.

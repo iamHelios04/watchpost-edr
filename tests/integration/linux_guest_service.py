@@ -40,6 +40,14 @@ def unit(endpoint):
 
 
 def install(endpoint, stage, durable, release_seconds=7200, *, state_dir=None):
+    # Check the staging layout before creating accounts or directories.
+    artifacts = [stage / "build" / name for name in ("helios-agent", "helios-labrelease")]
+    if durable:
+        artifacts.append(stage / "build/helios-labspool")
+    artifacts.append(stage / "packaging/lab" / UNIT_FILE.name)
+    for artifact in artifacts:
+        if not artifact.is_file() or artifact.stat().st_size == 0:
+            raise RuntimeError(f"missing staged fixture artifact: {artifact}")
     paths = (UNIT_FILE, EXECUTABLE, TRUST, INSTANCE_ROOT)
     if durable:
         paths += (SPOOL_PROGRAM, SPOOL_KEYS, SPOOL_ROOT)
