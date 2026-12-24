@@ -1,5 +1,12 @@
 # Linux Layer 1 completion audit
 
+
+## 2026-12-24 • Second sustained outage attempt
+
+The same checksum-verified Ubuntu guest artifacts from `5c87d48` started the 36,000-launch attempt at 08:00:45 UTC. At 08:40:50 UTC the guest reported a 47-second CPU 2 soft lockup and systemd reported its 25-second watchdog timeout. The guest timing witness measured a 49.685-second sample gap at roughly the same time. The test counted 8,759 launches at the delayed-launch checkpoint and failed when the collector changed invocation.
+
+The replacement found 8,868 queued records, recovered one partial write, persisted 252 additional records and stopped with 9,120 pending. There were zero durable acknowledgments and zero retirements during the run. The fixture exited 1 at 08:42:03 UTC and verified cleanup of its four owned BPF IDs. The original invocation's capture completeness and the cause of the guest CPU stall remain unresolved. Compare the VirtualBox host logs at 07:35:40 and 08:40:50 UTC before another sustained attempt. The Linux Layer 1 accepted estimate stays at **70.00% (14.00/20)**.
+
 ## 2026-12-24 • Recovery verification
 
 **70.00% accepted (14.00/20).** The approved Ubuntu VirtualBox guest ran kernel 6.8.0-155-generic with checksum-verified binaries from `5c87d48`. The following runs used isolated fixture state. No system module or host power action was performed.

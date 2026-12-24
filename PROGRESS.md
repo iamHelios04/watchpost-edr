@@ -1,5 +1,10 @@
 # Project status • 2026-12-24
 
+
+## 2026-12-24 • Second sustained outage attempt
+
+The two-hour retry ended after about 41 minutes and 8,759 independently counted launches. The guest reported a 47-second CPU 2 soft lockup. systemd restarted the collector, which found 8,868 queued records. The fixture ended before replay and cleaned up the test service. The acceptance score stays at 70%. [Retry evidence](docs/development/linux-layer1-completion-audit.md#2026-12-24--second-sustained-outage-attempt)
+
 ## 2026-12-24 • Verified replay after a controlled collector restart
 
 During a receiver outage, the Ubuntu VM kept all 29 previously published records byte-for-byte through a controlled collector restart. It subsequently delivered all 49 records queued before reconnect and retired 72 in total with verified acknowledgments. The interrupted collector reported an unknown capture tail. A separate short mixed run with TCP flow enabled replayed all 100 outage records and durably delivered 181 unique records, including ten flow observations. The audit remains 70%. The two-hour case and host-side diagnosis of the 52-second guest stall remain open. [Evidence](docs/development/linux-layer1-completion-audit.md#2026-12-24--recovery-verification)
