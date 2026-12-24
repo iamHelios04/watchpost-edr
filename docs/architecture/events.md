@@ -90,3 +90,9 @@ Optional JSON 0.17 types are file.operation, network.socket, ipc.unix_socket, pr
 ### 2026-12-22 • Service follow-up
 
 [Schema 0.18](../development/linux-service-followup.md) adds scoped evidence, extended syscall classifications and optional operator-signed workload attribution. Parent snapshots observe leader exit entry independently of group termination. Group prefixes explicitly report truncation. Existing capture time and acknowledgment identity are preserved.
+
+### Linux schema 0.19
+
+`network.tcp_flow` carries the Linux socket cookie, opening monotonic timestamp and previous and requested TCP states. Group observations by endpoint, boot, cookie and opening timestamp. The process identity and cgroup belong to the opener, including transitions later driven by the kernel. Opening is the observed CLOSE to SYN_SENT transition. The event outcome is observed. Connect outcomes and application transfers retain their own event types. No addresses, ports, packet contents or socket pointers are exported by this profile. [Linux IPv4 opening path](https://github.com/torvalds/linux/blob/v6.8/net/ipv4/tcp_ipv4.c) and [IPv6 opening path](https://github.com/torvalds/linux/blob/v6.8/net/ipv6/tcp_ipv6.c).
+
+`namespace.switch` adds optional cgroup, PID-for-children, current time and time-for-children namespace inodes. Missing inodes are omitted. The PID-for-children field refers to the incoming nsproxy and the namespace used by later children. The record remains a switch-entry observation. Older namespace records keep their original schema and fields. [Linux nsproxy layout](https://github.com/torvalds/linux/blob/v6.8/include/linux/nsproxy.h).

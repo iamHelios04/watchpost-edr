@@ -55,6 +55,7 @@ type Spool struct {
 	entries   map[string]entry
 	order     recordOrder
 	used      int64
+	unsynced  bool
 	Recovered int
 }
 
@@ -159,7 +160,11 @@ func (s *Spool) inventory() error {
 	if err != nil {
 		return err
 	}
-	return s.discardPendingStage(pending)
+	if pending != "" {
+		return s.discardPendingStage(pending)
+	}
+	// A prior process can have stopped between rename and directory sync.
+	return s.dir.Sync()
 }
 
 // scanInventory authenticates published records without changing the directory.
@@ -302,7 +307,7 @@ func (s *Spool) append(line []byte, now time.Time, checkpoint func(string)) (err
 		if !bytes.Equal(saved, line) {
 			return errors.New("conflicting spool event identity")
 		}
-		return s.dir.Sync()
+		return s.syncDirectory()
 	}
 	name := fmt.Sprintf("%019d-%s%s", now.UnixNano(), event.EventID, recordSuffix)
 	if _, _, err := parseName(name); err != nil {
@@ -375,13 +380,21 @@ func (s *Spool) writeRecord(name string, line []byte, checkpoint func(string)) (
 	if checkpoint != nil {
 		checkpoint("after-rename")
 	}
-	if err := s.dir.Sync(); err != nil {
+	if err := s.syncDirectory(); err != nil {
 		return true, err
 	}
 	if checkpoint != nil {
 		checkpoint("after-directory-sync")
 	}
 	return true, nil
+}
+
+// syncDirectory records whether a visible rename or removal still needs a
+// durability barrier. During online operation its caller holds the spool lock.
+func (s *Spool) syncDirectory() error {
+	err := s.dir.Sync()
+	s.unsynced = err != nil
+	return err
 }
 
 // Rotate re-encrypts existing records while the writer is stopped. Keep both
@@ -449,6 +462,11 @@ func (s *Spool) Head() (string, []byte, error) {
 func (s *Spool) HeadEvent() (event events.Event, line []byte, err error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.unsynced {
+		if err := s.syncDirectory(); err != nil {
+			return event, nil, err
+		}
+	}
 	if s.order.Len() == 0 {
 		return event, nil, nil
 	}
@@ -479,6 +497,11 @@ func (s *Spool) Replay(now time.Time, accept func([]byte) error) error {
 }
 
 func (s *Spool) replay(clock func() time.Time, accept func([]byte) error) error {
+	if s.unsynced {
+		if err := s.syncDirectory(); err != nil {
+			return err
+		}
+	}
 	for _, id := range s.ordered() {
 		e := s.entries[id]
 		if e.when.After(clock()) {
@@ -552,7 +575,7 @@ func (s *Spool) retire(id string, confirmed []byte) error {
 	s.used -= e.size
 	heap.Remove(&s.order, s.order.positions[id])
 	delete(s.entries, id)
-	return s.dir.Sync()
+	return s.syncDirectory()
 }
 
 func (s *Spool) Expire(now time.Time) (int, error) {

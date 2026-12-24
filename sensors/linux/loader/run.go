@@ -31,6 +31,7 @@ const DefaultRing = 256 * 1024
 type Config struct {
 	FairQueue                                                   bool
 	EvidenceCgroup, MutationCgroup, SocketCgroup, ContextCgroup string
+	TCPFlowCgroup                                               string
 	Ancestry                                                    bool
 	SyscallCgroup                                               string
 	EndpointID                                                  string
@@ -92,6 +93,7 @@ func (cfg Config) Run(ctx context.Context, output collector.Output, health colle
 		file        *os.File
 	}{
 		{path: cfg.EvidenceCgroup, stage: "evidence_scope", id: &objects.evidence},
+		{path: cfg.TCPFlowCgroup, stage: "tcp_flow_scope", id: &objects.tcpFlow},
 		{path: cfg.MutationCgroup, stage: "mutation_scope", id: &objects.files},
 		{path: cfg.SocketCgroup, stage: "socket_scope", id: &objects.sockets},
 		{path: cfg.ContextCgroup, stage: "context_scope", id: &objects.context},
@@ -266,6 +268,7 @@ func (cfg Config) Run(ctx context.Context, output collector.Output, health colle
 		{objects.sockets != 0, []string{"network.socket", "ipc.unix_socket"}},
 		{objects.context != 0, []string{"process.credential_context", "memory.mapping", "namespace.switch"}},
 		{objects.evidence != 0, events.EvidenceTypes()},
+		{objects.tcpFlow != 0, []string{events.TCPFlowType}},
 		{syscallCgroup != 0, []string{"system.syscall_result"}},
 		{cfg.Lifecycle, []string{"process.create", "process.exit"}},
 		{fileCgroup != 0, []string{"file.open"}}, {cfg.FileIO, []string{"file.read", "file.write"}}, {networkCgroup != 0, []string{"network.connect"}}, {cfg.NetworkResults, []string{"network.connect_result"}},

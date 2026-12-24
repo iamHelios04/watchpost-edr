@@ -81,3 +81,7 @@ The [local history](docs/development/offline-spool.md) uses a separate bounded e
 ### 2026-12-22 • Service follow-up
 
 A signed durable session now binds the expanded launcher arguments to the endpoint. The supervisor adds operator-provided workload attribution after canonical validation and before encrypted persistence. The collector can restrict its own system calls after attachment. See [service follow-up](docs/development/linux-service-followup.md).
+
+### Scoped observations and spool synchronization
+
+Active-open TCP flow correlation retains a bounded map per attachment and attributes subsequent state transitions to the original cgroup and process. The event schema carries the socket cookie and opening timestamp. The spool gates readout on directory synchronization after uncertain local updates and authenticates the saved bytes before delivery. The receiver acknowledgment remains necessary before retirement. [Event contract](docs/architecture/events.md#linux-schema-019)

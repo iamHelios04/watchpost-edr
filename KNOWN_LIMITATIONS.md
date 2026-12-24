@@ -1,5 +1,8 @@
 # Known limitations
 
+The schema 0.19 TCP profile covers only observed active opens and subsequent `tcp_set_state` transitions for their tracked socket. Passive opens, activity before attachment, and transitions outside this function remain outside that scope. Tracking stops at detach and may lack a terminal event. The optional 2,048-entry map is bounded and map update failures count as discarded observations. Expanded namespace context observes the incoming nsproxy at switch entry. User namespace, active PID namespace, and independent coverage of all clone transitions remain open. Runtime evidence for these changes is pending.
+
+
 - Linux amd64 execution telemetry has lab evidence on one Ubuntu kernel. Other kernel builds, CPU hotplug, containers and other operating systems need native evidence. The foreground binary is a laboratory artifact.
 - The tracepoint captures successful image replacement during attachment. It has no pre-attach history, failed-attempt events, container attribution or complete ancestry. Opt-in lifecycle support adds creation and last-thread termination only for the separately verified hooks. The executable filename is the tracepoint spelling. Task comm is kernel-bounded. Detailed mode omits filenames longer than 191 bytes and strings that fail encoding or safety checks.
 - Process correlation is scoped to a provisioned endpoint UUID and boot. Detailed exec and creation carry stable parent keys when the event-time kernel fields are readable. There is no standalone reparent notification or persisted lineage through gaps. Namespaces, reuse and reparenting limit downstream joins. Capture time is local monotonic time. UTC is receipt time and can move backward.

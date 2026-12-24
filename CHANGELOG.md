@@ -1,5 +1,12 @@
 # Change history
 
+## Unreleased • 2026-12-24
+
+- Added optional active-open TCP state tracking and additional namespace identity to schema 0.19.
+- Added durable module lifecycle, UTS/network namespace creation and TCP flow selection.
+- Require a completed directory sync before replay after an uncertain spool directory update. Randomize bounded reconnect delays.
+
+
 ## Unreleased • 2026-12-22
 
 - Added optional schema 0.18 evidence, signed workload labels, supervised policy withdrawal and collector restrictions.

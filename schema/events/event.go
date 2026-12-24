@@ -310,6 +310,12 @@ func (e Event) Validate() error {
 		e.Time.Clock != "CLOCK_MONOTONIC" || e.Time.Quality != "monotonic_only" {
 		return errors.New("invalid capture time")
 	}
+	if e.Evidence != nil && e.Evidence.Flow != nil {
+		opened, _ := strconv.ParseUint(e.Evidence.Flow.OpenedNS, 10, 64)
+		if opened > ns || e.Evidence.Flow.Next == 2 && opened != ns {
+			return errors.New("invalid TCP flow timing")
+		}
+	}
 	if e.Host.OS != "linux" || e.Host.Arch != "amd64" ||
 		e.Extensions.Linux.Version != "1" || e.Extensions.Linux.PIDScope != "initial_pid_namespace" {
 		return errors.New("unsupported platform profile")
@@ -542,7 +548,7 @@ func (e Event) availability(path string, present bool) error {
 }
 
 func (e Event) Line() ([]byte, error) {
-	if e.SchemaVersion != Version && e.SchemaVersion != LifecycleVersion && e.SchemaVersion != AncestryVersion && e.SchemaVersion != FileVersion && e.SchemaVersion != NetworkVersion && e.SchemaVersion != CredentialVersion && e.SchemaVersion != MemoryVersion && e.SchemaVersion != ActivityVersion && e.SchemaVersion != ExitStatusVersion && e.SchemaVersion != FileIOVersion && e.SchemaVersion != NetNSVersion && e.SchemaVersion != PipeVersion && e.SchemaVersion != ExtendedCredentialVersion && e.SchemaVersion != NetworkResultVersion && e.SchemaVersion != SyscallVersion && e.SchemaVersion != ObjectVersion && e.SchemaVersion != EvidenceVersion {
+	if e.SchemaVersion != Version && e.SchemaVersion != LifecycleVersion && e.SchemaVersion != AncestryVersion && e.SchemaVersion != FileVersion && e.SchemaVersion != NetworkVersion && e.SchemaVersion != CredentialVersion && e.SchemaVersion != MemoryVersion && e.SchemaVersion != ActivityVersion && e.SchemaVersion != ExitStatusVersion && e.SchemaVersion != FileIOVersion && e.SchemaVersion != NetNSVersion && e.SchemaVersion != PipeVersion && e.SchemaVersion != ExtendedCredentialVersion && e.SchemaVersion != NetworkResultVersion && e.SchemaVersion != SyscallVersion && e.SchemaVersion != ObjectVersion && e.SchemaVersion != EvidenceVersion && e.SchemaVersion != ExtendedActivityVersion {
 		return nil, errors.New("cannot emit another schema version")
 	}
 	if err := e.Validate(); err != nil {

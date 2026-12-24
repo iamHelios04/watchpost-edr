@@ -14,7 +14,7 @@ struct dentry { struct inode *d_inode; } CORE;
 struct renamedata { struct dentry *old_dentry; } CORE;
 struct iattr { unsigned int ia_valid; } CORE;
 struct cookie_counter { long long counter; };
-struct sock_common { struct cookie_counter skc_cookie; __u16 skc_family, skc_num, skc_dport; } CORE;
+struct sock_common { struct cookie_counter skc_cookie; __u16 skc_family, skc_num, skc_dport; __u8 skc_state; } CORE;
 struct sock { struct sock_common __sk_common; __u16 sk_protocol; } CORE;
 struct socket { struct sock *sk; short type; } CORE;
 struct kernel_gid { __u32 val; };
@@ -27,14 +27,20 @@ struct mnt_namespace { struct ns_common ns; } CORE;
 struct ipc_namespace { struct ns_common ns; } CORE;
 struct net { struct ns_common ns; } CORE;
 struct uts_namespace { struct ns_common ns; } CORE;
+struct cgroup_namespace { struct ns_common ns; } CORE;
+struct pid_namespace { struct ns_common ns; } CORE;
+struct time_namespace { struct ns_common ns; } CORE;
 struct nsproxy {
 	struct mnt_namespace *mnt_ns;
 	struct ipc_namespace *ipc_ns;
 	struct net *net_ns;
 	struct uts_namespace *uts_ns;
+	struct cgroup_namespace *cgroup_ns;
+	struct pid_namespace *pid_ns_for_children;
+	struct time_namespace *time_ns, *time_ns_for_children;
 } CORE;
 
-const volatile __u64 mutation_scope, socket_scope, context_scope, evidence_scope;
+const volatile __u64 mutation_scope, socket_scope, context_scope, evidence_scope, tcp_flow_scope;
 
 // Arguments are scalar attributes only. Never submit kernel pointers,
 // paths, memory addresses, payload bytes or command-line arguments.
@@ -47,32 +53,45 @@ struct object_sample {
 };
 _Static_assert(sizeof(struct object_sample) == 72, "object ABI");
 
-static __always_inline int submit(struct object_sample *s, int invalid)
+static __always_inline void identify_current(struct object_sample *s)
 {
-	__u32 zero = 0;
-	struct exec_counters *stats = bpf_map_lookup_elem(&counters, &zero);
-	if (!stats)
-		return 0;
-	__sync_fetch_and_add(&stats->hits, 1);
 	s->pid = bpf_get_current_pid_tgid() >> 32;
-	if (invalid || !s->pid || s->pid > 0x7fffffff) {
-		__sync_fetch_and_add(&stats->discarded, 1);
-		return 0;
-	}
-	s->time = bpf_ktime_get_ns();
-	s->version = 1;
-	s->size = sizeof(*s);
 	const struct task_struct *task = (const void *)bpf_get_current_task();
 	const struct task_struct *leader = 0;
 	__u64 start = 0;
 	if (!BPF_CORE_READ_INTO(&leader, task, group_leader) && leader &&
 	    !BPF_CORE_READ_INTO(&start, leader, start_boottime))
 		s->start = start;
+}
+
+static __always_inline int submit_identified(struct object_sample *s, int invalid)
+{
+	__u32 zero = 0;
+	struct exec_counters *stats = bpf_map_lookup_elem(&counters, &zero);
+	if (!stats)
+		return 0;
+	__sync_fetch_and_add(&stats->hits, 1);
+	if (invalid || !s->pid || s->pid > 0x7fffffff) {
+		__sync_fetch_and_add(&stats->discarded, 1);
+		return 0;
+	}
+	if (!s->time)
+		s->time = bpf_ktime_get_ns();
+	if (!s->version)
+		s->version = 1;
+	s->size = sizeof(*s);
 	if (bpf_ringbuf_output(&events, s, sizeof(*s), 0))
 		__sync_fetch_and_add(&stats->reservation_failures, 1);
 	else
 		__sync_fetch_and_add(&stats->submitted, 1);
 	return 0;
+}
+
+static __always_inline int submit(struct object_sample *s, int invalid)
+{
+	if (!invalid)
+		identify_current(s);
+	return submit_identified(s, invalid);
 }
 
 #define SCOPED(scope_id, op) \
@@ -233,6 +252,11 @@ int mapping(const __u64 *ctx)
 	return submit(&s, !s.value);
 }
 
+static __always_inline int time_namespace_inode(const struct time_namespace *ns, __u32 *inum)
+{
+	return ns && (BPF_CORE_READ_INTO(inum, ns, ns.inum) || !*inum);
+}
+
 SEC("fentry/switch_task_namespaces")
 int ns_switch(const __u64 *ctx)
 {
@@ -245,7 +269,97 @@ int ns_switch(const __u64 *ctx)
 	    BPF_CORE_READ_INTO(&s.c, next, net_ns, ns.inum) ||
 	    BPF_CORE_READ_INTO(&s.d, next, uts_ns, ns.inum))
 		return submit(&s, 1);
+	__u32 cgroup = 0, pid_children = 0;
+	if ((bpf_core_field_exists(next->cgroup_ns->ns.inum) &&
+	     (BPF_CORE_READ_INTO(&cgroup, next, cgroup_ns, ns.inum) || !cgroup)) ||
+	    (bpf_core_field_exists(next->pid_ns_for_children->ns.inum) &&
+	     (BPF_CORE_READ_INTO(&pid_children, next, pid_ns_for_children, ns.inum) || !pid_children)))
+		return submit(&s, 1);
+	if (bpf_core_field_exists(next->time_ns->ns.inum) &&
+	    bpf_core_field_exists(next->time_ns_for_children->ns.inum)) {
+		const struct time_namespace *active = 0, *children = 0;
+		if (BPF_CORE_READ_INTO(&active, next, time_ns) ||
+		    BPF_CORE_READ_INTO(&children, next, time_ns_for_children) ||
+		    time_namespace_inode(active, &s.reserved[0]) ||
+		    time_namespace_inode(children, &s.reserved[1]))
+			return submit(&s, 1);
+	}
+	s.value = ((__u64)pid_children << 32) | cgroup;
+	s.version = 2;
 	return submit(&s, 0);
+}
+
+// TCP states from Linux include/net/tcp_states.h.
+enum { FLOW_SYN_SENT = 2, FLOW_CLOSE = 7, FLOW_MAX_STATE = 12 };
+
+struct tcp_flow_origin {
+	__u64 opened, start;
+	__u32 pid;
+};
+
+struct {
+	__uint(type, BPF_MAP_TYPE_HASH);
+	__uint(max_entries, 2048);
+	__type(key, __u64);
+	__type(value, struct tcp_flow_origin);
+} tcp_origins SEC(".maps");
+
+// The opening transition runs in the active opener's context. Subsequent
+// transitions can run in softirq context or another process. Keep the opener
+// identity across those transitions and always release on observed TCP_CLOSE.
+SEC("fentry/tcp_set_state")
+int tcp_flow_state(const __u64 *ctx)
+{
+	const struct sock *sk = (const void *)ctx[0];
+	__u32 next = (__u32)ctx[1];
+	__u64 scope = tcp_flow_scope;
+	if (!scope || !sk)
+		return 0;
+
+	__u8 previous = 0;
+	__u64 cookie = 0;
+	struct object_sample s = { .scope = scope, .kind = 37 };
+	__u64 opened = 0;
+
+	if (next == FLOW_SYN_SENT) {
+		if (bpf_get_current_cgroup_id() != scope)
+			return 0;
+		if (BPF_CORE_READ_INTO(&previous, sk, __sk_common.skc_state))
+			return submit_identified(&s, 1);
+		if (previous != FLOW_CLOSE)
+			return 0;
+
+		identify_current(&s);
+		cookie = bpf_get_socket_cookie((void *)sk);
+		opened = bpf_ktime_get_ns();
+		struct tcp_flow_origin origin = { .opened = opened, .start = s.start, .pid = s.pid };
+		if (!cookie || !s.pid || s.pid > 0x7fffffff || !opened ||
+		    bpf_map_update_elem(&tcp_origins, &cookie, &origin, BPF_ANY))
+			return submit_identified(&s, 1);
+		s.time = opened;
+	} else {
+		if (BPF_CORE_READ_INTO(&cookie, sk, __sk_common.skc_cookie.counter) || !cookie)
+			return 0;
+		struct tcp_flow_origin *origin = bpf_map_lookup_elem(&tcp_origins, &cookie);
+		if (!origin)
+			return 0;
+		s.pid = origin->pid;
+		s.start = origin->start;
+		opened = origin->opened;
+		if (next == FLOW_CLOSE && bpf_map_delete_elem(&tcp_origins, &cookie))
+			return submit_identified(&s, 1);
+		if (BPF_CORE_READ_INTO(&previous, sk, __sk_common.skc_state))
+			return submit_identified(&s, 1);
+		if (previous == next)
+			return 0;
+	}
+
+	s.value = cookie;
+	s.a = previous;
+	s.b = next;
+	s.c = (__u32)opened;
+	s.d = (__u32)(opened >> 32);
+	return submit_identified(&s, !previous || previous > FLOW_MAX_STATE || !next || next > FLOW_MAX_STATE);
 }
 
 char LICENSE[] SEC("license") = "GPL";

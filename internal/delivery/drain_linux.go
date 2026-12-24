@@ -6,6 +6,7 @@ package delivery
 import (
 	"context"
 	"errors"
+	"math/rand/v2"
 	"sync/atomic"
 	"time"
 
@@ -172,7 +173,9 @@ func (d *Drain) Run(ctx context.Context) (r Receipt) {
 			r.Blocked = "peer_rejected"
 			return r
 		}
-		timer := time.NewTimer(backoff)
+		// Spread reconnect attempts while retaining the upper bound.
+		floor := backoff / 2
+		timer := time.NewTimer(floor + rand.N(backoff-floor))
 		select {
 		case <-ctx.Done():
 		case <-timer.C:

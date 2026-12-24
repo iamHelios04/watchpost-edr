@@ -3,6 +3,8 @@ package events
 import "math"
 
 const EvidenceVersion = "0.18"
+const ExtendedActivityVersion = "0.19"
+const TCPFlowType = "network.tcp_flow"
 
 const maxGroupPrefix = 4
 
@@ -14,6 +16,7 @@ type Evidence struct {
 	Remote         *RemoteAccess `json:"remote_request,omitempty"`
 	Groups         *GroupRequest `json:"target_groups,omitempty"`
 	TCP            *TCPTransfer  `json:"tcp,omitempty"`
+	Flow           *TCPFlow      `json:"tcp_flow,omitempty"`
 }
 type RemoteAccess struct {
 	TargetPID uint32 `json:"target_pid"`
@@ -32,6 +35,15 @@ type TCPTransfer struct {
 	Cookie string `json:"linux_socket_cookie,omitempty"`
 }
 
+// TCPFlow identifies one active-open epoch of a Linux socket. The process
+// and cgroup on the event belong to the opener, even for later transitions.
+type TCPFlow struct {
+	Cookie   string `json:"linux_socket_cookie"`
+	OpenedNS string `json:"opened_monotonic_ns"`
+	Previous uint32 `json:"previous_linux_tcp_state"`
+	Next     uint32 `json:"next_linux_tcp_state"`
+}
+
 func EvidenceTypes() []string {
 	var types []string
 	for _, h := range objectHooks[26:36] {
@@ -48,7 +60,7 @@ func (e Event) validEvidence() bool {
 		return false
 	}
 	count := 0
-	for _, present := range []bool{x.Observation != "", x.File != nil, x.BPFCommand != nil, x.SharedMemoryID != nil, x.Remote != nil, x.Groups != nil, x.TCP != nil} {
+	for _, present := range []bool{x.Observation != "", x.File != nil, x.BPFCommand != nil, x.SharedMemoryID != nil, x.Remote != nil, x.Groups != nil, x.TCP != nil, x.Flow != nil} {
 		if present {
 			count++
 		}
@@ -74,6 +86,11 @@ func (e Event) validEvidence() bool {
 	case "process.group_request":
 		g := x.Groups
 		return g != nil && g.Count != nil && *g.Count <= 65536 && g.IDs != nil && len(g.IDs) == int(min(*g.Count, maxGroupPrefix)) && g.Truncated == (*g.Count > maxGroupPrefix)
+	case TCPFlowType:
+		f := x.Flow
+		return f != nil && positiveDecimal(f.Cookie) && positiveDecimal(f.OpenedNS) &&
+			f.Previous > 0 && f.Previous <= 12 && f.Next > 0 && f.Next <= 12 &&
+			f.Previous != f.Next && (f.Next != 2 || f.Previous == 7)
 	case "network.tcp_transfer":
 		t := x.TCP
 		return t != nil && (t.Family == "ipv4" || t.Family == "ipv6") && t.Bytes > 0 && t.Bytes <= math.MaxInt32 && (t.Cookie == "" || positiveDecimal(t.Cookie))

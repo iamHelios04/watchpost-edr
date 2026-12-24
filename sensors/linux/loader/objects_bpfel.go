@@ -21,12 +21,21 @@ type objectsExecCounters struct {
 	Discarded           uint64
 }
 
+type objectsTcpFlowOrigin struct {
+	_      structs.HostLayout
+	Opened uint64
+	Start  uint64
+	Pid    uint32
+	_      [4]byte
+}
+
 // Names of all BPF objects in the ELF.
 //
 // Used for safe lookups in a Collection or CollectionSpec.
 const (
 	objectsMapCounters          = "counters"
 	objectsMapEvents            = "events"
+	objectsMapTcpOrigins        = "tcp_origins"
 	objectsProgBpfCheck         = "bpf_check"
 	objectsProgCredGroups       = "cred_groups"
 	objectsProgCredOverride     = "cred_override"
@@ -58,6 +67,7 @@ const (
 	objectsProgSocketListen     = "socket_listen"
 	objectsProgSocketShutdown   = "socket_shutdown"
 	objectsProgSystemBusRequest = "system_bus_request"
+	objectsProgTcpFlowState     = "tcp_flow_state"
 	objectsProgTcpReceive       = "tcp_receive"
 	objectsProgTcpSend          = "tcp_send"
 	objectsProgUdp6Send         = "udp6_send"
@@ -67,6 +77,7 @@ const (
 	objectsVarEvidenceScope     = "evidence_scope"
 	objectsVarMutationScope     = "mutation_scope"
 	objectsVarSocketScope       = "socket_scope"
+	objectsVarTcpFlowScope      = "tcp_flow_scope"
 )
 
 // loadObjects returns the embedded CollectionSpec for objects.
@@ -142,6 +153,7 @@ type objectsProgramSpecs struct {
 	SocketListen     *ebpf.ProgramSpec `ebpf:"socket_listen"`
 	SocketShutdown   *ebpf.ProgramSpec `ebpf:"socket_shutdown"`
 	SystemBusRequest *ebpf.ProgramSpec `ebpf:"system_bus_request"`
+	TcpFlowState     *ebpf.ProgramSpec `ebpf:"tcp_flow_state"`
 	TcpReceive       *ebpf.ProgramSpec `ebpf:"tcp_receive"`
 	TcpSend          *ebpf.ProgramSpec `ebpf:"tcp_send"`
 	Udp6Send         *ebpf.ProgramSpec `ebpf:"udp6_send"`
@@ -153,8 +165,9 @@ type objectsProgramSpecs struct {
 //
 // It can be passed ebpf.CollectionSpec.Assign.
 type objectsMapSpecs struct {
-	Counters *ebpf.MapSpec `ebpf:"counters"`
-	Events   *ebpf.MapSpec `ebpf:"events"`
+	Counters   *ebpf.MapSpec `ebpf:"counters"`
+	Events     *ebpf.MapSpec `ebpf:"events"`
+	TcpOrigins *ebpf.MapSpec `ebpf:"tcp_origins"`
 }
 
 // objectsVariableSpecs contains global variables before they are loaded into the kernel.
@@ -165,6 +178,7 @@ type objectsVariableSpecs struct {
 	EvidenceScope *ebpf.VariableSpec `ebpf:"evidence_scope"`
 	MutationScope *ebpf.VariableSpec `ebpf:"mutation_scope"`
 	SocketScope   *ebpf.VariableSpec `ebpf:"socket_scope"`
+	TcpFlowScope  *ebpf.VariableSpec `ebpf:"tcp_flow_scope"`
 }
 
 // objectsObjects contains all objects after they have been loaded into the kernel.
@@ -187,14 +201,16 @@ func (o *objectsObjects) Close() error {
 //
 // It can be passed to loadObjectsObjects or ebpf.CollectionSpec.LoadAndAssign.
 type objectsMaps struct {
-	Counters *ebpf.Map `ebpf:"counters"`
-	Events   *ebpf.Map `ebpf:"events"`
+	Counters   *ebpf.Map `ebpf:"counters"`
+	Events     *ebpf.Map `ebpf:"events"`
+	TcpOrigins *ebpf.Map `ebpf:"tcp_origins"`
 }
 
 func (m *objectsMaps) Close() error {
 	return _ObjectsClose(
 		m.Counters,
 		m.Events,
+		m.TcpOrigins,
 	)
 }
 
@@ -206,6 +222,7 @@ type objectsVariables struct {
 	EvidenceScope *ebpf.Variable `ebpf:"evidence_scope"`
 	MutationScope *ebpf.Variable `ebpf:"mutation_scope"`
 	SocketScope   *ebpf.Variable `ebpf:"socket_scope"`
+	TcpFlowScope  *ebpf.Variable `ebpf:"tcp_flow_scope"`
 }
 
 // objectsPrograms contains all programs after they have been loaded into the kernel.
@@ -243,6 +260,7 @@ type objectsPrograms struct {
 	SocketListen     *ebpf.Program `ebpf:"socket_listen"`
 	SocketShutdown   *ebpf.Program `ebpf:"socket_shutdown"`
 	SystemBusRequest *ebpf.Program `ebpf:"system_bus_request"`
+	TcpFlowState     *ebpf.Program `ebpf:"tcp_flow_state"`
 	TcpReceive       *ebpf.Program `ebpf:"tcp_receive"`
 	TcpSend          *ebpf.Program `ebpf:"tcp_send"`
 	Udp6Send         *ebpf.Program `ebpf:"udp6_send"`
@@ -283,6 +301,7 @@ func (p *objectsPrograms) Close() error {
 		p.SocketListen,
 		p.SocketShutdown,
 		p.SystemBusRequest,
+		p.TcpFlowState,
 		p.TcpReceive,
 		p.TcpSend,
 		p.Udp6Send,

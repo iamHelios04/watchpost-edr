@@ -516,7 +516,9 @@ func observe(ctx context.Context, pipe io.Reader, endpoint string, ready <-chan 
 					result.err = errors.New("noncanonical scoped event")
 					return result
 				}
-				e.SchemaVersion = events.EvidenceVersion
+				if e.SchemaVersion != events.ExtendedActivityVersion {
+					e.SchemaVersion = events.EvidenceVersion
+				}
 				e.Extensions.Linux.Workload = durable.scope.workload
 				line, err = e.Line()
 				if err != nil {

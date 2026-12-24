@@ -17,10 +17,10 @@ import (
 	"helios.local/edr/schema/events"
 )
 
-const objectsSHA256 = "b5ed6df05975a202ebe14d1c445ebf2f60bb374fa902ccb82ddd029e2bbd6319"
+const objectsSHA256 = "b868c5f3b0bce4efb2f01ca03b52c9fa0b6019dfe1262fd81057c9f3cd9b0e85"
 const objectSize = 72
 
-type objectScopes struct{ files, sockets, context, evidence uint64 }
+type objectScopes struct{ files, sockets, context, evidence, tcpFlow uint64 }
 
 func (s objectScopes) scope(tag uint32) uint64 {
 	switch {
@@ -30,6 +30,8 @@ func (s objectScopes) scope(tag uint32) uint64 {
 		return s.sockets
 	case tag >= 21 && tag <= 25:
 		return s.context
+	case tag == 37:
+		return s.tcpFlow
 	case tag >= 26 && tag <= 35:
 		return s.evidence
 	}
@@ -48,7 +50,7 @@ var objectPrototypes = [...]struct {
 	{3, "0sock"}, {3, "0socket"}, {2, "0sock"}, {4, "0socket"},
 	{3, "0socket"}, {4, "0socket"}, {4, "0socket"},
 	{1, "0cred"}, {1, "0cred"}, {1, "0cred"}, {6, "0file"}, {2, "0task_struct 1nsproxy"},
-	{2, "0file"}, {2, "0inode"}, {3, ""}, {3, "0kern_ipc_perm"}, {5, "0task_struct"}, {2, "0cred 1group_info"}, {3, "0sock"}, {5, "0sock"}, {4, "1sockaddr"}, {1, ""}, {3, "0sock"},
+	{2, "0file"}, {2, "0inode"}, {3, ""}, {3, "0kern_ipc_perm"}, {5, "0task_struct"}, {2, "0cred 1group_info"}, {3, "0sock"}, {5, "0sock"}, {4, "1sockaddr"}, {1, ""}, {3, "0sock"}, {2, "0sock"},
 }
 
 func checkObjectHook(types *btf.Spec, tag uint32, h events.ObjectHook) error {
@@ -69,6 +71,12 @@ func checkObjectHook(types *btf.Spec, tag uint32, h events.ObjectHook) error {
 		st, ok := btf.UnderlyingType(ptr.Target).(*btf.Struct)
 		if !ok || st.Name != field[1:] {
 			return errors.New("incompatible argument type")
+		}
+	}
+	if h.Type == events.TCPFlowType {
+		arg, ok := btf.UnderlyingType(p.Params[1].Type).(*btf.Int)
+		if !ok || arg.Size != 4 || arg.Encoding != btf.Signed {
+			return errors.New("incompatible TCP state argument")
 		}
 	}
 	if h.Phase == "fexit" {
@@ -105,7 +113,7 @@ func attachObjects(types *btf.Spec, obj *execObjects, ring uint32, scopes object
 		return nil, err
 	}
 	spec.Maps[objectsMapEvents].MaxEntries = ring
-	for variable, value := range map[string]uint64{objectsVarMutationScope: scopes.files, objectsVarSocketScope: scopes.sockets, objectsVarEvidenceScope: scopes.evidence, objectsVarContextScope: scopes.context} {
+	for variable, value := range map[string]uint64{objectsVarMutationScope: scopes.files, objectsVarSocketScope: scopes.sockets, objectsVarEvidenceScope: scopes.evidence, objectsVarContextScope: scopes.context, objectsVarTcpFlowScope: scopes.tcpFlow} {
 		if err := spec.Variables[variable].Set(value); err != nil {
 			return nil, err
 		}
@@ -144,6 +152,9 @@ func attachObjects(types *btf.Spec, obj *execObjects, ring uint32, scopes object
 			delete(spec.Programs, name)
 		}
 	}
+	if scopes.tcpFlow == 0 {
+		delete(spec.Maps, objectsMapTcpOrigins)
+	}
 	coll, err := ebpf.NewCollectionWithOptions(spec, *obj.sharedOptions(types))
 	if err != nil {
 		return nil, err
@@ -170,11 +181,17 @@ func attachObjects(types *btf.Spec, obj *execObjects, ring uint32, scopes object
 func (p profile) normalizeObject(raw []byte, received time.Time, random io.Reader) (events.Event, uint64, error) {
 	le := binary.LittleEndian
 	invalid := func() (events.Event, uint64, error) { return events.Event{}, 0, errInvalidRecord }
-	if len(raw) != objectSize || le.Uint16(raw[56:]) != 1 || le.Uint16(raw[58:]) != objectSize || le.Uint64(raw[60:]) != 0 || le.Uint32(raw[68:]) != 0 {
+	if len(raw) != objectSize || le.Uint16(raw[58:]) != objectSize || le.Uint32(raw[68:]) != 0 {
+		return invalid()
+	}
+	version := le.Uint16(raw[56:])
+	tag := le.Uint32(raw[36:])
+	extendedNamespace := version == 2 && tag == 25
+	if !extendedNamespace && (version != 1 || le.Uint64(raw[60:]) != 0) {
 		return invalid()
 	}
 	scope, value := le.Uint64(raw[8:]), le.Uint64(raw[24:])
-	pid, tag := le.Uint32(raw[32:]), le.Uint32(raw[36:])
+	pid := le.Uint32(raw[32:])
 	a, b, c, d := le.Uint32(raw[40:]), le.Uint32(raw[44:]), le.Uint32(raw[48:]), le.Uint32(raw[52:])
 	h, ok := events.LookupObjectHook(tag)
 	if !ok || scope == 0 || scope != p.objects.scope(tag) || pid == 0 || pid > math.MaxInt32 {
@@ -187,7 +204,17 @@ func (p profile) normalizeObject(raw []byte, received time.Time, random io.Reade
 	e.SchemaVersion, e.Type, e.Action, e.Outcome, e.Source = events.ObjectVersion, h.Type, h.Action, h.Outcome(), h.Source()
 	e.Category, _, _ = strings.Cut(h.Type, ".")
 	e.Extensions.Linux.CgroupID = strconv.FormatUint(scope, 10)
-	if tag >= 26 && tag <= 35 {
+	if h.Type == events.TCPFlowType {
+		opened := uint64(d)<<32 | uint64(c)
+		if opened == 0 || opened > le.Uint64(raw) || value == 0 {
+			return invalid()
+		}
+		e.SchemaVersion = events.ExtendedActivityVersion
+		e.Evidence = &events.Evidence{Flow: &events.TCPFlow{
+			Cookie: strconv.FormatUint(value, 10), OpenedNS: strconv.FormatUint(opened, 10),
+			Previous: a, Next: b,
+		}}
+	} else if tag >= 26 && tag <= 35 {
 		e.SchemaVersion = events.EvidenceVersion
 		x := new(events.Evidence)
 		e.Evidence = x
@@ -286,10 +313,16 @@ func (p profile) normalizeObject(raw []byte, received time.Time, random io.Reade
 			}
 			e.Mapping = &events.Mapping{Length: strconv.FormatUint(value, 10), RWX: &a, Backing: [2]string{"other", "anonymous"}[b]}
 		case "namespace.switch":
-			if value != 0 {
+			e.NamespaceSet = &events.NamespaceSet{Mount: a, IPC: b, Network: c, UTS: d}
+			if extendedNamespace {
+				e.SchemaVersion = events.ExtendedActivityVersion
+				e.NamespaceSet.Cgroup = uint32(value)
+				e.NamespaceSet.PIDForChildren = uint32(value >> 32)
+				e.NamespaceSet.Time = le.Uint32(raw[60:])
+				e.NamespaceSet.TimeForChildren = le.Uint32(raw[64:])
+			} else if value != 0 {
 				return invalid()
 			}
-			e.NamespaceSet = &events.NamespaceSet{Mount: a, IPC: b, Network: c, UTS: d}
 		default:
 			return invalid()
 		}

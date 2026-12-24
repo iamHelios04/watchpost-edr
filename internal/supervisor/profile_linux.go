@@ -17,16 +17,17 @@ import (
 // DurableProfile is configured by the local service owner. Lifecycle observes
 // process events host-wide. All non-process activity requires an exact scope.
 type DurableProfile struct {
-	ContainerID, ContainerBoot, ContainerScope string
-	PolicyRevision                             uint64
-	Seal                                       bool
-	FairQueue                                  bool
-	Evidence, Mutations, Sockets, Context      bool
-	Ancestry                                   bool
-	Syscalls                                   bool
-	Lifecycle                                  bool
-	MeasureLatency                             bool
-	MixedCgroup                                string
+	ContainerID, ContainerBoot, ContainerScope     string
+	PolicyRevision                                 uint64
+	Seal                                           bool
+	FairQueue                                      bool
+	Evidence, Mutations, Sockets, Context, TCPFlow bool
+	Ancestry                                       bool
+	Syscalls                                       bool
+	Lifecycle                                      bool
+	MeasureLatency                                 bool
+	ModuleLifecycle, NamespaceCreation             bool
+	MixedCgroup                                    string
 }
 
 type captureScope struct {
@@ -42,7 +43,7 @@ func (p DurableProfile) resolve() (captureScope, error) {
 	if p.Ancestry && !p.Lifecycle {
 		return captureScope{}, errors.New("ancestry requires lifecycle")
 	}
-	if (p.Evidence || p.Mutations || p.Sockets || p.Context || p.Syscalls) && p.MixedCgroup == "" {
+	if (p.Evidence || p.Mutations || p.Sockets || p.Context || p.Syscalls || p.TCPFlow || p.ModuleLifecycle || p.NamespaceCreation) && p.MixedCgroup == "" {
 		return captureScope{}, errors.New("scoped activity requires a mixed cgroup")
 	}
 	var id string
@@ -108,6 +109,10 @@ func (p DurableProfile) scope(id string) captureScope {
 		s.args = append(s.args, "-evidence-cgroup", p.MixedCgroup)
 		s.types = append(s.types, events.EvidenceTypes()...)
 	}
+	if p.TCPFlow && id != "" {
+		s.args = append(s.args, "-tcp-flow-cgroup", p.MixedCgroup)
+		s.types = append(s.types, events.TCPFlowType)
+	}
 	if p.Syscalls && id != "" {
 		s.args = append(s.args, "-syscall-cgroup", p.MixedCgroup)
 		s.types = append(s.types, "system.syscall_result")
@@ -122,7 +127,19 @@ func (p DurableProfile) scope(id string) captureScope {
 	if id != "" {
 		name := p.MixedCgroup
 		s.args = append(s.args, "-file-cgroup", name, "-file-io", "-network-cgroup", name, "-network-results", "-credential-cgroup", name, "-memory-cgroup", name, "-ipc-cgroup", name, "-pipe-cgroup", name)
-		s.types = append(s.types, "file.open", "file.read", "file.write", "network.connect", "network.connect_result", "process.credential_commit", "memory.protect", "ipc.socketpair", "ipc.pipe")
+		s.types = append(s.types, "file.open", "file.read", "file.write", "network.connect", "network.connect_result", "process.credential_commit", "memory.protect", "ipc.socketpair")
+		if p.NamespaceCreation {
+			s.args = append(s.args, "-namespace-cgroup", name, "-netns-cgroup", name)
+			s.types = append(s.types, "namespace.uts_create")
+		}
+		if p.ModuleLifecycle {
+			s.args = append(s.args, "-module-cgroup", name)
+			s.types = append(s.types, "kernel.module_lifecycle")
+		}
+		if p.NamespaceCreation {
+			s.types = append(s.types, "namespace.net_create")
+		}
+		s.types = append(s.types, "ipc.pipe")
 	}
 	return s
 }

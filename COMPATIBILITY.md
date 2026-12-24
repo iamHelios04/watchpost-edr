@@ -1,5 +1,8 @@
 # Compatibility matrix
 
+The build-only Linux schema 0.19 profiles use `tcp_set_state(struct sock *, int)` with the tracing socket-cookie helper, or `switch_task_namespaces` with CO-RE namespace inode reads. Optional namespace fields depend on target BTF and the kernel configuration. Native verifier, attachment and runtime compatibility are pending. Existing wire 0.17 namespace records remain readable.
+
+
 No platform is certified or supported. [Host observations](docs/development/environment.md) describe one boot. A build, version string or readable BTF file alone cannot pass the runtime tests.
 
 | Target | Evidence | Next gate |

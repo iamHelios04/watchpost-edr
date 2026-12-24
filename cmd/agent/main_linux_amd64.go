@@ -54,6 +54,7 @@ func run(args []string) int {
 	serviceExpiry := flags.Int64("service-expiry", 0, "signed release expiry provided by the lab supervisor")
 	ancestry := flags.Bool("process-ancestry", false, "add minimal exec identity and parent to lifecycle observations")
 	lifecycle := flags.Bool("process-lifecycle", false, "observe process creation and group termination in the lab")
+	tcpFlow := flags.String("tcp-flow-cgroup", "", "scoped outbound TCP state transitions")
 	evidence := flags.String("evidence-cgroup", "", "scoped file, IPC, BPF, group, TCP and cross-process observations")
 	mutations := flags.String("mutation-cgroup", "", "observe regular file operation requests and vector or iterator transfers")
 	sockets := flags.String("socket-cgroup", "", "observe internet and local socket activity without payloads")
@@ -88,7 +89,7 @@ func run(args []string) int {
 		return 2
 	}
 	cfg := loader.Config{
-		EndpointID: *endpoint, Ancestry: *ancestry, EvidenceCgroup: *evidence, MutationCgroup: *mutations, SocketCgroup: *sockets, ContextCgroup: *taskContext, SyscallCgroup: *syscalls, Details: *details, RingBytes: uint32(*ring), MeasureLatency: *measure, Lifecycle: *lifecycle, FileCgroup: *fileCgroup, FileIO: *fileIO, NetworkCgroup: *networkCgroup, NetworkResults: *networkResults, CredentialCgroup: *credentialCgroup, MemoryCgroup: *memoryCgroup, IPCCgroup: *ipc, NamespaceCgroup: *namespaces, ModuleCgroup: *modules, NetNSCgroup: *netNS, PipeCgroup: *pipes, QueueDepth: *queue, FairQueue: *fair, HealthInterval: *interval,
+		EndpointID: *endpoint, Ancestry: *ancestry, EvidenceCgroup: *evidence, TCPFlowCgroup: *tcpFlow, MutationCgroup: *mutations, SocketCgroup: *sockets, ContextCgroup: *taskContext, SyscallCgroup: *syscalls, Details: *details, RingBytes: uint32(*ring), MeasureLatency: *measure, Lifecycle: *lifecycle, FileCgroup: *fileCgroup, FileIO: *fileIO, NetworkCgroup: *networkCgroup, NetworkResults: *networkResults, CredentialCgroup: *credentialCgroup, MemoryCgroup: *memoryCgroup, IPCCgroup: *ipc, NamespaceCgroup: *namespaces, ModuleCgroup: *modules, NetNSCgroup: *netNS, PipeCgroup: *pipes, QueueDepth: *queue, FairQueue: *fair, HealthInterval: *interval,
 	}
 	now := time.Now()
 	deadline := now.Add(*duration)

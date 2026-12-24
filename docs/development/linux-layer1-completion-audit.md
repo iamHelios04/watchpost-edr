@@ -1,5 +1,28 @@
 # Linux Layer 1 completion audit
 
+## 2026-12-24 • Build-only implementation
+
+**The accepted score remains 70.00% (14.00/20).** This increment has no new acceptance test results. Clang BPF generation, offline one-job compilation, and diff whitespace review completed locally. Unit, guest, security regression and performance exercises were deferred. The VM was not contacted and no sensors were attached.
+
+| Milestones | Implementation | Open acceptance |
+| --- | --- | --- |
+| 5 Network | Scoped active-open TCP transitions use socket cookie and open time, with attribution to the original process | Native IPv4/IPv6, asynchronous transitions, refusal, capture loss and reboot scope. Passive flows and complete lifetime coverage remain open. |
+| 8 Kernel, 10 Namespace | Explicit durable module and namespace switches. Context adds optional cgroup, PID-for-children, and current/child time namespaces. | Validate all new identifiers and replay. User namespace, clone coverage and container discovery remain open. Run module regressions only on the authorized guest. |
+| 12 Normalization, 14 Accounting | Schema 0.19 and extended namespace ABI, shared ring counters for recognized flow tracking failures | Hostile-input and backward compatibility regression, map saturation, exact durable replay and clean-drain reconciliation |
+| 15 Spool, 18 Transport | Block replay until a directory sync succeeds after uncertain publication or removal. Jitter temporary transport retries. | Crash boundary, ext4 directory-sync failure, sudden power interruption and sustained workload acceptance. External trust and ingestion interfaces are tracked separately. |
+| 19 Service | Wire three new capture flags through exact cgroup checks and supervisor readiness | Signed service startup with the expanded profile combination, scope rejection, restart and cleanup |
+
+The remaining milestones retain the prior evidence and gates. Asynchronous file I/O correlation, direct reparent events, broader credential and IPC coverage, runtime-backed container discovery, deployment and minimum-privilege closure are still open. The [exit checklist](linux-layer1-exit-checklist.md) identifies the evidence needed to close them.
+
+Embedded eBPF object SHA-256 `b868c5f3b0bce4efb2f01ca03b52c9fa0b6019dfe1262fd81057c9f3cd9b0e85`. Local build SHA-256 values follow.
+
+| Binary | SHA-256 |
+| --- | --- |
+| helios-agent | `eeb859792c2fd015dcf7f55816513c8b11749ab2c53415ecc7f8d49666f620af` |
+| helios-labspool | `23746b10846ac970ca6074bfdeb179c3fa2d2d82fccdc6d3bfebff612874690a` |
+| helios-labrelease | `42437b9c7fcccb35c3fe1e0ba67303e9ffa3ade1af43763e25a2e3579139d41c` |
+
+
 ## 2026-12-23 • Ubuntu -155 native acceptance
 
 **70.00% audited.** The network and IPC milestones advance from 0.50 to 0.75 each. Native tests matched IPv4 and IPv6 UDP results, TCP lifecycle and transfer observations, UNIX and FIFO activity, a System V shared-memory ID and a conventional D-Bus connection request. Scope, field accuracy and teardown were checked. Complete network flow correlation, richer IPC outcomes and broader environments remain open. The other milestone scores retain their preceding weights. The updated total is 14.00 out of 20.

@@ -147,3 +147,11 @@ Deferred exercises include ten additional tracing hooks and all extended result 
 ## 2026-12-23 • Native validation
 
 The kernel preflight for the guest delivery fixture requires --expected-kernel. Offline backlog comparisons exclude .pending files and independently require durable receiver IDs. Terminal retirement checks reconcile authenticated pending records separately. The intentional outage reports degraded delivery with normal capture. See the [run evidence](docs/development/linux-acceptance-2026-12-23.md).
+
+### Deferred schema 0.19 and durable replay regressions
+
+When testing resumes, run the loader, event schema, supervisor, spool and delivery suites. On the authorized Ubuntu guest compare successful, refused, closed and out-of-scope IPv4/IPv6 active opens with an independent client. Verify cookie reuse across each establishment, opener attribution when the state changes asynchronously, exclusion of passive accepts, rejected malformed state values and loss at both map and ring capacity. Require native teardown and artifact identity.
+
+Compare optional namespace inodes to an isolated workload's procfs namespace symlinks after controlled switches. Exercise time and PID for-children changes independently, preservation of older schema records, unknown optional fields, and exact durable replay with signed workload enrichment. Enable each new durable profile independently and then together. Require readiness to name exactly the enabled sources and scope isolation to hold. Any module stimulus belongs on the authorized disposable guest.
+
+Inject a directory-sync failure after publish and after retirement. Require replay to fail while the sync error persists. Restore the filesystem and verify authenticated IDs, unchanged bytes, durable acknowledgments and no local record retirement on unconfirmed delivery. Verify reconnect attempts remain bounded and cancellation interrupts the retry wait. Follow the existing [isolated sudden power-loss procedure](docs/development/linux-virtualbox-acceptance.md#manual-virtualbox-power-loss-exercise) when authorized.

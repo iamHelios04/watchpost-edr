@@ -95,6 +95,9 @@ func run(args []string) (err error) {
 	flags.BoolVar(&profile.FairQueue, "durable-fair-queue", false, "use bounded 64-line per-process scheduling")
 	flags.BoolVar(&profile.MeasureLatency, "durable-latency", false, "measure capture through encrypted spool synchronization")
 	flags.BoolVar(&profile.Ancestry, "durable-ancestry", false, "add minimal exec identity to durable lifecycle")
+	flags.BoolVar(&profile.ModuleLifecycle, "durable-module-lifecycle", false, "include scoped module lifecycle observations")
+	flags.BoolVar(&profile.NamespaceCreation, "durable-namespace-creation", false, "include scoped UTS and network namespace creation")
+	flags.BoolVar(&profile.TCPFlow, "durable-tcp-flow", false, "enable scoped outbound TCP state transitions")
 	flags.BoolVar(&profile.Evidence, "durable-evidence", false, "enable scoped security evidence")
 	flags.BoolVar(&profile.Mutations, "durable-mutations", false, "add regular file operations in the durable mixed cgroup")
 	flags.BoolVar(&profile.Sockets, "durable-sockets", false, "add socket activity in the durable mixed cgroup")
@@ -139,7 +142,7 @@ func run(args []string) (err error) {
 		}
 		trust.URI = "spiffe://helios.lab/" + *endpoint
 	}
-	if ((*target != "" || profile.Seal || profile.FairQueue || profile.Ancestry || profile.Evidence || profile.Mutations || profile.Sockets || profile.Context || profile.Syscalls || profile.MeasureLatency || profile.Lifecycle || profile.MixedCgroup != "" || customSpoolLimits || *pauseRecovery) && (*spoolDir == "" || flags.Arg(0) != "supervise")) ||
+	if ((*target != "" || profile.Seal || profile.FairQueue || profile.Ancestry || profile.Evidence || profile.Mutations || profile.Sockets || profile.Context || profile.ModuleLifecycle || profile.NamespaceCreation || profile.TCPFlow || profile.Syscalls || profile.MeasureLatency || profile.Lifecycle || profile.MixedCgroup != "" || customSpoolLimits || *pauseRecovery) && (*spoolDir == "" || flags.Arg(0) != "supervise")) ||
 		((*peerURI != "" || *crlFloor != 0) && (*target == "" || *peerURI == "" || *crlFloor == 0)) {
 		return errors.New("invalid delivery options")
 	}

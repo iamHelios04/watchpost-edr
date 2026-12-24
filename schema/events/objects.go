@@ -38,10 +38,14 @@ type Mapping struct {
 }
 
 type NamespaceSet struct {
-	Mount   uint32 `json:"mount"`
-	IPC     uint32 `json:"ipc"`
-	Network uint32 `json:"network"`
-	UTS     uint32 `json:"uts"`
+	Mount           uint32 `json:"mount"`
+	IPC             uint32 `json:"ipc"`
+	Network         uint32 `json:"network"`
+	UTS             uint32 `json:"uts"`
+	Cgroup          uint32 `json:"cgroup,omitempty"`
+	PIDForChildren  uint32 `json:"pid_for_children,omitempty"`
+	Time            uint32 `json:"time,omitempty"`
+	TimeForChildren uint32 `json:"time_for_children,omitempty"`
 }
 
 // ObjectHook maps a stable ABI tag to a single event classification.
@@ -85,6 +89,7 @@ var objectHooks = [...]ObjectHook{
 	{"ipc.system_bus_request", "connect", "unix_stream_connect", "fentry"},
 	{"process.parent_snapshot", "sample", "do_exit", "fentry"},
 	{"network.socket", "send", "udpv6_sendmsg", "fexit"},
+	{TCPFlowType, "state_change", "tcp_set_state", "fentry"},
 }
 
 func LookupObjectHook(tag uint32) (ObjectHook, bool) {
@@ -126,6 +131,9 @@ func (e Event) validObject(minor uint64) bool {
 		if e.Type != h.Type || e.Action != h.Action || (!legacyUDP && !legacyClose && e.Source != h.Source()) || e.Outcome != h.Outcome() {
 			continue
 		}
+		if h.Type == TCPFlowType {
+			return minor >= 19 && e.Category == "network" && e.validEvidence()
+		}
 		if i+1 >= 26 && i+1 <= 35 {
 			return minor >= 18 && strings.HasPrefix(e.Type, e.Category+".") && e.validEvidence()
 		}
@@ -161,7 +169,8 @@ func (e Event) validObject(minor uint64) bool {
 			return e.Category == "memory" && positiveDecimal(m.Length) && m.RWX != nil && *m.RWX <= 7 && (m.Backing == "anonymous" || m.Backing == "other")
 		case "namespace.switch":
 			n := e.NamespaceSet
-			return e.Category == "namespace" && n.Mount != 0 && n.Network != 0 && n.IPC != 0 && n.UTS != 0
+			return e.Category == "namespace" && n.Mount != 0 && n.Network != 0 && n.IPC != 0 && n.UTS != 0 &&
+				(minor >= 19 || n.Cgroup|n.PIDForChildren|n.Time|n.TimeForChildren == 0)
 		}
 	}
 	return false

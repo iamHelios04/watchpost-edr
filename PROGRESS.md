@@ -1,5 +1,12 @@
 # Project status • 2026-12-24
 
+## 2026-12-24 • Scoped flow, namespace and durability implementation
+
+Linux Layer 1 adds opt-in active-open TCP state correlation and additional namespace identities in schema 0.19. The durable service can select TCP flow, module lifecycle, and UTS/network namespace creation profiles. Replay now requires a completed spool directory sync after any uncertain rename or removal. Retry delays are randomized within the existing bounded exponential schedule.
+
+Clang generated the embedded activity object and all three local binaries compiled offline. Testing was deferred by the owner. The audited estimate remains **70.00%**. Passive and complete flow coverage, broader telemetry, the sustained outage, and sudden power interruption remain open. [Implementation evidence and remaining gates](docs/development/linux-layer1-completion-audit.md#2026-12-24--build-only-implementation)
+
+
 ## 2026-12-24 • Local Layer 1 reliability follow-up
 
 The supervisor bases heartbeat deadlines on sample age. Current Linux collectors advertise a monotonic clock, and older collectors use a checked UTC fallback. Stale and duplicate samples cannot extend a deadline. Optional lab pause recovery can use a scheduling sample that overlaps the missed deadline and still requires new collector data within the existing grace window. These changes have local tests and await native regression and the full continuity trial.
