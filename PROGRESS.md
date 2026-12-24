@@ -1,4 +1,11 @@
-# Project status • 2026-12-23
+# Project status • 2026-12-24
+
+## 2026-12-24 • Local Layer 1 reliability follow-up
+
+The supervisor bases heartbeat deadlines on sample age. Current Linux collectors advertise a monotonic clock, and older collectors use a checked UTC fallback. Stale and duplicate samples cannot extend a deadline. Optional lab pause recovery can use a scheduling sample that overlaps the missed deadline and still requires new collector data within the existing grace window. These changes have local tests and await native regression and the full continuity trial.
+
+Offline spool recovery can resume after verifying exact bytes, IDs and timestamps in the destination. A wire fixture reproduced rejection of a valid supplementary-group list. The decoder now accepts the bounded list at its registered field, and a regression verifies that its exact bytes survive spool delivery. The acceptance score remains 70%.
+
 
 ## 2026-12-23 • Short heartbeat diagnostic
 

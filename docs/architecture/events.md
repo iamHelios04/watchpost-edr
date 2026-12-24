@@ -57,7 +57,7 @@ A later UTC occurrence estimate would need clock calibration, bounded uncertaint
 
 ## Bounds and evolution
 
-Encoded limit is 4096 bytes including LF. Accept at most eight nested objects, 64 keys per object, 128 bytes per key and 256 UTF-8 bytes per string. Keys use lowercase ASCII letters, digits, underscore and period. Require unique decoded keys, valid UTF-8, paired Unicode surrogate escapes and bounded unsigned integer syntax. Reject arrays, explicit null, ambiguous aliases, embedded controls and trailing objects. Ignore validated additive fields from compatible minor versions. Validate known fields and extension versions before use.
+Encoded limit is 4096 bytes including LF. Accept at most eight nested objects, 64 keys per object, 128 bytes per key and 256 UTF-8 bytes per string. Keys use lowercase ASCII letters, digits, underscore and period. Require unique decoded keys, valid UTF-8, paired Unicode surrogate escapes and bounded unsigned integer syntax. Reject arrays except for the registered group-ID prefix, which accepts at most four unsigned 32-bit integers. Reject explicit null, ambiguous aliases, embedded controls and trailing objects. Ignore validated additive fields from compatible minor versions. Validate known fields and extension versions before use.
 
 Same-major versions preserve required fields, units, enums and prior semantics. Readers preserve source IDs and omit data absent in earlier minor versions. Future consumers need versioned fixtures and an agreed migration and retirement policy. Format compatibility does not imply native Windows or macOS support.
 

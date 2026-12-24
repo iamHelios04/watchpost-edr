@@ -18,18 +18,22 @@ type Sensor interface {
 	Run(context.Context, Output, Reporter) error
 }
 
+const HealthClockMonotonic = "linux.clock_monotonic"
+
 type Health struct {
-	State      string          `json:"state"`
-	SessionID  string          `json:"session_id"`
-	Platform   string          `json:"platform,omitempty"`
-	Profiles   []string        `json:"profiles,omitempty"`
-	SampledAt  string          `json:"sampled_at,omitempty"`
-	Kernel     *KernelCounts   `json:"kernel,omitempty"`
-	Counts     *Counts         `json:"counts,omitempty"`
-	Reconciled bool            `json:"reconciled"`
-	Stage      string          `json:"stage,omitempty"`
-	ErrorClass string          `json:"error_class,omitempty"`
-	Latency    *LatencySummary `json:"latency,omitempty"`
+	State              string          `json:"state"`
+	SessionID          string          `json:"session_id"`
+	Platform           string          `json:"platform,omitempty"`
+	Profiles           []string        `json:"profiles,omitempty"`
+	HealthClock        string          `json:"health_clock,omitempty"`
+	SampledMonotonicNS string          `json:"sampled_monotonic_ns,omitempty"`
+	SampledAt          string          `json:"sampled_at,omitempty"`
+	Kernel             *KernelCounts   `json:"kernel,omitempty"`
+	Counts             *Counts         `json:"counts,omitempty"`
+	Reconciled         bool            `json:"reconciled"`
+	Stage              string          `json:"stage,omitempty"`
+	ErrorClass         string          `json:"error_class,omitempty"`
+	Latency            *LatencySummary `json:"latency,omitempty"`
 }
 
 type KernelCounts struct {

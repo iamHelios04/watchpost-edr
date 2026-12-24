@@ -77,7 +77,7 @@ func TestDurableReceiptCountsOnlySyncedRecords(t *testing.T) {
 			script := "#!/bin/sh\n" +
 				"printf '%s\\n' '{\"state\":\"running\",\"session_id\":\"" + session + "\"}' >&2\n" +
 				"printf '%s\\n' '" + strings.TrimSuffix(string(line), "\n") + "'\n" +
-				"printf '%s\\n' '{\"state\":\"running\",\"session_id\":\"" + session + "\",\"sampled_at\":\"2026-12-15T12:00:00Z\",\"kernel\":{}}' >&2\n" +
+				"printf '%s\\n' '{\"state\":\"running\",\"session_id\":\"" + session + "\",\"sampled_at\":\"'\"$(date -u +%FT%T.%NZ)\"'\",\"kernel\":{}}' >&2\n" +
 				"printf '%s\\n' '{\"state\":\"stopped\",\"session_id\":\"" + session + "\",\"reconciled\":true,\"counts\":{\"written\":1}}' >&2\n"
 			path := filepath.Join(t.TempDir(), "sensor")
 			if err := os.WriteFile(path, []byte(script), 0500); err != nil {
@@ -130,36 +130,23 @@ func TestDurableReceiptCountsOnlySyncedRecords(t *testing.T) {
 	}
 }
 
-func TestPauseRecoveryRequiresDelayedDeadlineAndFreshHealth(t *testing.T) {
+func TestPauseRecoveryRequiresDelayedDeadlineOrScheduleEvidence(t *testing.T) {
 	for _, tc := range []struct {
-		overrun time.Duration
-		want    bool
+		overrun         time.Duration
+		witnessed, want bool
 	}{
-		{0, false},
-		{minimumPauseOverrun - time.Nanosecond, false},
-		{minimumPauseOverrun, true},
-		{12 * time.Second, true},
-		{maximumPauseOverrun, true},
-		{maximumPauseOverrun + time.Nanosecond, false},
+		{-time.Millisecond, true, false},
+		{0, false, false},
+		{0, true, true},
+		{minimumPauseOverrun - time.Nanosecond, false, false},
+		{minimumPauseOverrun - time.Nanosecond, true, true},
+		{minimumPauseOverrun, false, true},
+		{12 * time.Second, false, true},
+		{maximumPauseOverrun, false, true},
+		{maximumPauseOverrun + time.Nanosecond, true, false},
 	} {
-		if got := recoverablePause(tc.overrun); got != tc.want {
-			t.Errorf("overrun %s: got %v, want %v", tc.overrun, got, tc.want)
-		}
-	}
-	resume := time.Date(2026, 12, 17, 6, 32, 30, 0, time.UTC)
-	now := resume.Add(time.Second)
-	for _, tc := range []struct {
-		sample string
-		want   bool
-	}{
-		{"invalid", false},
-		{resume.Add(-time.Nanosecond).Format(time.RFC3339Nano), false},
-		{resume.Format(time.RFC3339Nano), true},
-		{now.Format(time.RFC3339Nano), true},
-		{now.Add(time.Nanosecond).Format(time.RFC3339Nano), false},
-	} {
-		if got := freshAfterPause(tc.sample, resume, now); got != tc.want {
-			t.Errorf("sample %s: got %v, want %v", tc.sample, got, tc.want)
+		if got := recoverablePause(tc.overrun, tc.witnessed); got != tc.want {
+			t.Errorf("overrun %s with witness %t: got %v, want %v", tc.overrun, tc.witnessed, got, tc.want)
 		}
 	}
 }

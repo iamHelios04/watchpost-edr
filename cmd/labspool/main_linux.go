@@ -44,7 +44,8 @@ func run(args []string) (err error) {
 	flags := flag.NewFlagSet("labspool", flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
 	historyEndpoint := flags.String("history-endpoint", "", "endpoint for private retained process history")
-	recovery := flags.String("recovery-dir", "", "empty private directory for authenticated recovery")
+	recovery := flags.String("recovery-dir", "", "private directory for authenticated recovery")
+	resumeRecovery := flags.Bool("resume-recovery", false, "verify an interrupted recovery destination before resuming")
 	dir := flags.String("directory", "", "existing private spool directory")
 	keyFD := flags.Int("key-fd", -1, "inherited pipe carrying 32 key bytes")
 	nextKeyFD := flags.Int("next-key-fd", -1, "inherited pipe carrying the replacement 32-byte key")
@@ -81,7 +82,7 @@ func run(args []string) (err error) {
 	if (*historyEndpoint != "") != historyQuery {
 		return errors.New("invalid history scope")
 	}
-	if (*recovery != "") != (command == "recover") {
+	if (*recovery != "") != (command == "recover") || *resumeRecovery && command != "recover" {
 		return errors.New("invalid recovery destination")
 	}
 	if command == "transition-issuer" {
@@ -241,7 +242,11 @@ func run(args []string) (err error) {
 	if command == "recover" {
 		ctx, stop := signal.NotifyContext(context.Background(), unix.SIGINT, unix.SIGTERM)
 		defer stop()
-		report, err := spool.Recover(ctx, *dir, *recovery, key[:], limits)
+		recoverTo := spool.Recover
+		if *resumeRecovery {
+			recoverTo = spool.ResumeRecovery
+		}
+		report, err := recoverTo(ctx, *dir, *recovery, key[:], limits)
 		return errors.Join(err, json.NewEncoder(os.Stderr).Encode(report))
 	}
 	if command == "rotate-key" {

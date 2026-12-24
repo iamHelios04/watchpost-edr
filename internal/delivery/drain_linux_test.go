@@ -221,3 +221,30 @@ func TestDrainDoesNotSendExpiredOrMismatchedBacklog(t *testing.T) {
 		})
 	}
 }
+
+// A valid group-prefix event must survive the shared decoder during append,
+// read and retirement. The wire bytes used for acknowledgment stay intact.
+func TestDrainRetiresGroupPrefixEvent(t *testing.T) {
+	line, err := os.ReadFile("../../schema/events/testdata/compat/group-prefix.ndjson")
+	if err != nil {
+		t.Fatal(err)
+	}
+	store := openTestSpool(t, 2)
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	drain := New(store, senderFunc(func(_ context.Context, out []byte) error {
+		if !bytes.Equal(line, out) {
+			t.Fatal("delivery changed audited group bytes")
+		}
+		cancel()
+		return nil
+	}), testEndpoint)
+	if err := drain.Append(line, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	receipt := drain.Run(ctx)
+	if receipt.Blocked != "" || receipt.Attempts != 1 || receipt.Accepted != 1 || receipt.Retired != 1 ||
+		receipt.RetiredByType["process.group_request"] != 1 || store.Usage().Records != 0 {
+		t.Fatalf("group event did not survive durable delivery: %+v", receipt)
+	}
+}

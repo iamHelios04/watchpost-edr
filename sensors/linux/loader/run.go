@@ -12,6 +12,7 @@ import (
 	"io"
 	"math/bits"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 
@@ -276,7 +277,7 @@ func (cfg Config) Run(ctx context.Context, output collector.Output, health colle
 			profiles = append(profiles, enabled.names...)
 		}
 	}
-	ready := Health{State: "running", SessionID: session, Platform: "linux/amd64", Profiles: profiles}
+	ready := Health{State: "running", SessionID: session, Platform: "linux/amd64", Profiles: profiles, HealthClock: collector.HealthClockMonotonic}
 	readyErr := health(ready)
 	var counts Counts
 	var latency *latencyStats
@@ -294,6 +295,11 @@ func (cfg Config) Run(ctx context.Context, output collector.Output, health colle
 			heartbeat = func() error {
 				h := ready
 				h.SampledAt = time.Now().UTC().Format(time.RFC3339Nano)
+				var instant unix.Timespec
+				if err := unix.ClockGettime(unix.CLOCK_MONOTONIC, &instant); err != nil {
+					return &StageError{"health_clock", err}
+				}
+				h.SampledMonotonicNS = strconv.FormatInt(instant.Nano(), 10)
 				countsCopy := counts
 				h.Counts = &countsCopy
 				kernel, err := snapshot(obj.Counters)

@@ -23,7 +23,7 @@ func ParseLine(line []byte) (Event, error) {
 	if err != nil || token != json.Delim('{') {
 		return e, errors.New("expected one JSON object")
 	}
-	if err := object(decoder, line, 1); err != nil {
+	if err := object(decoder, line, 1, envelopeObject); err != nil {
 		return e, err
 	}
 	if _, err := decoder.Token(); err != io.EOF {
@@ -38,7 +38,27 @@ func ParseLine(line []byte) (Event, error) {
 	return e, nil
 }
 
-func object(decoder *json.Decoder, line []byte, depth int) error {
+type wireObject uint8
+
+const (
+	ordinaryObject wireObject = iota
+	envelopeObject
+	evidenceObject
+	targetGroupsObject
+)
+
+func nestedWireObject(parent wireObject, key string) wireObject {
+	switch {
+	case parent == envelopeObject && key == "evidence":
+		return evidenceObject
+	case parent == evidenceObject && key == "target_groups":
+		return targetGroupsObject
+	default:
+		return ordinaryObject
+	}
+}
+
+func object(decoder *json.Decoder, line []byte, depth int, scope wireObject) error {
 	if depth > 8 {
 		return errors.New("JSON depth limit")
 	}
@@ -64,11 +84,17 @@ func object(decoder *json.Decoder, line []byte, depth int) error {
 		}
 		switch v := value.(type) {
 		case json.Delim:
-			if v != json.Delim('{') {
+			switch {
+			case v == json.Delim('{'):
+				if err := object(decoder, line, depth+1, nestedWireObject(scope, key)); err != nil {
+					return err
+				}
+			case v == json.Delim('[') && scope == targetGroupsObject && key == "initial_namespace_gid_prefix":
+				if err := groupPrefix(decoder); err != nil {
+					return err
+				}
+			default:
 				return errors.New("invalid JSON container")
-			}
-			if err := object(decoder, line, depth+1); err != nil {
-				return err
 			}
 		case string:
 			if !Text(v, 256) || !validSurrogates(line[start:decoder.InputOffset()]) {
@@ -86,6 +112,31 @@ func object(decoder *json.Decoder, line []byte, depth int) error {
 	}
 	if t, err := decoder.Token(); err != nil || t != json.Delim('}') {
 		return errors.New("incomplete JSON object")
+	}
+	return nil
+}
+
+// groupPrefix is the only list in the wire profile. Check its bounds before
+// allocating a typed slice during JSON unmarshal.
+func groupPrefix(decoder *json.Decoder) error {
+	for length := 0; decoder.More(); length++ {
+		if length == maxGroupPrefix {
+			return errors.New("group prefix exceeds element limit")
+		}
+		token, err := decoder.Token()
+		if err != nil {
+			return err
+		}
+		n, ok := token.(json.Number)
+		if !ok {
+			return errors.New("group prefix entries must be integers")
+		}
+		if _, err := strconv.ParseUint(n.String(), 10, 32); err != nil {
+			return errors.New("invalid group identifier")
+		}
+	}
+	if end, err := decoder.Token(); err != nil || end != json.Delim(']') {
+		return errors.New("incomplete group prefix")
 	}
 	return nil
 }

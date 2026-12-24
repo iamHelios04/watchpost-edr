@@ -82,3 +82,87 @@ func TestOfflineSalvage(t *testing.T) {
 		t.Fatal("recovery changed event or age")
 	}
 }
+
+func TestResumeRecoveryRequiresExactAuthenticatedSubset(t *testing.T) {
+	const first = "1f7d4b67-091d-4026-a4fc-d481230b45ae"
+	const second = "1f7d4b67-091d-4026-a4fc-d481230b45af"
+	original := fixture(t, first)
+	at := time.Now().Add(-time.Minute).Round(0)
+	limits := Limits{Records: 4, Bytes: 16384, Age: time.Hour}
+	var key [32]byte
+	openEmpty := func() (string, *Spool) {
+		t.Helper()
+		dir := t.TempDir()
+		if err := os.Chmod(dir, 0700); err != nil {
+			t.Fatal(err)
+		}
+		store, err := Open(dir, key[:], limits)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return dir, store
+	}
+	src, source := openEmpty()
+	if err := source.Append(original, at); err != nil {
+		t.Fatal(err)
+	}
+	if err := source.Append(fixture(t, second), at.Add(time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	stage := pendingPrefix + source.entries[second].name
+	if err := source.Close(); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		label string
+		line  []byte
+		stamp time.Time
+		pass  bool
+	}{
+		{"exact copy", original, at, true},
+		{"different age", original, at.Add(-time.Second), false},
+		{"different authenticated payload", bytes.Replace(original, []byte(`"pid":1`), []byte(`"pid":2`), 1), at, false},
+		{"unrelated event", fixture(t, "1f7d4b67-091d-4026-a4fc-d481230b45a0"), at, false},
+	} {
+		t.Run(tc.label, func(t *testing.T) {
+			dst, destination := openEmpty()
+			if err := destination.Append(tc.line, tc.stamp); err != nil {
+				t.Fatal(err)
+			}
+			if err := destination.Close(); err != nil {
+				t.Fatal(err)
+			}
+			stagePath := filepath.Join(dst, stage)
+			if err := os.WriteFile(stagePath, []byte("interrupted write"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := Recover(context.Background(), src, dst, key[:], limits); err == nil {
+				t.Fatal("ordinary recovery changed a nonempty destination")
+			}
+			r, err := ResumeRecovery(context.Background(), src, dst, key[:], limits)
+			if !tc.pass {
+				if err == nil || r.Complete || r.Copied != 0 {
+					t.Fatalf("unrelated destination received copies: %+v, %v", r, err)
+				}
+				entries, readErr := os.ReadDir(dst)
+				if readErr != nil || len(entries) != 2 {
+					t.Fatalf("refused destination changed: %v, %v", entries, readErr)
+				}
+				if _, err := os.Stat(stagePath); err != nil {
+					t.Fatal("staging evidence removed from refused destination", err)
+				}
+				return
+			}
+			if want := (Recovery{Scanned: 2, Copied: 1, AlreadyCopied: 1, Complete: true}); err != nil || r != want {
+				t.Fatalf("resume = %+v, %v, want %+v", r, err, want)
+			}
+			if _, err := os.Stat(stagePath); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("owned staging record was not cleared: %v", err)
+			}
+			retry, err := ResumeRecovery(context.Background(), src, dst, key[:], limits)
+			if want := (Recovery{Scanned: 2, AlreadyCopied: 2, Complete: true}); err != nil || retry != want {
+				t.Fatalf("repeat = %+v, %v, want %+v", retry, err, want)
+			}
+		})
+	}
+}

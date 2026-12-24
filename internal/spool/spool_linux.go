@@ -155,55 +155,72 @@ func lockDirectory(path string, key []byte, limits Limits, previous cipher.AEAD)
 }
 
 func (s *Spool) inventory() error {
-	files, err := s.dir.ReadDir(MaxRecords + 2)
-	if err != nil && !errors.Is(err, io.EOF) {
+	pending, err := s.scanInventory(context.Background())
+	if err != nil {
 		return err
 	}
+	return s.discardPendingStage(pending)
+}
+
+// scanInventory authenticates published records without changing the directory.
+func (s *Spool) scanInventory(ctx context.Context) (string, error) {
+	files, err := s.dir.ReadDir(MaxRecords + 2)
+	if err != nil && !errors.Is(err, io.EOF) {
+		return "", err
+	}
 	if len(files) > MaxRecords+1 {
-		return errors.New("spool inventory exceeds limit")
+		return "", errors.New("spool inventory exceeds limit")
 	}
 	pending := ""
 	for _, file := range files {
+		if err := ctx.Err(); err != nil {
+			return "", err
+		}
 		name := file.Name()
 		final := strings.TrimPrefix(name, pendingPrefix)
 		id, when, err := parseName(final)
 		if err != nil {
-			return err
+			return "", err
 		}
 		info, err := file.Info()
 		if err != nil {
-			return err
+			return "", err
 		}
 		if !privateFile(info) || info.Size() > maxEncrypted {
-			return errors.New("unexpected spool entry")
+			return "", errors.New("unexpected spool entry")
 		}
 		if final != name {
 			if pending != "" {
-				return errors.New("multiple incomplete spool writes")
+				return "", errors.New("multiple incomplete spool writes")
 			}
 			pending = name
 			continue
 		}
 		if _, duplicate := s.entries[id]; duplicate || info.Size() < int64(s.sealer.Overhead()) {
-			return errors.New("corrupt spool inventory")
+			return "", errors.New("corrupt spool inventory")
 		}
 		e := entry{name: name, size: info.Size(), when: when}
 		if _, err := s.read(id, e); err != nil {
-			return err
+			return "", err
 		}
 		s.entries[id] = e
 		heap.Push(&s.order, id)
 		s.used += e.size
 	}
-	if pending != "" {
-		if err := s.root.Remove(pending); err != nil {
-			return err
-		}
-		if err := s.dir.Sync(); err != nil {
-			return err
-		}
-		s.Recovered++
+	return pending, nil
+}
+
+func (s *Spool) discardPendingStage(name string) error {
+	if name == "" {
+		return nil
 	}
+	if err := s.root.Remove(name); err != nil {
+		return err
+	}
+	if err := s.dir.Sync(); err != nil {
+		return err
+	}
+	s.Recovered++
 	return nil
 }
 

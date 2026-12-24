@@ -4,6 +4,8 @@ import "math"
 
 const EvidenceVersion = "0.18"
 
+const maxGroupPrefix = 4
+
 type Evidence struct {
 	Observation    string        `json:"observation,omitempty"`
 	File           *FileActivity `json:"file,omitempty"`
@@ -71,7 +73,7 @@ func (e Event) validEvidence() bool {
 		return r != nil && r.TargetPID > 0 && r.TargetPID <= math.MaxInt32 && r.TargetPID != e.Process.PID && r.Requested > 0 && r.Requested <= math.MaxInt32
 	case "process.group_request":
 		g := x.Groups
-		return g != nil && g.Count != nil && *g.Count <= 65536 && g.IDs != nil && len(g.IDs) == int(min(*g.Count, 4)) && g.Truncated == (*g.Count > 4)
+		return g != nil && g.Count != nil && *g.Count <= 65536 && g.IDs != nil && len(g.IDs) == int(min(*g.Count, maxGroupPrefix)) && g.Truncated == (*g.Count > maxGroupPrefix)
 	case "network.tcp_transfer":
 		t := x.TCP
 		return t != nil && (t.Family == "ipv4" || t.Family == "ipv6") && t.Bytes > 0 && t.Bytes <= math.MaxInt32 && (t.Cookie == "" || positiveDecimal(t.Cookie))

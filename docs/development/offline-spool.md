@@ -62,3 +62,7 @@ Use a fresh pipe for each command. The first query follows at most 64 observed a
 ### 2026-12-22 • Service follow-up
 
 The live sender uses HeadEvent and AckExact. Retirement compares authenticated local bytes to the sent line while holding the store lock. The optional timeline query correlates exact entity keys across sessions while preserving gaps. See [storage recovery](linux-service-followup.md#offline-recovery).
+
+### Resuming an interrupted offline recovery
+
+Add `-resume-recovery` before `recover` to retry into the same private destination. The source and destination stay locked throughout. Every existing destination record must authenticate and match an eligible source record by ID, original timestamp and exact event bytes. The destination stays unchanged if this check fails. The receipt reports verified existing records as `already_copied` and new writes as `copied`. An accepted resume can discard one incomplete destination staging file. Regular recovery still requires an empty destination.

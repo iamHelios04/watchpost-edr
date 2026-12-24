@@ -261,22 +261,32 @@ func once(ctx context.Context, executable *os.File, endpoint string, duration ti
 	startupTimeout := 4 * time.Second
 	heartbeatDeadline := time.Now().Add(startupTimeout)
 	timer := time.NewTimer(startupTimeout)
-	arm := func(d time.Duration) {
-		heartbeatDeadline = time.Now().Add(d)
-		timer.Reset(d)
+	armAt := func(deadline time.Time) {
+		heartbeatDeadline = deadline
+		timer.Reset(time.Until(deadline))
 	}
+	arm := func(d time.Duration) { armAt(time.Now().Add(d)) }
 	defer timer.Stop()
 	var session string
 	var terminal *collector.Health
 	stop := ctx.Done()
 	stopping := false
-	var resumeAt time.Time
+	var samples heartbeatSamples
+	var witness *schedulingWitness
+	if durable != nil && durable.pauseRecovery {
+		var stopWitness func()
+		witness, stopWitness = watchScheduling()
+		defer stopWitness()
+	}
 	recoverPause := func(now time.Time) bool {
-		if durable == nil || !durable.pauseRecovery || session == "" || stopping || terminal != nil ||
-			!resumeAt.IsZero() || !recoverablePause(now.Sub(heartbeatDeadline)) {
+		overrun := now.Sub(heartbeatDeadline)
+		if witness == nil || session == "" || stopping || terminal != nil ||
+			!samples.resumedWall.IsZero() || !recoverablePause(overrun, witness.overlaps(heartbeatDeadline, now)) {
 			return false
 		}
-		resumeAt = now
+		if err := samples.resume(now, heartbeatMonotonicNS); err != nil {
+			return false
+		}
 		healthGaps++
 		arm(heartbeatTimeout)
 		return true
@@ -287,7 +297,7 @@ func once(ctx context.Context, executable *os.File, endpoint string, duration ti
 		}
 		expired = &HeartbeatExpiry{At: now.UTC().Format(time.RFC3339Nano), Trigger: trigger,
 			DeadlineOverrunMS:   max(0, now.Sub(heartbeatDeadline).Milliseconds()),
-			AwaitingFreshSample: !resumeAt.IsZero(),
+			AwaitingFreshSample: !samples.resumedWall.IsZero(),
 		}
 		if began := writeSince.Load(); began != nil {
 			elapsed := max(0, now.Sub(*began).Milliseconds())
@@ -308,11 +318,12 @@ func once(ctx context.Context, executable *os.File, endpoint string, duration ti
 			if recoverPause(now) {
 				continue
 			}
-			cancel()
 			if stopping {
+				cancel()
 				return result, errors.New("collector shutdown timed out")
 			}
 			recordExpiry("timer", now)
+			cancel()
 			return result, errHeartbeatMissing
 		case err := <-failed:
 			return result, err
@@ -366,6 +377,11 @@ func once(ctx context.Context, executable *os.File, endpoint string, duration ti
 					cancel()
 					return result, errors.New("collector readiness profile mismatch")
 				}
+				if h.HealthClock != "" && h.HealthClock != collector.HealthClockMonotonic ||
+					h.SampledAt != "" || h.SampledMonotonicNS != "" {
+					return result, errors.New("invalid readiness health clock")
+				}
+				samples.clock = h.HealthClock
 				session = h.SessionID
 				ready <- session
 				if !stopping {
@@ -396,11 +412,12 @@ func once(ctx context.Context, executable *os.File, endpoint string, duration ti
 					recordExpiry("late_sample", now)
 					return result, errHeartbeatMissing
 				}
-				if !resumeAt.IsZero() {
-					if !freshAfterPause(h.SampledAt, resumeAt, now) {
-						continue
-					}
-					resumeAt = time.Time{}
+				remaining, err := samples.remaining(h, now, heartbeatMonotonicNS)
+				if err != nil {
+					return result, err
+				}
+				if remaining == 0 {
+					continue
 				}
 				result.Heartbeats++
 				if !stopping {
@@ -416,7 +433,7 @@ func once(ctx context.Context, executable *os.File, endpoint string, duration ti
 							return result, err
 						}
 					}
-					arm(heartbeatTimeout)
+					armAt(now.Add(remaining))
 				}
 			case "stopped", "degraded":
 				if h.State == "degraded" && (durable == nil || h.Kernel == nil || h.Counts == nil || h.Kernel.ReservationFailures == 0 && h.Kernel.Discarded == 0 && h.Counts.Invalid == 0) {
@@ -443,13 +460,9 @@ func once(ctx context.Context, executable *os.File, endpoint string, duration ti
 
 var errHeartbeatMissing = errors.New("collector heartbeat missing")
 
-func recoverablePause(overrun time.Duration) bool {
-	return overrun >= minimumPauseOverrun && overrun <= maximumPauseOverrun
-}
-
-func freshAfterPause(sample string, resumeAt, now time.Time) bool {
-	at, err := time.Parse(time.RFC3339Nano, sample)
-	return err == nil && !at.Before(resumeAt) && !at.After(now)
+func recoverablePause(overrun time.Duration, witnessed bool) bool {
+	return overrun >= 0 && overrun <= maximumPauseOverrun &&
+		(overrun >= minimumPauseOverrun || witnessed)
 }
 
 func observe(ctx context.Context, pipe io.Reader, endpoint string, ready <-chan string, durable *durableSession, writeSince *atomic.Pointer[time.Time]) (result observed) {
