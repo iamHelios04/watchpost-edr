@@ -1,5 +1,15 @@
 # Linux Layer 1 completion audit
 
+## 2026-12-24 • Native regression and continuity attempt
+
+The accepted estimate stays at **70.00% (14.00/20)**. For commit `5c87d48`, local `make test build-lab` passed, including Go tests, vet and all three builds. The transferred binaries passed SHA-256 verification in the disposable Ubuntu VirtualBox guest on kernel 6.8.0-155-generic. The scoped context regression matched the UTS inode and reconciled 78 submissions with zero kernel discards and zero reservation failures. The optional TCP flow verifier and independent checks of all new namespace fields are still pending.
+
+The first delivery attempt had an incorrect artifact directory layout. The stage was corrected and its temporary account and empty directories were removed. The short mixed run then missed the startup heartbeat and exited before its workload. The independent guest sampler measured gaps of up to 3.555 seconds in that run.
+
+The standalone continuity run started at 06:53:57 UTC. At 07:35:40 UTC, systemd reported a 25-second watchdog timeout, the guest kernel reported CPU 2 stuck for 52 seconds, and the independent sampler observed a 54.765-second gap. The workload logged 8,693 completed launches before it detected a changed service invocation. The replacement found 9,306 pending records occupying 8,159,905 ciphertext bytes. The receiver stayed offline, with zero durable acknowledgments and zero retirements. The fixture exited 1 at 07:35:47 UTC and removed its temporary service. Backlog survival across the restart was observed. Complete capture and replay remain unverified.
+
+Correlate the guest failure with the matching VirtualBox log and host sleep, scheduling, and storage events around 07:35:40 UTC. The guest timestamps do not establish what triggered the stall on the host. Keep the existing watchdog and continuity criteria. Once the guest is stable, run the short mixed replay before retrying the 36,000-launch outage and catch-up. Sudden power interruption remains an independent VM-host exercise. [Guest procedure](linux-virtualbox-acceptance.md#manual-virtualbox-power-loss-exercise)
+
 ## 2026-12-24 • Build-only implementation
 
 **The accepted score remains 70.00% (14.00/20).** This increment has no new acceptance test results. Clang BPF generation, offline one-job compilation, and diff whitespace review completed locally. Unit, guest, security regression and performance exercises were deferred. The VM was not contacted and no sensors were attached.

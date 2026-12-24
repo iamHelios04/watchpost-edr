@@ -1,5 +1,9 @@
 # Project status • 2026-12-24
 
+## 2026-12-24 • Native regression and continuity attempt
+
+Local Go tests, vet, one-job builds, and the Ubuntu 6.8.0-155-generic scoped namespace regression passed for `5c87d48`. The two-hour outage trial ended after about 42 minutes and at least 8,693 controlled launches. A guest CPU stalled for 52 seconds and systemd restarted the test service on its 25-second watchdog. The replacement found 9,306 published records. The run ended before replay. The accepted score remains 70%. [Evidence and next gate](docs/development/linux-layer1-completion-audit.md#2026-12-24--native-regression-and-continuity-attempt)
+
 ## 2026-12-24 • Scoped flow, namespace and durability implementation
 
 Linux Layer 1 adds opt-in active-open TCP state correlation and additional namespace identities in schema 0.19. The durable service can select TCP flow, module lifecycle, and UTS/network namespace creation profiles. Replay now requires a completed spool directory sync after any uncertain rename or removal. Retry delays are randomized within the existing bounded exponential schedule.
