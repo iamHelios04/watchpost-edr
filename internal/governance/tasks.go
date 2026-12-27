@@ -3,12 +3,10 @@
 package governance
 
 import (
-	"bytes"
 	"cmp"
 	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"net/netip"
 	"slices"
@@ -76,6 +74,7 @@ type Observation struct {
 }
 
 type Report struct {
+	Proof        *Proof               `json:"managed_proof,omitempty"`
 	Version      string               `json:"version"`
 	Snapshot     behavior.Description `json:"snapshot"`
 	Session      string               `json:"session_id"`
@@ -98,16 +97,14 @@ func parse(raw, key, signature []byte) (Declaration, error) {
 		!ed25519.Verify(ed25519.PublicKey(key), raw, signature) {
 		return d, errors.New("invalid task declaration signature or size")
 	}
-	if err := json.Unmarshal(raw, &d); err != nil {
-		return d, errors.New("invalid task declaration encoding")
+	if err := canonicalJSON(raw, &d); err != nil {
+		return d, err
 	}
-	canonical, err := json.Marshal(d)
-	var compact bytes.Buffer
-	if err != nil || json.Compact(&compact, raw) != nil || !bytes.Equal(canonical, compact.Bytes()) {
-		return d, errors.New("task declaration is not in canonical field order and encoding")
-	}
+	return d, validate(d)
+}
+func validate(d Declaration) error {
 	if d.Version != Version || !events.ValidUUID(d.Session) || len(d.Tasks) == 0 || len(d.Tasks) > 64 {
-		return d, errors.New("invalid task declaration version, session or task count")
+		return errors.New("invalid task declaration version, session or task count")
 	}
 	seen := make(map[string]bool, len(d.Tasks))
 	for _, task := range d.Tasks {
@@ -116,25 +113,25 @@ func parse(raw, key, signature []byte) (Declaration, error) {
 			err != nil || len(entity) != 32 || hex.EncodeToString(entity) != task.Entity ||
 			task.Start == 0 || task.Start >= task.End ||
 			len(task.Files) > 64 || len(task.Peers) > 64 {
-			return d, errors.New("invalid task identity, window or policy size")
+			return errors.New("invalid task identity, window or policy size")
 		}
 		seen[task.ID] = true
 		for _, f := range task.Files {
 			inode, err := strconv.ParseUint(f.Inode, 10, 64)
 			if err != nil || inode == 0 || strconv.FormatUint(inode, 10) != f.Inode ||
 				f.Major > 4095 || f.Minor > 1048575 || access(f.Access) == 0 {
-				return d, errors.New("invalid file policy")
+				return errors.New("invalid file policy")
 			}
 		}
 		for _, p := range task.Peers {
 			ip, err := netip.ParseAddr(p.Address)
 			if err != nil || ip.Zone() != "" || ip.String() != p.Address ||
 				p.Port == 0 || ip.Is4() && p.Scope != 0 {
-				return d, errors.New("invalid network policy")
+				return errors.New("invalid network policy")
 			}
 		}
 	}
-	return d, nil
+	return nil
 }
 
 func access(mode string) uint8 {
@@ -182,15 +179,23 @@ func Evaluate(tenant, endpoint string, lines [][]byte, raw, key, signature []byt
 	if d.Tenant != tenant || d.Endpoint != endpoint {
 		return Report{}, errors.New("task declaration scope differs from requested partition")
 	}
-	dataset, err := behavior.Parse(tenant, endpoint, lines)
+	snap, err := snapshot(tenant, endpoint, lines)
 	if err != nil {
 		return Report{}, err
 	}
-	snap := dataset.Describe()
 	if d.Snapshot != snap.Digest {
 		return Report{}, errors.New("task declaration does not cover this exact snapshot")
 	}
-	r := Report{Version: Version, Snapshot: snap, Session: d.Session, Manifest: sha(raw), Signer: sha(key),
+	return evaluate(d, snap, lines, sha(raw), sha(key))
+}
+
+func snapshot(tenant, endpoint string, lines [][]byte) (behavior.Description, error) {
+	dataset, err := behavior.Parse(tenant, endpoint, lines)
+	return dataset.Describe(), err
+}
+
+func evaluate(d Declaration, snap behavior.Description, lines [][]byte, manifest, signer string) (Report, error) {
+	r := Report{Version: Version, Snapshot: snap, Session: d.Session, Manifest: manifest, Signer: signer,
 		Continuity: "unknown", Tasks: make([]Window, 0, len(d.Tasks)), Observations: []Observation{}}
 	for _, task := range d.Tasks {
 		r.Tasks = append(r.Tasks, Window{task.ID, task.PID, task.Entity, task.Start, task.End})

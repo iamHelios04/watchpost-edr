@@ -32,6 +32,10 @@ type accessRecord struct {
 	Finding      string `json:"finding_id,omitempty"`
 	Purpose      string `json:"purpose,omitempty"`
 	Declaration  string `json:"declaration_sha256,omitempty"`
+	Registry     string `json:"registry_sha256,omitempty"`
+	Approval     string `json:"approval_sha256,omitempty"`
+	Signer       string `json:"runtime_signer_sha256,omitempty"`
+	Approver     string `json:"approver_sha256,omitempty"`
 	Format       string `json:"format"`
 	Snapshot     string `json:"snapshot_sha256,omitempty"`
 	Baseline     string `json:"baseline_sha256,omitempty"`

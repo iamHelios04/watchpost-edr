@@ -1,5 +1,9 @@
 # Project status • 2026-12-27
 
+## 2026-12-27 • Layer 7 independent approval and native worker attribution
+
+Added separate task approval and supervisor signatures, scoped key validity and revocation, a Linux supervisor adapter and lifecycle-verified reports. A bounded native lab exercise captured 35 Python worker records and 13 Codex version-query records. It verified actual read and write verdicts in the Python control, incomplete lifetime rejection, altered approval and duplicate launch rejection, both key revocations, reconciled shutdown and BPF cleanup. Go tests, vet, builds, receiver and governance race checks and the Layer 6 and 7 loopback exercises passed. Real interactive approvals, live monitoring and centrally enforced trust remain pending. [Reproduction and limitations](docs/development/layer7-governance.md#independent-approval-and-launch-review)
+
 ## 2026-12-27 • Layer 7 offline task governance
 
 The offline Linux evaluator verifies signed runtime task declarations against an exact authenticated snapshot. It correlates process lifetime and session windows, applies exact file-access and network-peer scope checks, and exports evidence references with a private audit receipt. An encrypted loopback fixture verified out-of-scope file access, an in-scope peer, overlap abstention, PID reuse, missing identity, the end boundary and failure of altered, cross-tenant and wrong-snapshot declarations. Go regression tests, vet, builds, receiver race tests and the Layer 6 and 7 loopback tests passed. Native launcher integration, centrally managed trust and live controls remain open. [Task contract and verification](docs/development/layer7-governance.md)

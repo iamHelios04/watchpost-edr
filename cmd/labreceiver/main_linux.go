@@ -299,12 +299,15 @@ func run() error {
 	finding := flag.String("open-finding", "", "open a reproduced finding from the selected detection or behavior scope")
 	format := flag.String("case-format", "html", "investigation export format")
 	audit := flag.String("investigation-audit", "", "dedicated private audit directory")
+	taskTrust := flag.String("task-trust", "", "operator-provisioned scoped runtime and approval registry")
+	taskApproval := flag.String("task-approval", "", "signed independent task scope")
+	taskApprovalSig := flag.String("task-approval-signature", "", "detached task approval signature")
 	taskTenant := flag.String("task-tenant", "", "evaluate a signed task declaration against an encrypted snapshot")
 	taskDeclaration := flag.String("task-declaration", "", "signed Layer 7 task declaration JSON")
 	taskSignature := flag.String("task-signature", "", "detached binary Ed25519 task signature")
 	taskAuthority := flag.String("task-authority", "", "operator-pinned Ed25519 public key in PEM")
 	flag.Parse()
-	if *taskTenant != "" || *taskDeclaration != "" || *taskSignature != "" || *taskAuthority != "" {
+	if *taskTrust != "" || *taskApproval != "" || *taskApprovalSig != "" || *taskTenant != "" || *taskDeclaration != "" || *taskSignature != "" || *taskAuthority != "" {
 		if flag.NArg() != 0 || *verifyOnly || *bindings != "" || *clientIP != "" || *pinText != "" ||
 			*ca != "" || *cert != "" || *key != "" || *listen != "127.0.0.1:8443" ||
 			*behaviorTenant != "" || *detectTenant != "" || *finding != "" || *format != "html" ||
@@ -313,7 +316,7 @@ func run() error {
 		}
 		return (taskOptions{
 			root: *state, key: *storageKey, tenant: *taskTenant, endpoint: *endpoint,
-			declaration: *taskDeclaration, signature: *taskSignature, authority: *taskAuthority, audit: *audit,
+			trust: *taskTrust, approval: *taskApproval, approvalSig: *taskApprovalSig, declaration: *taskDeclaration, signature: *taskSignature, authority: *taskAuthority, audit: *audit,
 		}).evaluate(os.Stdout)
 	}
 	if *finding == "" && (*audit != "" || *format != "html") {

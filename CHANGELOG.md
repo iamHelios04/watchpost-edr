@@ -2,6 +2,7 @@
 
 ## Unreleased • 2026-12-27
 
+- Added separate runtime and approval signers, supervised Linux worker receipts, lifecycle evidence checks and managed task review counts.
 - Added offline Layer 7 review of signed task windows with file and connect scope verdicts, explicit attribution uncertainty and audited JSON exports.
 
 ## Unreleased • 2026-12-26
