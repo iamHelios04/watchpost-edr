@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Watchpost · Linux activity</title>
+    <link rel="stylesheet" href="/screen.css" />
+    <script src="/screen.js" defer></script>
+  </head>
+  <body>
+    <header>
+      <strong><span>◉</span> Watchpost</strong><a id="back" href="/" hidden>Back to console</a>
+      <div><span id="sync"></span> <span role="status" id="state">Connecting</span></div>
+    </header>
+    <main>
+      <div class="split hero">
+        <div>
+          <h1>Live VM activity</h1>
+          <small>Linux eBPF · Audit only</small><small id="endpoint"></small>
+        </div>
+        <div id="session"></div>
+      </div>
+      <div class="cards">
+        <div><small>Events received</small><b id="total">—</b></div>
+        <div><small>Written in session</small><b id="count">—</b></div>
+        <div><small>Session failures</small><b id="fail">—</b></div>
+        <div><small>Last sample · UTC</small><b id="stamp">—</b></div>
+      </div>
+      <div class="split filters">
+        <nav aria-label="Event filter">
+          <button value="all" aria-pressed="true">All events</button
+          ><button value="process.exec">Executions</button><button value="process.">Processes</button
+          ><button value="file.">Files</button><button value="network.">Network</button
+          ><button value="tests">Verified tests</button>
+        </nav>
+        <input
+          id="search"
+          type="search"
+          placeholder="Search PID, path, user, IP…"
+          aria-label="Search records"
+          maxlength="120"
+        />
+      </div>
+      <div class="layout">
+        <section>
+          <div class="split">
+            <h2 id="label">Live logs</h2>
+            <small id="shown"></small>
+          </div>
+          <div class="scroller">
+            <table>
+              <thead>
+                <tr>
+                  <th>UTC</th>
+                  <th>Event</th>
+                  <th>Process / PID</th>
+                  <th>User</th>
+                  <th>Outcome</th>
+                </tr>
+              </thead>
+              <tbody id="rows"></tbody>
+            </table>
+          </div>
+          <p id="empty" hidden>No matching observations in this view.</p>
+          <p id="note"></p>
+        </section>
+        <section id="details">
+          <div class="split">
+            <h2>Event details</h2>
+            <button id="follow" hidden>Follow newest</button>
+          </div>
+          <article id="evidence">Waiting for a record…</article>
+        </section>
+      </div>
+      <p class="scope">
+        Select a row to inspect it. Process events cover the VM. Files and TCP connections cover the
+        isolated test workload only. Executable filenames come from the exec tracepoint. Arguments are
+        shown only for verified test commands. File contents, file paths and general command lines are
+        excluded. Sessions last 120 seconds with short gaps between them.
+      </p>
+    </main>
+  </body>
+</html>

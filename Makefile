@@ -43,6 +43,7 @@ build-receiver:
 
 .PHONY: test-console
 test-console: build-receiver
+	python3 -B tests/integration/live_view.py
 	python3 -B tests/integration/layer8_console.py
 	python3 -B tests/integration/layer7_relay.py
 

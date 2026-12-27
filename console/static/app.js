@@ -578,6 +578,11 @@ async function load() {
       return b;
     }),
   );
+  if (data.live_endpoint) {
+    const live = button("Live logs", () => location.assign("/activity"));
+    live.prepend(icon("Endpoints"));
+    $("nav").children[2].after(live);
+  }
   const overview = view === "Overview";
   $("#metrics").replaceChildren();
   $("#overview-panels").hidden = !overview;

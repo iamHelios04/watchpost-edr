@@ -15,6 +15,7 @@ from pathlib import Path
 
 from layer3_snapshot import ROOT, certificate
 from layer6_case import run as case_fixture
+from live_view import example
 
 sys.path.insert(0, str(ROOT))
 from console.server import Server, inventory
@@ -116,6 +117,31 @@ def check_browser(origin, credentials, secret, screenshot, support, expect_stale
             helper.locator("#refresh").click()
             expect(helper.locator("#signin")).to_be_visible()
             helper.close()
+            page.get_by_role("button", name="Live logs").click()
+            expect(page.locator("#total")).to_have_text("9")
+            expect(page.locator("#rows tr")).to_have_count(9)
+            assert not page.locator("#rows img").count()
+            page.get_by_role("button", name="Verified tests").click()
+            expect(page.locator("#rows tr")).to_have_count(7)
+            page.get_by_role("button", name="Executions").click()
+            page.locator("#search").fill("/usr/bin/uname")
+            expect(page.locator("#rows tr")).to_have_count(1)
+            page.locator("#rows button").first.click()
+            expect(page.locator("#evidence")).to_contain_text("/usr/bin/uname -r")
+            expect(page.locator("#evidence")).to_contain_text("test-parent")
+            page.locator("#search").fill("")
+            if screenshot:
+                page.set_viewport_size({"width": 1420, "height": 950})
+                page.get_by_role("button", name="Verified tests").click()
+                page.locator("#rows button").nth(1).click()
+                page.screenshot(path=str(screenshot.with_name("activity.png")), full_page=True)
+                page.set_viewport_size({"width": 390, "height": 844})
+            page.get_by_role("button", name="Files").click()
+            expect(page.locator("#evidence")).to_contain_text("70707")
+            page.get_by_role("button", name="Network").click()
+            expect(page.locator("#evidence")).to_contain_text("127.0.0.1")
+            assert page.evaluate("document.documentElement.scrollWidth<=innerWidth")
+            page.locator("#back").click()
             page.locator("#logout").click()
             page.locator("#signin").wait_for()
             assert not errors, errors
@@ -334,6 +360,13 @@ def run(d, browser, screenshot, heartbeat):
             api("Outside", "support", {"name": "Support", "minutes": 15, "reason": "case-3"}, 400)
             api("Mira", "support", {"name": "Support", "minutes": 15, "reason": "case-3"})
             api("Support", "login", {"password": secret})
+            api("Mira", "live", code=403)
+            host.live = example(tenant, endpoint)
+            for name in ("Lee", "Outside", "Support", "linux-lab-01"):
+                api(name, "live", code=403)
+            assert api("Mira", "live")["total"] == 9
+            assert len(api("Kai", "live")["examples"]) == 7
+            assert "live_endpoint" not in api("Outside", "dashboard")
             grant = api("Support", "dashboard")
             assert grant["endpoints"] and not grant["items"] and "summary" not in grant
             api("Support", "record?id=" + key, code=403)

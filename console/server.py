@@ -40,6 +40,24 @@ from .store import (
 )
 
 STATIC = Path(__file__).parent / "static"
+LIVE_ASSETS = {
+    "/activity": ("index.html", "text/html"),
+    "/screen.css": ("screen.css", "text/css"),
+    "/screen.js": ("screen.js", "text/javascript"),
+}
+
+
+def accessible_stream(db, user, stream):
+    if stream is None or user["role"] not in ("analyst", "admin") or user["tenant"] != stream.tenant:
+        return False
+    return db.execute(
+        """SELECT 1 FROM identities i
+           WHERE i.enabled=1 AND i.role='relay' AND i.tenant=? AND i.endpoint=?
+           AND NOT EXISTS (SELECT 1 FROM decommissioned d
+           WHERE d.tenant=i.tenant AND d.endpoint=i.endpoint)""",
+        (stream.tenant, stream.endpoint),
+    ).fetchone() is not None
+
 ASSETS = {
     "/": ("index.html", "text/html"),
     "/app.js": ("app.js", "text/javascript"),
@@ -52,6 +70,7 @@ class Server(ThreadingMixIn, HTTPServer):
 
     def __init__(self, directory, port, cert, key, ca, provider=None):
         self.provider = provider
+        self.live = None
         self.directory = directory
         self.context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
         self.context.minimum_version = ssl.TLSVersion.TLSv1_3
@@ -515,7 +534,20 @@ class Handler(BaseHTTPRequestHandler):
                         params.get("q", [""])[0][:100],
                         params.get("kind", ["Overview"])[0],
                     )
+                if accessible_stream(db, user, self.server.live):
+                    result["live_endpoint"] = self.server.live.endpoint
                 result.update(actor=actor, role=user["role"], tenant=tenant, expires=expiry)
+            elif route in LIVE_ASSETS or route == "/api/live":
+                stream = self.server.live
+                if not accessible_stream(db, user, stream):
+                    raise PermissionError
+                if route in LIVE_ASSETS:
+                    if route == "/activity":
+                        audit(db, tenant, actor, "opened live activity", stream.endpoint)
+                        db.commit()
+                    file, kind = LIVE_ASSETS[route]
+                    return self.reply(200, (STATIC / "activity" / file).read_bytes(), kind)
+                result = stream.snapshot(params.get("cursor", [None])[0])
             elif user["role"] == "support":
                 raise PermissionError
             elif route == "/api/record" and user["role"] != "viewer":

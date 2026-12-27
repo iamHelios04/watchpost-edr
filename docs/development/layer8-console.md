@@ -1,5 +1,7 @@
 # Layer 8 private security console
 
+An optional [live Linux activity feed](linux-live-view.md) adds detailed process, file and network observations to a separate authenticated view. The standard console does not start a sensor.
+
 The console is a separate Python 3.12 process with a local SQLite database. It reuses the Linux receiver's case exports and the Layer 7 mutual TLS relay contract. It leaves the Go endpoint and receiver on their existing privilege and storage boundaries. Browser assets are local. The lab binds only to 127.0.0.1 and uses TLS 1.3. Run under a dedicated unprivileged account with a private, encrypted volume.
 
 See [console operations](layer8-operations.md) for identity federation, certificate rotation, temporary support, scoped release delivery, audit forwarding, retention and recovery.

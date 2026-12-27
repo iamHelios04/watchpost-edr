@@ -1,5 +1,11 @@
 # Project status • 2026-12-27
 
+## 2026-12-27 • Detailed private Linux activity
+
+The original minimal viewer completed 30 bounded sessions with 981 process executions. On the authorized Ubuntu 24.04.5 VirtualBox guest running 6.8.0-155-generic, the first detailed launch was rejected at configuration because the queue exceeded its 64-entry bound. Correcting the queue preserved the limit. The next short run reconciled 192 rows with a nonblocking connection result. A blocking loopback test reconciled 188 rows, comprising 10 process creations, 8 executions, 12 exits, 83 opens, 72 reads, 2 writes and one successful TCP connect. The controlled checks matched three executable names, UID/GID, parent lifetime identities, timing, file inode and loopback peer. The final reusable supervisor includes subsequent readiness and shutdown fixes. Revalidation on the VM is pending because SSH became unreachable.
+
+Added the [private activity view](docs/development/linux-live-view.md) with session-bound ancestry, scoped file and socket details, explicit gaps, search and separate verified test observations. Eight focused tests passed, including the viewer process, mutual TLS health receipts, private socket cleanup, redaction and bounded storage. Chromium checked authenticated navigation, mobile layout, escaping, search and evidence. Other tenants, support, viewers and relays were denied. The console, identity, release, rollback and recovery fixtures passed. These checks do not close full pipeline, durability, power-loss or production acceptance gates.
+
 ## 2026-12-27 • Temporary Linux VM process view
 
 Verified the Ubuntu 24.04.5 VirtualBox guest on kernel 6.8.0-155-generic over pinned SSH. The minimal agent built from 2743a68 matched the guest SHA-256, eeb859792c2fd015dcf7f55816513c8b11749ab2c53415ecc7f8d49666f620af. The guest refused execution on its noexec runtime mount. Kept that protection and used a temporary root-owned executable under the local library directory. A transient non-root service cleared loader capabilities before readiness. Its eight-second probe matched the witness PID, reconciled five execs and exited inactive.

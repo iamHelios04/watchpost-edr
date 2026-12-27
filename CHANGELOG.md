@@ -2,6 +2,8 @@
 
 ## Unreleased • 2026-12-27
 
+- Added a tenant-scoped Live logs view for bounded Linux lab sessions with verified test command labels, process ancestry, scoped file and TCP details, and explicit connection state.
+
 - Redesigned the Watchpost console with a dark theme, selectable activity windows, collector health breakdown and mobile activity rows.
 
 - Added exact hourly console activity counts, collector sample status and evidence metadata to the management dashboard.

@@ -1,5 +1,7 @@
 # Known limitations
 
+The [live activity viewer](docs/development/linux-live-view.md) is a bounded, single-guest diagnostic view. Its recent rows are volatile and sessions have gaps. It does not reconstruct missing command lines, paths or ancestry. Native browser validation against the final reusable supervisor, persistent operation, privacy review and production fleet acceptance remain open.
+
 The schema 0.19 TCP profile covers only observed active opens and subsequent `tcp_set_state` transitions for their tracked socket. Passive opens, activity before attachment, and transitions outside this function remain outside that scope. Tracking stops at detach and may lack a terminal event. The optional 2,048-entry map is bounded and map update failures count as discarded observations. Expanded namespace context observes the incoming nsproxy at switch entry. User namespace, active PID namespace, and independent coverage of all clone transitions remain open. Runtime evidence for these changes is pending.
 
 

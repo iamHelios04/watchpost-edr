@@ -1,5 +1,7 @@
 # Verification plan
 
+For live activity run `python3 -B tests/integration/live_view.py` and `python3 -B tests/integration/layer8_console.py --browser`. Check the private socket lifecycle, failed readiness, scoped role denial, mismatched totals, event retention, escaping and process correlation. In the approved guest, verify the workload inode, loopback peer, executable, parent and time interval independently. Repeat across a session boundary and confirm cleanup.
+
 Layer 6 requires positive rule and model case exports, unchanged source ciphertext, evidence digest and link checks, audit write protection, PID reuse isolation, ancestry ambiguity and incomplete coverage controls. [Investigation walkthrough](docs/development/layer6-investigation.md#reproduce-the-walkthrough)
 
 Layer 4 requires verified snapshot separation, reproducible findings, poisoning and drift controls, abstention and a labeled holdout comparison. [Behavior evaluation](docs/development/layer4-behavior.md)
