@@ -1,6 +1,6 @@
 # HELIOS architecture
 
-**Layer 1 Linux laboratory implementation.** One private repository and one endpoint contract across future native builds. The other product layers remain design targets.
+**Layer 1 Linux laboratory implementation.** One private repository and one endpoint contract across future native builds. Layer 2 adds lab ingestion. Layer 3 adds offline rule evaluation. Later layers remain design targets.
 
 ## Product boundaries
 
@@ -18,6 +18,10 @@
 These are logical responsibilities. A layer need not become a separate service or a mandatory dependency of the next layer. Layer 8 authorizes administrative intent, Layer 2 authenticates delivery and Layer 1 checks scope, freshness and local capability before acting. Layer 3 can operate without Layers 4–7. Findings and derived evidence retain source IDs, processing version, tenant scope and uncertainty. Source observations never become instructions to the endpoint.
 
 Forensics spans these layers. Retain authorized original observations with integrity, provenance, collection gaps and access audit. Store derived links and AI conclusions separately. Chain of custody requires documented procedures and validation.
+
+## Detection path
+
+On an offline registry snapshot, the receiver opens one tenant and endpoint partition, authenticates the source records and passes them to the portable detection package. Correlation uses stable process identities and session-scoped monotonic time. The output retains rule versions, triage priority, capture uncertainty and event references. [Layer 3 operating guide](docs/development/layer3-detection.md)
 
 ## Endpoint path
 

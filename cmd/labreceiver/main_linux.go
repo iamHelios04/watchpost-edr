@@ -282,6 +282,7 @@ func (r *receiver) publish(fd int, name string, line []byte) error {
 
 func run() error {
 	listen := flag.String("listen", "127.0.0.1:8443", "loopback or explicit private IPv4 listen address")
+	detectTenant := flag.String("detect-tenant", "", "evaluate Layer 3 rules on one encrypted offline tenant/endpoint partition")
 	verifyOnly := flag.Bool("verify-store", false, "authenticate a stopped encrypted store without opening a listener")
 	clientIP := flag.String("allow-client-ip", "", "single private IPv4 peer required when listening on the LAN")
 	state := flag.String("state", "", "existing receiver state directory")
@@ -293,6 +294,13 @@ func run() error {
 	cert := flag.String("cert", "", "server certificate in PEM format")
 	key := flag.String("key", "", "server private key in PEM format")
 	flag.Parse()
+	if *detectTenant != "" {
+		if flag.NArg() != 0 || *verifyOnly || *bindings != "" || *clientIP != "" || *pinText != "" ||
+			*ca != "" || *cert != "" || *key != "" || *listen != "127.0.0.1:8443" {
+			return errors.New("detection accepts only state, storage key, tenant and endpoint")
+		}
+		return analyzeStore(*state, *storageKey, *detectTenant, *endpoint, os.Stdout)
+	}
 	host, _, err := net.SplitHostPort(*listen)
 	ip, parseErr := netip.ParseAddr(host)
 	if err != nil || parseErr != nil || ip.Zone() != "" || flag.NArg() != 0 {

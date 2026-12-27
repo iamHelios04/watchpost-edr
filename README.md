@@ -1,10 +1,10 @@
 # Watchpost EDR
 
-**Linux endpoint monitoring · Layer 1 · Private development repository**
+**Linux endpoint monitoring, ingestion and detection · Private development repository**
 
 Watchpost EDR records security-relevant activity on a Linux computer. It can show when a program started, which process launched it, and, with the right sensors enabled, which files and network connections it used. When delivery is interrupted, the durable service can keep encrypted records on the computer and retry later.
 
-EDR stands for **Endpoint Detection and Response**. This repository implements the **endpoint collection** part of that system. The agent observes activity without blocking it. A local test receiver exercises delivery. Central ingestion, threat detection and response are future work.
+EDR stands for **Endpoint Detection and Response**. The Linux agent observes activity without blocking it. The [Layer 2 receiver](docs/development/layer2-private-lan.md) can store authenticated events from a lab VM. The [Layer 3 detection engine](docs/development/layer3-detection.md) scans encrypted endpoint snapshots and reports five versioned rules with links through source event IDs.
 
 [How it works](#how-it-works) · [Event example](#reading-an-event) · [Sensor coverage](#what-the-agent-observes) · [Offline delivery](#offline-delivery) · [Build](#build-locally) · [Test evidence](#what-has-been-verified) · [Repository guide](#repository-guide)
 
@@ -26,7 +26,7 @@ flowchart TD
     F --> I["Durable service · supervisor checks scope and identity"]
     I --> J["Encrypted queue on disk"]
     J --> K["Optional sender"]
-    K --> L["Test receiver on the same machine"]
+    K --> L["Authenticated lab receiver"]
 ```
 
 1. **Observe.** Small C programs run at selected Linux kernel hooks using eBPF. The default sensor observes successful program execution. The agent uses existing Linux kernel facilities without installing a custom kernel module.
@@ -111,7 +111,7 @@ For exact event names, fields and version rules, see the [event contract](docs/a
 
 ## Offline delivery
 
-The **spool** is an encrypted queue of events waiting for delivery. The standard durable service stores events locally. An explicitly configured lab sender can deliver them to an HTTPS receiver on the same machine.
+The **spool** is an encrypted queue of events waiting for delivery. The standard durable service stores events locally. An explicitly configured lab sender can deliver them over HTTPS to a loopback or authorized private LAN receiver.
 
 **When does it send?** Each successful append wakes the sender. One worker reads the oldest pending event and sends it as soon as it can. It can send a single event even when the queue is almost empty. While it waits for a reply, the collector can keep saving new events.
 
@@ -210,7 +210,7 @@ Before a native run, review [host prerequisites](COMPATIBILITY.md), [lab safety 
 - **Collection scope.** The default execution profile excludes names, filenames, parent details and credentials. The sensor excludes command-line arguments and environment contents. Treat optional process details and network metadata as private telemetry.
 - **Service privileges.** The [durable systemd unit](packaging/lab/helios-durable@.service) runs as `helios-sensor` with a bounded capability set. It requires the collector to drop capabilities after attachment. The standard unit restricts sockets to the local UNIX family. The delivery experiment uses a separately configured lab setup.
 - **Local protection.** The spool uses authenticated AES-GCM encryption. The service receives its key through systemd credentials. Recovery requires the corresponding key. Keep keys, raw events and generated lab state outside Git.
-- **Trust and releases.** The lab supports signed configuration, signed upgrade and rollback, and mutual TLS for loopback delivery. Local certificate issuance, renewal and revocation exercises use operator-controlled trust. Fleet enrollment and remote ingestion require future infrastructure.
+- **Trust and releases.** The lab supports signed configuration, signed upgrade and rollback, and mutual TLS for loopback delivery. Local certificate issuance, renewal and revocation exercises use operator-controlled trust. The private LAN profile supports pinned delivery. Automated fleet enrollment remains open.
 - **Health.** Check capture, spool pressure and delivery separately. A watchdog restart can restore collection while leaving an earlier interval uncertain. The latest recovery code reports that uncertainty separately from current health.
 
 Review the [threat model](THREAT_MODEL.md), [trust workflow](docs/development/lab-trust.md) and [service controls](docs/adr/0009-linux-service-controls.md) for the assumptions behind these safeguards.

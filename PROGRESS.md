@@ -1,5 +1,9 @@
 # Project status • 2026-12-26
 
+## 2026-12-26 • Layer 3 offline detection
+
+Implemented five versioned Linux detection rules over an authenticated tenant and endpoint snapshot. Full Go tests, vet, the receiver build and race checks for detection and receiver packages passed. A loopback integration run accepted three submissions, retained two distinct events and reproduced both expected findings with the correct evidence. A 4,096-event benign fixture produced no findings. Production detection accuracy remains unmeasured. [Rules, usage and evaluation](docs/development/layer3-detection.md)
+
 ## 2026-12-26 • Layer 2 native replay and restore verification
 
 Added pinned manual LAN replay and offline encrypted-store verification. All Go tests, vet and four binaries passed. The Ubuntu VM replayed a synthetic record to the main server. Outage, wrong server fingerprint and cross-tenant event denial retained the local queue. A valid receipt retired the event. Receiver restart preserved the encrypted record and an exact retry did not duplicate it. The restored copy authenticated with the original key and rejected a different key. Temporary artifacts were removed. Unattended signed service delivery, retention, automated trust, independent health and sustained performance remain open. [Native evidence](docs/development/layer2-private-lan.md#native-lab-evidence--26-december-2026)

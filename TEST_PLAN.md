@@ -1,5 +1,8 @@
 # Verification plan
 
+Layer 3 checks and invocation are documented in the [offline detection evaluation](docs/development/layer3-detection.md#reproduce-the-lab-evaluation).
+
+
 [The current evidence record](docs/development/linux-exec-m1.md) identifies the artifact, host, scope, actual counts and open checks. Each case records expected and observed outcomes, error classes, duration and cleanup evidence. Retain sanitized summaries.
 
 ## M1 acceptance matrix
