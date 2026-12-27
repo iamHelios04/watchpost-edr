@@ -162,7 +162,7 @@ class Feed:
             ):
                 self.examples[kind] = row
 
-    def add(self, event):
+    def add(self, event, history=None):
         validate(event)
         if event["session_id"] != self.session:
             raise ValueError("wrong session")
@@ -222,6 +222,8 @@ class Feed:
             cursor = parent
         if parents:
             row["ancestors"] = parents
+        if history is not None:
+            history.append(event, row)
         if (
             lifetime
             and row["type"] in ("process.create", "process.exec")

@@ -5,6 +5,7 @@ import fcntl
 import os
 import signal
 import socketserver
+import sqlite3
 import ssl
 import stat
 import sys
@@ -13,11 +14,13 @@ import time
 from contextlib import ExitStack, closing
 from http.server import BaseHTTPRequestHandler
 from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
 
 from console.server import LIVE_ASSETS, STATIC, Server, inventory
 from console.store import SCHEMA, connect, digest, wire
 from tools.task_journal import Relay
 
+from .history import History
 from .stream import Stream
 
 
@@ -37,7 +40,20 @@ class PrivateView(BaseHTTPRequestHandler):
         ) not in ("same-origin", "none"):
             self.send_error(403)
             return
-        if self.path == "/events":
+        if self.path.startswith("/history?") and self.server.live.history is not None:
+            try:
+                params = parse_qs(urlsplit(self.path).query, max_num_fields=1)
+                body = wire(
+                    self.server.live.history.page(params.get("before", [None])[0])
+                )
+            except ValueError:
+                self.send_error(400)
+                return
+            except (sqlite3.Error, OSError):
+                self.send_error(503)
+                return
+            content = "application/json"
+        elif self.path == "/events":
             body = wire(self.server.live.snapshot())
             content = "application/json"
         elif self.path in ("/", "/screen.css", "/screen.js"):
@@ -95,6 +111,14 @@ def run(args, source):
             (relay_pin, stream.tenant, stream.endpoint),
         ).fetchone():
             raise PermissionError("expected the enrolled endpoint relay")
+        if args.history:
+            stream.history = resources.enter_context(
+                closing(
+                    History(
+                        args.history, args.history_key, stream.tenant, stream.endpoint
+                    )
+                )
+            )
         app = Server(args.state, args.port, args.cert, args.key, args.ca)
         listen(resources, app, stream)
         relay = Relay(
@@ -115,7 +139,19 @@ def run(args, source):
                 if r["id"] == stream.endpoint and r["retired"] is None
             )
 
-        stream.consume(source, acknowledge)
+        try:
+            stream.consume(source, acknowledge)
+        except Exception:
+            # Close the pipe immediately so the supervisor cannot block writing
+            # while operators inspect the last confirmed rows.
+            source.close()
+            print(
+                "Activity interrupted. Capture continuity unknown.",
+                file=sys.stderr,
+                flush=True,
+            )
+            time.sleep(args.linger)
+            raise
         print(
             "Completed",
             stream.completed,
@@ -142,9 +178,19 @@ def main():
         "--server-ca", type=Path, help="Server trust bundle if different from client CA"
     )
     parser.add_argument("--socket", type=Path)
+    parser.add_argument(
+        "--history", type=Path, help="Dedicated single-writer private directory"
+    )
+    parser.add_argument(
+        "--history-key",
+        type=Path,
+        help="Dedicated 32-byte owner-only key outside history directory",
+    )
     parser.add_argument("--sessions", type=int, default=30)
     parser.add_argument("--linger", type=int, default=0)
     args = parser.parse_args()
+    if bool(args.history) != bool(args.history_key):
+        parser.error("history and history key must be provided together")
     if os.geteuid() == 0 or not stat.S_ISFIFO(os.fstat(0).st_mode):
         parser.error("run unprivileged with a dedicated input pipe")
     if not 1 <= args.sessions <= 30 or not 0 <= args.linger <= 300:

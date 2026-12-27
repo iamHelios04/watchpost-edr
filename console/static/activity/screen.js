@@ -4,6 +4,41 @@ let data,
   selected,
   filter = "all",
   rendered;
+let historical,
+  paging = [],
+  revision = 0;
+async function loadHistory(before, nextPages) {
+  const token = ++revision;
+  $("older").disabled = $("newer").disabled = true;
+  $("range").textContent = "Loading…";
+  try {
+    const url = (inConsole ? "/api/live-history" : "/history") + "?before=" + (before ?? "");
+    const response = await fetch(url, { cache: "no-store", signal: AbortSignal.timeout(5000) });
+    if (token !== revision) return;
+    if (inConsole && [401, 403].includes(response.status)) {
+      document.body.replaceChildren();
+      location.replace("/");
+      return;
+    }
+    if (!response.ok) throw Error();
+    const result = await response.json();
+    if (token !== revision) return;
+    historical = result;
+    paging = nextPages;
+    $("range").textContent =
+      "Page " + (paging.length + 1) + " · " + data.retained.toLocaleString() + " stored";
+    reset();
+  } catch {
+    if (token === revision) $("range").textContent = "History unavailable. Select History to retry.";
+  } finally {
+    if (token === revision) {
+      $("older").disabled = !historical?.older;
+      $("newer").disabled = !paging.length;
+    }
+  }
+}
+$("older").onclick = () => loadHistory(historical.older, [...paging, historical.before]);
+$("newer").onclick = () => loadHistory(paging.at(-1), paging.slice(0, -1));
 function node(tag, text, cls) {
   const e = document.createElement(tag);
   if (text !== undefined) e.textContent = text;
@@ -105,18 +140,21 @@ function render() {
   if (!data) return;
   const test = filter === "tests";
   const search = $("search").value.trim().toLowerCase();
-  const records = (test ? data.examples : data.events).filter(
+  const history = filter === "history";
+  const records = (history ? (historical?.events ?? []) : test ? data.examples : data.events).filter(
     (e) =>
-      (filter === "all" || test || e.type.startsWith(filter)) &&
+      (filter === "all" || history || test || e.type.startsWith(filter)) &&
       (!search || JSON.stringify(e).toLowerCase().includes(search)),
   );
-  $("label").textContent = test ? "Verified test events" : "Live logs";
+  $("label").textContent = history ? "Encrypted history" : test ? "Verified test events" : "Live logs";
   $("shown").textContent = records.length + " matching";
-  $("note").textContent = test
-    ? "Pinned observations from one controlled VM run. Test commands are matched by timestamp, executable, PID and parent."
-    : "Latest 500 events in memory · " +
-      data.evicted.toLocaleString() +
-      " older rows removed. Refreshes every 2 seconds.";
+  $("note").textContent = history
+    ? "Search filters this page of up to 100 saved events. Select History again to see the newest records."
+    : test
+      ? "Pinned observations from one controlled VM run. Test commands are matched by timestamp, executable, PID and parent."
+      : "Latest 500 events in memory · " +
+        data.evicted.toLocaleString() +
+        " older rows removed. Refreshes every 2 seconds.";
   $("empty").hidden = records.length !== 0;
   const rows = records.map((e) => {
     const tr = node("tr");
@@ -148,7 +186,12 @@ $("follow").onclick = reset;
 $("search").oninput = reset;
 for (const b of document.querySelectorAll("nav button")) {
   b.onclick = () => {
+    ++revision;
     filter = b.value;
+    historical = null;
+    paging = [];
+    $("pages").hidden = filter !== "history";
+    if (filter === "history") loadHistory(null, []);
     for (const other of document.querySelectorAll("nav button"))
       other.setAttribute("aria-pressed", String(other === b));
     reset();
@@ -171,10 +214,23 @@ async function update() {
     if (!r.ok) throw Error();
     const incoming = await r.json();
     if (data && incoming.cursor.split("-")[0] !== data.cursor.split("-")[0]) {
-      selected = null;
+      if (data.state === "History only" || incoming.state === "History only") {
+        location.reload();
+        return;
+      }
+      ++revision;
+      historical = selected = null;
       $("follow").hidden = true;
+      if (filter === "history") $("range").textContent = "Source changed. Select History again.";
     }
     data = incoming.events ? incoming : { ...data, ...incoming };
+    $("history").hidden = data.retained == null;
+    if (data.state === "History only") {
+      document.querySelector("h1").textContent = "Saved VM activity";
+      document.querySelector(".cards small").textContent = "Events saved";
+      for (const tab of document.querySelectorAll("nav button")) tab.hidden = tab !== $("history");
+      if (filter !== "history") $("history").click();
+    }
     const h = data.health,
       age = h ? data.now - h.sampled : 0;
     const status =
@@ -188,10 +244,12 @@ async function update() {
     $("state").textContent = status;
     $("state").className = status === "Receiving" ? "good" : "warn";
     $("fail").textContent = h ? h.failures : "—";
-    $("total").textContent = data.total.toLocaleString();
+    $("total").textContent = (data.limit ? data.total : data.retained).toLocaleString();
     $("count").textContent = h ? h.written.toLocaleString() : "—";
     $("stamp").textContent = h ? timeOf(h.sampled * 1000).slice(0, 8) : "—";
-    $("session").textContent = "Session " + data.sessions + " of " + data.limit;
+    $("session").textContent = data.limit
+      ? "Session " + data.sessions + " of " + data.limit
+      : "Read-only history";
     $("endpoint").textContent = " · Endpoint " + data.endpoint;
     $("sync").textContent = "Checked " + timeOf(data.now * 1000).slice(0, 8) + " UTC";
     const key = data.cursor;
@@ -201,7 +259,8 @@ async function update() {
     }
   } catch {
     if (inConsole) {
-      data = selected = rendered = null;
+      ++revision;
+      data = historical = selected = rendered = null;
       $("rows").replaceChildren();
       $("evidence").replaceChildren();
       $("follow").hidden = true;

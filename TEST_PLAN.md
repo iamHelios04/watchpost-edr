@@ -1,5 +1,7 @@
 # Verification plan
 
+For encrypted activity history exercise exact replay, conflict rejection, wrong key and scope, tamper, unsafe permissions, low space, record limit, pagination under concurrent arrivals and read-only reopening. Confirm console access denial and verify that the History only screen has no live tabs or invented health. With a private guest feed compare retained counts and page boundaries against admitted rows. Exercise signed guest delivery and storage separately per the [guest acceptance procedure](docs/development/linux-virtualbox-acceptance.md).
+
 For live activity run `python3 -B tests/integration/live_view.py` and `python3 -B tests/integration/layer8_console.py --browser`. Check the private socket lifecycle, failed readiness, scoped role denial, mismatched totals, event retention, escaping and process correlation. In the approved guest, verify the workload inode, loopback peer, executable, parent and time interval independently. Repeat across a session boundary and confirm cleanup.
 
 Layer 6 requires positive rule and model case exports, unchanged source ciphertext, evidence digest and link checks, audit write protection, PID reuse isolation, ancestry ambiguity and incomplete coverage controls. [Investigation walkthrough](docs/development/layer6-investigation.md#reproduce-the-walkthrough)

@@ -1,5 +1,25 @@
 # Linux Layer 1 completion audit
 
+## 2026-12-27 • Guest delivery, crash recovery and continuity
+
+**70.00% accepted (14.00/20) remains unchanged.** Rebuilt the lab tools with one job as the development user. Verified SSH host key, disposable VirtualBox identity, sudo and transferred digests on Ubuntu 24.04.5, 6.8.0-155-generic. The following results supersede the missing runtime evidence for the specific paths exercised. Local aggregate evidence is in the private build directory `build/verification.g95KljWc`.
+
+| Milestones | Result | Observed evidence |
+| --- | --- | --- |
+| 1–5, 9, 14–16, 18–19 | Passed short mixed delivery | `mixed.log` recorded 25 controlled executions offline and 20 during recovery, 107 queued records and 194 unique records at the guest mTLS loopback receiver. One service invocation, 16 capability-free threads. All offline IDs delivered. Mixed counts included process create, exec and exit, file open, read and write, IPC pipe and socketpair, TCP connect and flow. |
+| 14–16, 18–19 | Passed controlled restart | `restart-replay.log` verified 32 encrypted records unchanged across interruption. The agent reported an uncertain tail. All 52 pre-reconnect IDs arrived, 75 unique records overall. Both delivery tests retried a lost receipt, denied a conflicting duplicate and reconciled the remaining on-disk IDs at stop (7 mixed, 3 restart). The fixture removed its temporary state after verification. |
+| 15 | Passed process termination and ENOSPC | `fs.log` recorded child termination after file sync, rename and directory sync. Non-root disk-full recovery passed on 256 KiB tmpfs and a 16 MiB ext4 loop image inside a private guest mount namespace. |
+| 14–16, 19 | Failed continuity diagnostic | `diagnostic.log` and `diagnostic.err` recorded 180 launches, 250 queued, a 20.887 s sample gap and a stop command exceeding 12 s. At 16:24:22 UTC the guest kernel reported a 21 s soft lockup on CPU 2. The concurrent live observer also stopped. Guest cleanup ran. The cause needs correlated host scheduling, power and VirtualBox logs. |
+
+No deadline was relaxed. A new two-hour 36,000-launch run needs stable scheduling. The [host power-loss exercise](linux-virtualbox-acceptance.md#manual-virtualbox-power-loss-exercise) remains pending. Neither process termination nor loopback replay establishes physical power-loss recovery or persistent fleet delivery. The separately encrypted live viewer adds no acceptance credit.
+
+| Artifact | SHA-256 |
+| --- | --- |
+| helios-agent | `eeb859792c2fd015dcf7f55816513c8b11749ab2c53415ecc7f8d49666f620af` |
+| helios-labspool | `e9c6166f2e168338fff1ac568b02279ac085024871082f21561821102b8f4a92` |
+| helios-labrelease | `3119e94931dcc070cba06b31cec2d0cbe906efa4932dc6e3963a12ad573ea2e2` |
+| spool.test | `73ef51ad9041a61948bf35a34c5836e7191844d4dbaa7ab3feb973d0f9e487ca` |
+
 ## 2026-12-24 • Restart recovery changes
 
 **70.00% accepted (14.00/20).** Offline compilation completed as the regular development user. The owner paused testing. The new code, service template and fixture have no runtime evidence. Earlier results apply to the builds listed with them.

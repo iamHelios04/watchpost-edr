@@ -537,7 +537,7 @@ class Handler(BaseHTTPRequestHandler):
                 if accessible_stream(db, user, self.server.live):
                     result["live_endpoint"] = self.server.live.endpoint
                 result.update(actor=actor, role=user["role"], tenant=tenant, expires=expiry)
-            elif route in LIVE_ASSETS or route == "/api/live":
+            elif route in LIVE_ASSETS or route in ("/api/live", "/api/live-history"):
                 stream = self.server.live
                 if not accessible_stream(db, user, stream):
                     raise PermissionError
@@ -547,7 +547,13 @@ class Handler(BaseHTTPRequestHandler):
                         db.commit()
                     file, kind = LIVE_ASSETS[route]
                     return self.reply(200, (STATIC / "activity" / file).read_bytes(), kind)
-                result = stream.snapshot(params.get("cursor", [None])[0])
+                if route == "/api/live-history":
+                    if stream.history is None:
+                        raise PermissionError
+                    result = stream.history.page(params.get("before", [None])[0])
+                    audit(db, tenant, actor, "read activity history", stream.endpoint)
+                else:
+                    result = stream.snapshot(params.get("cursor", [None])[0])
             elif user["role"] == "support":
                 raise PermissionError
             elif route == "/api/record" and user["role"] != "viewer":
@@ -626,6 +632,10 @@ def main():
     serve = commands.add_parser("serve")
     serve.add_argument("--standby", action="store_true")
     serve.add_argument("--oidc", type=Path)
+    serve.add_argument("--review-history", type=Path)
+    serve.add_argument("--history-key", type=Path)
+    serve.add_argument("--tenant")
+    serve.add_argument("--endpoint")
     bind = commands.add_parser("bind-sso")
     bind.add_argument("--cert", type=Path, required=True)
     bind.add_argument("--tenant", required=True)
@@ -721,7 +731,20 @@ def main():
         with (args.state / "leader.lock").open("a") as leader:
             fcntl.flock(leader, fcntl.LOCK_EX | (0 if args.standby else fcntl.LOCK_NB))
             with Server(args.state, args.port, args.cert, args.key, args.ca, provider) as server:
-                server.serve_forever()
+                options = (args.review_history, args.history_key, args.tenant, args.endpoint)
+                if not any(options):
+                    server.serve_forever()
+                    return
+                if not all(options):
+                    parser.error("history review requires directory, key, tenant and endpoint")
+                from tools.live_view.history import History
+                from tools.live_view.stream import Stream
+
+                with closing(History(*options, review=True)) as saved:
+                    server.live = Stream(args.tenant, args.endpoint, 0)
+                    server.live.history = saved
+                    server.live.finish("History only")
+                    server.serve_forever()
 
 
 if __name__ == "__main__":

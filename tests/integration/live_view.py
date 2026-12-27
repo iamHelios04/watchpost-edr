@@ -2,6 +2,7 @@
 
 import io
 import json
+import os
 import socket
 import ssl
 import subprocess
@@ -14,12 +15,14 @@ from datetime import UTC, datetime
 from http.client import HTTPResponse
 from pathlib import Path
 from unittest import TestCase, main
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from layer3_snapshot import certificate
 
 from console.store import SCHEMA, connect, digest, enroll
 from tools.live_view.feed import COMMANDS, LIMIT, Feed
+from tools.live_view.history import History
 from tools.live_view.stream import Stream
 
 SESSION = str(uuid.uuid4())
@@ -38,8 +41,9 @@ def event(pid=88, kind="process.exec", **detail):
     )
 
 
-def example(tenant, endpoint):
+def example(tenant, endpoint, history=None):
     live = Stream(tenant, endpoint, 1)
+    live.history = history
 
     def add(row):
         live.ingest({"event": row}, None)
@@ -123,6 +127,115 @@ class Checks(TestCase):
         self.feed.start(SESSION)
         self.tenant, self.endpoint = (str(uuid.uuid4()) for _ in range(2))
 
+    def test_history_recovery(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            d = root / "store"
+            d.mkdir(mode=0o700)
+            key = root / "storage.key"
+            key.write_bytes(os.urandom(32))
+            key.chmod(0o600)
+
+            def reopen():
+                return History(d, key, self.tenant, self.endpoint)
+
+            with closing(reopen()) as h:
+                original = event(name="private-sensor-name")
+                self.assertTrue(h.append(original, original))
+                self.assertFalse(h.append(original, original))
+                with self.assertRaises(ValueError):
+                    h.append(original | {"pid": 99}, original)
+                with (
+                    patch("tools.live_view.history.MAX_RECORDS", 1),
+                    self.assertRaises(OSError),
+                ):
+                    h.append(event(), {})
+                with (
+                    patch("tools.live_view.history.RESERVE", 2**63),
+                    self.assertRaises(OSError),
+                ):
+                    h.append(event(), {})
+                self.assertEqual(h.count, 1)
+                for n in range(101):
+                    h.append(event(pid=n + 1), {})
+                batch = h.page()
+                self.assertEqual(len(batch["events"]), 100)
+                h.append(event(pid=102), {})
+                self.assertEqual(h.page(batch["older"])["events"][-1], original)
+            self.assertNotIn(
+                b"private-sensor-name", (d / "activity.sqlite").read_bytes()
+            )
+            with closing(
+                History(d, key, self.tenant, self.endpoint, review=True)
+            ) as frozen:
+                self.assertEqual(frozen.page()["events"][0]["pid"], 102)
+                with self.assertRaises(PermissionError):
+                    frozen.append(event(), {})
+            with closing(reopen()) as h:
+                self.assertEqual(h.count, 103)
+                self.assertEqual(h.page()["events"][0]["pid"], 102)
+                h.db.execute(
+                    "UPDATE events SET body=zeroblob(length(body)) WHERE seq=103"
+                )
+                with self.assertRaises(OSError):
+                    h.page()
+            with self.assertRaises(OSError):
+                History(d, key, self.endpoint, self.tenant)
+            key.write_bytes(os.urandom(32))
+            with self.assertRaises(OSError):
+                reopen()
+            key.chmod(0o644)
+            with self.assertRaises(ValueError):
+                reopen()
+
+    def test_history_abrupt_exit(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            directory = root / "store"
+            directory.mkdir(mode=0o700)
+            key = root / "storage.key"
+            key.write_bytes(os.urandom(32))
+            key.chmod(0o600)
+            original = event(name="committed")
+            script = """
+import json, os, sys
+from pathlib import Path
+from tools.live_view.history import History
+
+store = History(Path(sys.argv[1]), Path(sys.argv[2]), sys.argv[3], sys.argv[4])
+store.append(json.load(sys.stdin), {})
+store.db.execute("BEGIN IMMEDIATE")
+store.db.execute("DELETE FROM events")
+os._exit(17)
+"""
+            child = subprocess.run(
+                [
+                    sys.executable,
+                    "-B",
+                    "-c",
+                    script,
+                    directory,
+                    key,
+                    self.tenant,
+                    self.endpoint,
+                ],
+                input=json.dumps(original).encode(),
+                check=False,
+                timeout=5,
+            )
+            self.assertEqual(child.returncode, 17)
+            with closing(
+                History(directory, key, self.tenant, self.endpoint)
+            ) as recovered:
+                self.assertEqual(recovered.page()["events"], [original])
+                with (
+                    patch("tools.live_view.history.MAX_RECORDS", 1),
+                    self.assertRaises(OSError),
+                ):
+                    self.feed.add(event(entity_id="b" * 64), recovered)
+                self.assertEqual(self.feed.total, 0)
+                self.assertFalse(self.feed.images)
+
     def test_privacy(self):
         for invalid in (
             {"argv": ["secret"]},
@@ -184,12 +297,14 @@ class Checks(TestCase):
                 db.commit()
             path = d / "view.sock"
 
-            def get(host="127.0.0.1:8787", site="same-origin", code=200):
+            def get(
+                host="127.0.0.1:8787", site="same-origin", code=200, route="/events"
+            ):
                 with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
                     sock.settimeout(3)
                     sock.connect(str(path))
                     sock.sendall(
-                        f"GET /events HTTP/1.1\r\nHost: {host}\r\nSec-Fetch-Site: {site}\r\n\r\n".encode()
+                        f"GET {route} HTTP/1.1\r\nHost: {host}\r\nSec-Fetch-Site: {site}\r\n\r\n".encode()
                     )
                     with HTTPResponse(sock) as reply:
                         reply.begin()
@@ -197,6 +312,11 @@ class Checks(TestCase):
                         if code == 200:
                             return json.loads(reply.read())
 
+            directory = d / "store"
+            directory.mkdir(mode=0o700)
+            history_key = d / "storage.key"
+            history_key.write_bytes(os.urandom(32))
+            history_key.chmod(0o600)
             args = [
                 sys.executable,
                 "-B",
@@ -224,6 +344,10 @@ class Checks(TestCase):
                 self.endpoint,
                 "--sessions",
                 "1",
+                "--history",
+                directory,
+                "--history-key",
+                history_key,
                 "--socket",
                 path,
             ]
@@ -273,6 +397,12 @@ class Checks(TestCase):
                         time.sleep(0.05)
                     self.assertEqual(row["health"]["written"], 1)
                     self.assertEqual(row["events"][0]["name"], "fixture")
+                    self.assertEqual(row["retained"], 1)
+                    self.assertEqual(
+                        get(route="/history?before=")["events"], row["events"]
+                    )
+                    get(route="/history?before=0", code=400)
+                    get(route="/history?before=", site="cross-site", code=403)
                     emit({"stopped": True, "reconciled": True, "rows": 1})
                     out, _ = proc.communicate(timeout=6)
                     self.assertEqual(proc.returncode, 0)

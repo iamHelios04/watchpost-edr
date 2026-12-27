@@ -34,8 +34,35 @@ ssh -T -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=7 \
     --port 9444 --sessions 1 --linger 60
 ```
 
-The launcher accepts 1–30 sessions, a dedicated input pipe and at most 300 seconds of post-run viewing. Health samples receive verified mutual TLS acknowledgments. The live process rows are volatile and separate from durable Layer 2 ingestion. The authenticated console exposes the feed only to the matching tenant's analysts and administrators while the endpoint is enrolled and active. Opening the page is audited.
+The launcher accepts 1–30 sessions, a dedicated input pipe and at most 300 seconds of post-run viewing. Health samples receive verified mutual TLS acknowledgments. Rows are volatile by default. Optional history is independent of durable Layer 2 ingestion. The authenticated console exposes the feed only to the matching tenant's analysts and administrators while the endpoint is enrolled and active. Opening the page is audited.
 
 An optional `--socket "$PRIVATE_DIR/view.sock"` starts a separate read-only owner view in a mode-0700 directory. This option delegates access to the local account and its SSH access. It does not use console roles or operator audit and must remain disabled for multi-user or production deployments. Forward only to loopback on a trusted single-user workstation. Do not expose it on the LAN. It accepts the exact HTTP host `127.0.0.1:8787`. Closing the tunnel ends that workstation's access.
 
 Check the final session count and reconciled exit on both ends, verify transient units have ended and remove only the staged guest artifact and its empty directory. Review missing rows, scope errors and interruptions before relying on any observations. A stopped service or an unreachable VM cannot attest to ongoing collection.
+
+## Encrypted history
+
+For a single authorized lab endpoint, add `--history "$HISTORY" --history-key "$HISTORY_KEY"` to the viewer command. Use a dedicated owner-only directory (0700) and a separate owner-only regular file (0600) containing 32 random bytes. Keep both outside the checkout. For a new deployment, set the two paths under trusted private parent directories and run the following once. Preserve the key for subsequent runs.
+
+```bash
+umask 077
+mkdir -m 700 -- "$HISTORY" &&
+python3 -I -B -c 'import os, sys
+with open(sys.argv[1], "xb") as f:
+    f.write(os.urandom(32))' "$HISTORY_KEY"
+```
+
+Each validated event is committed to SQLite with FULL synchronization before display. AES-256-GCM authenticates the encrypted body with the tenant, endpoint, event ID and sequence. Event IDs, order, lengths and database metadata remain visible. An exact retry retains one saved row. Conflicting content, storage errors or capacity exhaustion interrupt collection. The viewer keeps the last confirmed rows visible for the configured linger period. Check the supervisor exit and session counters. Earlier memory-only activity cannot be recovered.
+
+Use **History** to open the newest 100 records, then **Older** and **Newer** to navigate a stable set. Search applies to the current page. Select **History** again to include recent arrivals. Session examples matched later are not backfilled. One writer per directory, up to 50,000 events, a 65,536-page database limit, 16 KiB per serialized row and a 128 MiB pre-write free space check. Leave room for the rollback journal and other writers. No automatic pruning or whole-database rollback protection is provided. History is separate from the console state backup. Protect the key and database separately under the lab retention policy.
+
+After the viewer exits, reopen the history read-only with the same enrolled console state, tenant and endpoint. The console itself still writes session and audit records.
+
+```bash
+python3 -B -m console.server --state "$STATE" serve \
+  --cert "$SERVER_CERT" --key "$SERVER_KEY" --ca "$CLIENT_CA" \
+  --review-history "$HISTORY" --history-key "$HISTORY_KEY" \
+  --tenant "$TENANT" --endpoint "$ENDPOINT"
+```
+
+Sign in as a matching analyst or administrator and choose **Live logs**. **History only** identifies a saved session. Console page reads are audited. The optional private SSH socket also grants history access to its owner during a live run and bypasses console identity checks. Keep that socket disabled when per-operator authorization is required.

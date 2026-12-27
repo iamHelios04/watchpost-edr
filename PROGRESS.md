@@ -1,5 +1,11 @@
 # Project status • 2026-12-27
 
+## 2026-12-27 • Recovery checks and retained activity
+
+The [guest audit](docs/development/linux-layer1-completion-audit.md) records signed lab service replay, controlled restart, three spool crash boundaries and two disk-full passes. An independent diagnostic failed during a 21 s guest CPU soft lockup. Removed the verified guest test staging files. Correlate VirtualBox host logs with 16:24:22 UTC before another sustained run. Keep the original continuity and power-loss gates open.
+
+Added optional bounded [encrypted live history](docs/development/linux-live-view.md#encrypted-history) and read-only console review. The interrupted memory-only feed could not be recovered. A new private run at 16:25:42 UTC retained 1,289 observations by 16:30:51 with two sessions reconciled and a third in progress. Chromium checked the guest feed, seven matched examples, detail selection and older/newer pages. At 16:33:10 UTC an independent read-only reopen authenticated and validated all 1,311 distinct event IDs and bodies across 14 pages (394 exits, 382 creations, 377 executions, 83 opens, 72 reads, two writes and one connection). Ten focused tests including abrupt writer exit, Ruff and the console integration suite with Chromium passed, including tenant and role checks and reopening saved activity. The feed remains a scoped diagnostic with inter-session gaps.
+
 ## 2026-12-27 • Detailed private Linux activity
 
 The original minimal viewer completed 30 bounded sessions with 981 process executions. On the authorized Ubuntu 24.04.5 VirtualBox guest running 6.8.0-155-generic, the first detailed launch was rejected at configuration because the queue exceeded its 64-entry bound. Correcting the queue preserved the limit. The next short run reconciled 192 rows with a nonblocking connection result. A blocking loopback test reconciled 188 rows, comprising 10 process creations, 8 executions, 12 exits, 83 opens, 72 reads, 2 writes and one successful TCP connect. The controlled checks matched three executable names, UID/GID, parent lifetime identities, timing, file inode and loopback peer. The final reusable supervisor includes subsequent readiness and shutdown fixes.

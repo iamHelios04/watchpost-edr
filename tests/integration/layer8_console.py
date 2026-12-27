@@ -15,7 +15,7 @@ from pathlib import Path
 
 from layer3_snapshot import ROOT, certificate
 from layer6_case import run as case_fixture
-from live_view import example
+from live_view import History, Stream, example
 
 sys.path.insert(0, str(ROOT))
 from console.server import Server, inventory
@@ -33,7 +33,7 @@ from console.store import (
 from tools.task_journal import Journal, Relay
 
 
-def check_browser(origin, credentials, secret, screenshot, support, expect_stale):
+def check_browser(origin, credentials, secret, screenshot, support, expect_stale, review):
     from playwright.sync_api import expect, sync_playwright
 
     cert, key = credentials
@@ -141,6 +141,17 @@ def check_browser(origin, credentials, secret, screenshot, support, expect_stale
             page.get_by_role("button", name="Network").click()
             expect(page.locator("#evidence")).to_contain_text("127.0.0.1")
             assert page.evaluate("document.documentElement.scrollWidth<=innerWidth")
+            page.get_by_role("button", name="History", exact=True).click()
+            expect(page.locator("#rows tr")).to_have_count(9)
+            page.locator("#search").fill("uname")
+            expect(page.locator("#rows tr")).to_have_count(1)
+            review()
+            page.reload()
+            expect(page.locator("h1")).to_have_text("Saved VM activity")
+            expect(page.locator("#state")).to_have_text("History only")
+            expect(page.locator("#rows tr")).to_have_count(9)
+            expect(page.locator("nav button:visible")).to_have_count(1)
+            expect(page.locator("#count")).to_have_text("—")
             page.locator("#back").click()
             page.locator("#logout").click()
             page.locator("#signin").wait_for()
@@ -361,9 +372,18 @@ def run(d, browser, screenshot, heartbeat):
             api("Mira", "support", {"name": "Support", "minutes": 15, "reason": "case-3"})
             api("Support", "login", {"password": secret})
             api("Mira", "live", code=403)
-            host.live = example(tenant, endpoint)
+            history_dir = d / "activity"
+            history_dir.mkdir(mode=0o700)
+            history_key = d / "history.key"
+            history_key.write_bytes(os.urandom(32))
+            history_key.chmod(0o600)
+            history = History(history_dir, history_key, tenant, endpoint)
+            host.live = example(tenant, endpoint, history)
+            assert len(api("Mira", "live-history")["events"]) == 9
+            api("Mira", "live-history?before=-1", code=400)
             for name in ("Lee", "Outside", "Support", "linux-lab-01"):
                 api(name, "live", code=403)
+                api(name, "live-history", code=403)
             assert api("Mira", "live")["total"] == 9
             assert len(api("Kai", "live")["examples"]) == 7
             assert "live_endpoint" not in api("Outside", "dashboard")
@@ -437,9 +457,18 @@ def run(d, browser, screenshot, heartbeat):
             )
             recovery_checks(d, tenant, other)
             if browser:
-                check_browser(
-                    origin, clients["Mira"], secret, screenshot, clients["Support"], not heartbeat
-                )
+                with closing(History(history_dir, history_key, tenant, endpoint, review=True)) as saved:
+                    def review():
+                        host.live = Stream(tenant, endpoint, 0)
+                        host.live.history = saved
+                        host.live.finish("History only")
+                        history.close()
+
+                    check_browser(
+                        origin, clients["Mira"], secret, screenshot, clients["Support"], not heartbeat, review
+                    )
+            history.close()
+            host.live = None
             import time
 
             with closing(connect(d)) as db:

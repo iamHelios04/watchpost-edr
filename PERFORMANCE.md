@@ -1,5 +1,9 @@
 # Measurement protocol
 
+## 2026-12-27 • Short guest delivery sample
+
+On Ubuntu 24.04.5 in VirtualBox, the mixed loopback test accumulated 107 offline records (458,752 allocated bytes) in 6.39 s. Across 199 persisted samples, capture to disk sync had a median histogram upper bound of 33.555 ms, p95 upper bound of 134.218 ms and measured maximum of 185.521 ms. Append to sync peaked at 119.922 ms. Capture to reader peaked at 7.659 ms. Both clock error counters were zero. Independent guest sampling intervals peaked at 475 ms during mixed delivery and 449 ms during restart replay. A separate failed diagnostic had a 20.887 s scheduling gap. These short samples cannot establish sustained latency, explain the earlier outlier or size fleet storage. See the [audit](docs/development/linux-layer1-completion-audit.md).
+
 **Synthetic benchmark results appear below.** [Host capacity](docs/development/environment.md) records only a read-only inspection. The two 1.10 GHz cores share the workload with the collector and measurement tools.
 
 ## M1 measurement procedure

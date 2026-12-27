@@ -32,6 +32,7 @@
           ><button value="process.exec">Executions</button><button value="process.">Processes</button
           ><button value="file.">Files</button><button value="network.">Network</button
           ><button value="tests">Verified tests</button>
+          <button id="history" value="history" hidden>History</button>
         </nav>
         <input
           id="search"
@@ -46,6 +47,10 @@
           <div class="split">
             <h2 id="label">Live logs</h2>
             <small id="shown"></small>
+          </div>
+          <div id="pages" class="split" hidden>
+            <button id="newer">Newer</button><small id="range" role="status"></small
+            ><button id="older">Older</button>
           </div>
           <div class="scroller">
             <table>

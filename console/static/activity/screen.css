@@ -354,3 +354,11 @@ details small {
 .hero > div {
   min-width: 0;
 }
+
+[hidden] {
+  display: none !important;
+}
+button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}

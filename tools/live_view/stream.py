@@ -11,6 +11,7 @@ from .feed import Feed
 
 class Stream:
     def __init__(self, tenant, endpoint, limit=30):
+        self.history = None
         self.tenant = identifier(tenant)
         self.endpoint = identifier(endpoint)
         self.limit = limit
@@ -27,6 +28,7 @@ class Stream:
             return dict(
                 {} if cursor == revision else self._feed.snapshot(),
                 cursor=revision,
+                retained=self.history.count if self.history is not None else None,
                 state=self.state,
                 endpoint=self.endpoint,
                 now=time.time(),
@@ -43,6 +45,8 @@ class Stream:
     def ingest(self, frame, acknowledge):
         if not isinstance(frame, dict):
             raise TypeError("missing frame")
+        if "error" in frame:
+            raise ValueError("guest reported a collector error")
         if "event" in frame:
             if set(frame) != {"event"}:
                 raise ValueError("bad envelope")
@@ -50,7 +54,7 @@ class Stream:
             with self._lock:
                 if self.sessions == self.completed:
                     raise ValueError("event before readiness")
-                self._feed.add(row)
+                self._feed.add(row, self.history)
         elif "fixture" in frame:
             with self._lock:
                 if self.sessions == self.completed:
