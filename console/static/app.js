@@ -18,7 +18,17 @@ let view = "Overview",
   data,
   timer,
   expiry;
-const date = (seconds) => (seconds ? new Date(seconds * 1000).toLocaleString() : "No receipt");
+const date = (seconds, missing = "No receipt") =>
+  seconds == null ? missing : new Date(seconds * 1000).toLocaleString();
+const utc = new Intl.DateTimeFormat(undefined, {
+  timeZone: "UTC",
+  month: "short",
+  day: "numeric",
+  hour: "2-digit",
+  minute: "2-digit",
+  hourCycle: "h23",
+});
+const healthStates = ["Recent", "Recent with failures", "Stale", "No sample", "Clock ahead", "Retired"];
 const el = (tag, value, cls) => {
   const node = document.createElement(tag);
   if (value !== undefined) node.textContent = value;
@@ -27,7 +37,14 @@ const el = (tag, value, cls) => {
 };
 function button(label, action, cls) {
   const b = el("button", label, cls);
-  b.onclick = () => Promise.resolve(action()).catch(showError);
+  b.type = "button";
+  b.onclick = async () => {
+    try {
+      await action();
+    } catch (error) {
+      showError(error);
+    }
+  };
   return b;
 }
 function showError(error) {
@@ -68,8 +85,7 @@ async function api(route, body) {
     );
   return response.json();
 }
-function table(headers, rows) {
-  const host = $("#table");
+function table(headers, rows, host = $("#table")) {
   host.replaceChildren();
   if (!rows.length) {
     host.append(
@@ -79,7 +95,11 @@ function table(headers, rows) {
   }
   const grid = el("table");
   const header = grid.createTHead().insertRow();
-  headers.forEach((title) => header.append(el("th", title)));
+  headers.forEach((title) => {
+    const cell = el("th", title);
+    cell.scope = "col";
+    header.append(cell);
+  });
   const body = grid.createTBody();
   for (const values of rows) {
     const row = body.insertRow();
@@ -89,8 +109,16 @@ function table(headers, rows) {
   host.append(grid);
 }
 const pill = (value) => el("span", value, "pill " + value);
+function hourlyCounts() {
+  const first = Math.floor(data.now / 3600) - 23;
+  const counts = new Map(data.trend.map((row) => [row.hour, row]));
+  return Array.from(
+    { length: 24 },
+    (_, i) => counts.get(first + i) || { hour: first + i, events: 0, alerts: 0 },
+  );
+}
 function graph() {
-  if (!data || $("#chart").hidden) return;
+  if (!data || $("#overview-panels").hidden) return;
   const canvas = $("canvas"),
     w = canvas.clientWidth,
     h = canvas.clientHeight;
@@ -99,11 +127,7 @@ function graph() {
   canvas.height = h * ratio;
   const c = canvas.getContext("2d");
   c.scale(ratio, ratio);
-  const first = Math.floor(data.now / 3600) - 23;
-  const values = Array.from(
-    { length: 24 },
-    (_, i) => data.trend.find((v) => v.hour === first + i) || { events: 0, alerts: 0 },
-  );
+  const values = hourlyCounts();
   const max = Math.ceil(Math.max(1, ...values.map((v) => v.events)) / 4) * 4;
   const dx = (w - 75) / 24;
   c.font = "11px system-ui";
@@ -117,21 +141,73 @@ function graph() {
   }
   values.forEach((v, i) => {
     const x = 49 + i * dx;
-    for (const [field, color] of [
-      ["events", "#079889"],
-      ["alerts", "#e58b44"],
-    ]) {
-      const size = (v[field] * 148) / max;
-      c.fillStyle = color;
-      c.fillRect(x, 160 - size, dx * 0.72, size);
-    }
+    const flagged = (v.alerts * 148) / max;
+    const ordinary = ((v.events - v.alerts) * 148) / max;
+    c.fillStyle = "#b85321";
+    c.fillRect(x, 160 - flagged, dx * 0.72, flagged);
+    c.fillStyle = "#087e71";
+    c.fillRect(x, 160 - flagged - ordinary, dx * 0.72, ordinary);
     if (i % (w < 520 ? 6 : 3) === 0) {
       c.fillStyle = "#617184";
-      c.fillText(String((first + i) % 24).padStart(2, "0") + ":00", x, 182);
+      c.fillText(String(v.hour % 24).padStart(2, "0") + ":00", x, 182);
     }
   });
   c.fillStyle = "#617184";
   c.fillText("UTC", w - 38, 182);
+}
+function overviewPanels() {
+  const { active, high, investigating, governance } = data.summary;
+  const counts = new Map(healthStates.map((state) => [state, 0]));
+  for (const endpoint of data.endpoints)
+    counts.set(endpoint.health_status, counts.get(endpoint.health_status) + 1);
+  const recent = counts.get("Recent") + counts.get("Recent with failures");
+  const cards = [
+    ["Active alerts", active, investigating + " investigating", "Alerts"],
+    ["High-priority active", high, "Subset of active alerts", "Alerts"],
+    ["Tracked endpoints", data.endpoints.length, recent + " with recent samples", "Endpoints"],
+    ["AI governance records", governance, "All retained governance records", "AI governance"],
+  ];
+  for (const [name, count, detail, destination] of cards) {
+    const card = button(name, () => navigate(destination), "metric");
+    card.append(el("b", count.toLocaleString()), el("span", detail, "metric-detail"));
+    $("#metrics").append(card);
+  }
+  const hours = hourlyCounts();
+  const records = hours.reduce((total, hour) => total + hour.events, 0);
+  const alerts = hours.reduce((total, hour) => total + hour.alerts, 0);
+  $("#chart-totals").textContent =
+    records.toLocaleString() + " records · " + alerts.toLocaleString() + " flagged";
+  table(
+    ["UTC hour", "Other records", "Flagged", "Total"],
+    hours
+      .slice()
+      .reverse()
+      .map((hour) => [
+        utc.format(hour.hour * 3600 * 1000),
+        hour.events - hour.alerts,
+        hour.alerts,
+        hour.events,
+      ]),
+    $("#hourly-table"),
+  );
+  $("#health-counts").replaceChildren(
+    ...healthStates.map((state) => {
+      const row = el("div");
+      const label = el("dt");
+      label.append(healthPill(state));
+      row.append(label, el("dd", counts.get(state).toLocaleString()));
+      return row;
+    }),
+  );
+}
+function healthPill(status) {
+  const tone = {
+    Recent: "Healthy",
+    "Recent with failures": "Failed",
+    Stale: "Pending",
+    "Clock ahead": "Pending",
+  };
+  return el("span", status, "pill " + (tone[status] || ""));
 }
 function choose(values, selected, action) {
   const menu = el("select");
@@ -152,10 +228,25 @@ function choose(values, selected, action) {
   return menu;
 }
 async function openEvidence(item) {
+  const snapshot = data;
+  const selectedView = view;
   const result = await api("record?id=" + encodeURIComponent(item.id));
   const body = $("article"),
     doc = result.evidence;
-  body.replaceChildren(el("h2", item.title), el("p", "SHA-256 · " + result.sha256));
+  if (view !== selectedView || data?.actor !== snapshot.actor || data?.tenant !== snapshot.tenant)
+    return;
+  const fields = el("dl", undefined, "evidence-fields");
+  for (const [label, value] of [
+    ["Record type", item.kind],
+    ["Priority", item.priority || "Unflagged"],
+    ["Status", item.status],
+    ["Console receipt", date(item.created)],
+    ["Endpoint ID", item.endpoint],
+    ["Record ID", item.id],
+    ["Evidence SHA-256", result.sha256],
+  ])
+    fields.append(el("dt", label), el("dd", value));
+  body.replaceChildren(el("h2", item.title), fields);
   if (item.kind === "Investigation") {
     body.append(el("p", "Capture continuity · " + doc.capture_continuity));
     const ancestry = el("details");
@@ -371,30 +462,22 @@ async function load() {
       : tabs.slice(0, data.role === "admin" ? tabs.length : 6)
     ).map(([tab, icon]) => {
       const b = button(tab, () => navigate(tab), view === tab ? "active" : "");
-      b.prepend(el("b", icon));
+      const glyph = el("b", icon);
+      glyph.setAttribute("aria-hidden", "true");
+      b.prepend(glyph);
+      if (view === tab) b.setAttribute("aria-current", "page");
       return b;
     }),
   );
   const overview = view === "Overview";
   $("#metrics").replaceChildren();
-  if (overview) {
-    for (const [name, count] of [
-      ["Open alerts", data.summary.active],
-      ["High priority", data.summary.high],
-      ["Endpoints", data.endpoints.length],
-      ["AI observations", data.summary.governance],
-    ]) {
-      const box = el("div", name, "metric");
-      box.append(el("b", count.toLocaleString()));
-      $("#metrics").append(box);
-    }
-  }
-  $("#chart").hidden = !overview;
+  $("#overview-panels").hidden = !overview;
+  if (overview) overviewPanels();
   graph();
   $("#extra").className = "";
   $("#extra").replaceChildren();
   $("#label").textContent = overview
-    ? "Recent activity"
+    ? "Recent console records"
     : view === "Rollouts"
       ? "Linux release progress"
       : view === "Endpoints"
@@ -413,7 +496,11 @@ async function load() {
     view === "Audit log" ? page === 0 && more.length < 50 : special || data.total <= 30;
   $("#prev").disabled = !page;
   $("#next").disabled = view === "Audit log" ? more.length < 50 : (page + 1) * 30 >= data.total;
-  $("#page").textContent = "Page " + (page + 1);
+  const from = page * 30 + 1;
+  $("#page").textContent =
+    view === "Audit log"
+      ? "Page " + (page + 1)
+      : from + "–" + Math.min(from + 29, data.total) + " of " + data.total.toLocaleString();
   if (view === "Endpoints")
     table(
       [
@@ -421,26 +508,18 @@ async function load() {
         "Endpoint ID",
         "Last relay receipt",
         "Collector sample",
-        "Written",
-        "Failure counters",
-        "Sample age",
+        "Written in session",
+        "Failures in session",
+        "Sample status",
       ],
       data.endpoints.map((e) => [
         e.name,
         e.id,
         date(e.last_seen),
-        date(e.sampled),
-        e.written,
-        e.failures,
-        pill(
-          e.retired
-            ? "Retired"
-            : !e.sampled
-              ? "Unknown"
-              : data.now - e.sampled > 90
-                ? "Stale"
-                : "Recent",
-        ),
+        date(e.sampled, "No sample"),
+        e.written == null ? "—" : e.written.toLocaleString(),
+        e.failures == null ? "—" : e.failures.toLocaleString(),
+        healthPill(e.health_status),
       ]),
     );
   else if (view === "Operators")

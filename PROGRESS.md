@@ -1,5 +1,9 @@
 # Project status • 2026-12-27
 
+## 2026-12-27 • Layer 8 dashboard detail and accuracy
+
+The overview now reads a single tenant-scoped SQLite snapshot. It shows active and high-priority alerts, exact UTC hour counts for retained console records and the latest collector sample states. Evidence dialogs display record identity, receipt time and the content digest. Collector counters describe the reported session. The dashboard fixture checks the 90-second freshness boundary, future timestamps, reported failures, missing samples, retired endpoints, exact alert counts and responsive layout. The console operations suite and Chromium fixture passed. [Console guide](docs/development/layer8-console.md)
+
 ## 2026-12-27 • Layer 8 controlled Linux releases and recovery
 
 The [fleet workflow](docs/development/layer8-fleet.md) now coordinates canary installation, signed upgrades and signed rollback using pre-positioned Linux artifacts. Administrators can see wave status and pause, resume or cancel. Endpoint retirement closes console relay access while preserving history. Added per-tenant relay admission, OIDC HTTPS key rollover with optional authentication context, HEC destination binding and queue status, encrypted tenant transfer and private service templates.

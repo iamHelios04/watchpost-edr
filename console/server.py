@@ -91,19 +91,37 @@ def rows(db, sql, *args):
     return [dict(row) for row in db.execute(sql, args)]
 
 
-def inventory(db, tenant):
-    return rows(
+def inventory(db, tenant, now):
+    items = rows(
         db,
-        """SELECT e.id,e.name,e.last_seen,d.at AS retired,h.sampled/1000000 AS sampled,h.failures,h.written
+        """SELECT e.id,e.name,e.last_seen,d.at AS retired,h.sampled/1000000.0 AS sampled,h.failures,h.written
         FROM endpoints e LEFT JOIN health h ON e.tenant=h.tenant AND e.id=h.endpoint
         LEFT JOIN decommissioned d ON d.tenant=e.tenant AND d.endpoint=e.id
         WHERE e.tenant=? ORDER BY e.name LIMIT 512""",
         tenant,
     )
 
+    for item in items:
+        sample = item["sampled"]
+        if item["retired"] is not None:
+            status = "Retired"
+        elif sample is None:
+            status = "No sample"
+        elif sample > now:
+            status = "Clock ahead"
+        elif now - sample > 90:
+            status = "Stale"
+        elif item["failures"]:
+            status = "Recent with failures"
+        else:
+            status = "Recent"
+        item["health_status"] = status
+    return items
+
 
 def dashboard(db, user, page, search, kind):
     tenant = user["tenant"]
+    now = time.time()
     where = " FROM records WHERE tenant=?"
     params = [tenant]
     if kind == "Alerts":
@@ -129,20 +147,22 @@ def dashboard(db, user, page, search, kind):
     )
     summary = db.execute(
         """SELECT count(*) records,
-        count(*) FILTER (WHERE status IN ('Open','Investigating')) active,
-        count(*) FILTER (WHERE priority='high' AND status!='Resolved') high,
+        count(*) FILTER (WHERE priority!='' AND status IN ('Open','Investigating')) active,
+        count(*) FILTER (WHERE priority!='' AND status='Investigating') investigating,
+        count(*) FILTER (WHERE priority='high' AND status IN ('Open','Investigating')) high,
         count(*) FILTER (WHERE kind='AI governance') governance
         FROM records WHERE tenant=?""",
         (tenant,),
     ).fetchone()
-    endpoints = inventory(db, tenant)
+    endpoints = inventory(db, tenant, now)
     trend = rows(
         db,
         """SELECT created/3600 hour,count(*) events,
-        count(*) FILTER (WHERE priority!='') alerts FROM records WHERE tenant=? AND created>=?
-        GROUP BY hour""",
+        count(*) FILTER (WHERE priority!='') alerts FROM records WHERE tenant=? AND created BETWEEN ? AND ?
+        GROUP BY hour ORDER BY hour""",
         tenant,
-        (int(time.time()) // 3600 - 23) * 3600,
+        (int(now) // 3600 - 23) * 3600,
+        int(now),
     )
     return {
         "summary": dict(summary),
@@ -150,7 +170,7 @@ def dashboard(db, user, page, search, kind):
         "items": items,
         "total": total,
         "trend": trend,
-        "now": int(time.time()),
+        "now": int(now),
     }
 
 
@@ -479,13 +499,15 @@ class Handler(BaseHTTPRequestHandler):
                 if user["role"] == "support":
                     expiry = min(expiry, grant[0])
                     audit(db, tenant, actor, "support read", "endpoint health")
+                    now = time.time()
                     result = {
-                        "endpoints": inventory(db, tenant),
-                        "now": int(time.time()),
+                        "endpoints": inventory(db, tenant, now),
+                        "now": int(now),
                         "items": [],
                         "total": 0,
                     }
                 else:
+                    db.execute("BEGIN")
                     result = dashboard(
                         db,
                         user,

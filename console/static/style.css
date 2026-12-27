@@ -230,8 +230,24 @@ h2 {
   gap: 15px;
 }
 .metric {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
   padding: 18px 21px;
+  color: var(--ink);
+  font-weight: 600;
+  text-align: left;
+}
+.metric:hover {
+  background: #f2faf8;
+  border-color: #94cabc;
+}
+.metric-detail {
+  display: block;
   color: var(--muted);
+  font-weight: 400;
+  font-size: 12px;
+  margin-top: 4px;
 }
 .metric b {
   display: block;
@@ -251,26 +267,103 @@ h2 {
   padding: 18px 22px;
   flex-wrap: wrap;
 }
-.legend {
+.muted,
+.health-note {
+  color: var(--muted);
   font-size: 12px;
 }
-.legend:before,
-.legend span:before {
+#overview-panels {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(235px, 1fr);
+  gap: 16px;
+}
+#chart .bar,
+#health .bar {
+  align-items: flex-start;
+  padding-bottom: 10px;
+}
+.legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px 12px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.legend span::before {
   content: "";
   display: inline-block;
-  width: 9px;
-  height: 9px;
-  border-radius: 50%;
-  background: #079889;
-  margin: 0 6px 0 12px;
+  width: 8px;
+  height: 8px;
+  border-radius: 2px;
+  background: var(--green);
+  margin-right: 6px;
 }
-.legend span:before {
-  background: #e58b44;
+.legend .flagged::before {
+  background: #b85321;
+}
+#chart-totals {
+  padding: 0 22px;
+  font-size: 18px;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
 }
 canvas {
   display: block;
   width: 100%;
-  height: 205px;
+  height: 190px;
+}
+.hourly {
+  margin: 0;
+  border-top: 1px solid var(--edge);
+}
+.hourly summary {
+  padding: 12px 22px;
+  color: var(--green);
+  font-weight: 600;
+}
+#hourly-table {
+  max-height: 240px;
+  overflow: auto;
+}
+#health-counts {
+  margin: 0 22px;
+}
+#health-counts div {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 6px 0;
+  border-bottom: 1px solid var(--edge);
+}
+#health-counts dd {
+  margin: 0;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
+.health-note {
+  margin: 12px 22px;
+}
+.evidence-fields {
+  display: grid;
+  grid-template-columns: minmax(88px, max-content) minmax(0, 1fr);
+  gap: 6px 15px;
+  padding: 12px;
+  border: 1px solid var(--edge);
+  border-radius: 8px;
+}
+.evidence-fields dt {
+  color: var(--muted);
+}
+.evidence-fields dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 950px) {
+  #overview-panels {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0;
+  }
 }
 #table {
   overflow: auto;

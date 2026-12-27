@@ -40,13 +40,37 @@
           </div>
           <div role="alert" id="error"></div>
           <div id="metrics"></div>
-          <section id="chart" class="panel" hidden>
-            <div class="bar">
-              <h2>Activity over 24 hours</h2>
-              <div class="legend">Events <span>Alerts</span></div>
-            </div>
-            <canvas aria-label="Hourly event and alert counts, UTC"></canvas>
-          </section>
+          <div id="overview-panels" hidden>
+            <section id="chart" class="panel" aria-labelledby="chart-title">
+              <div class="bar">
+                <div>
+                  <h2 id="chart-title">Console activity</h2>
+                  <p class="muted">Current UTC hour and previous 23 hours</p>
+                </div>
+                <div class="legend">
+                  <span class="ordinary">Other records</span><span class="flagged">Flagged records</span>
+                </div>
+              </div>
+              <p id="chart-totals"></p>
+              <canvas aria-hidden="true"></canvas>
+              <details class="hourly">
+                <summary>Hourly counts in UTC</summary>
+                <div id="hourly-table"></div>
+              </details>
+            </section>
+            <section id="health" class="panel" aria-labelledby="health-title">
+              <div class="bar">
+                <div>
+                  <h2 id="health-title">Collector health</h2>
+                  <p class="muted">Latest sample per tracked endpoint</p>
+                </div>
+              </div>
+              <dl id="health-counts"></dl>
+              <p class="health-note">
+                Recent samples are at most 90 seconds old. A sample describes one collector session.
+              </p>
+            </section>
+          </div>
           <div class="panel" id="results">
             <div class="bar">
               <h2 id="label"></h2>

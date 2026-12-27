@@ -17,7 +17,7 @@ from layer3_snapshot import ROOT, certificate
 from layer6_case import run as case_fixture
 
 sys.path.insert(0, str(ROOT))
-from console.server import Server
+from console.server import Server, inventory
 from console.store import (
     SCHEMA,
     backup,
@@ -32,7 +32,7 @@ from console.store import (
 from tools.task_journal import Journal, Relay
 
 
-def check_browser(origin, credentials, secret, screenshot, support):
+def check_browser(origin, credentials, secret, screenshot, support, expect_stale):
     from playwright.sync_api import expect, sync_playwright
 
     cert, key = credentials
@@ -49,12 +49,21 @@ def check_browser(origin, credentials, secret, screenshot, support):
             page.goto(origin)
             page.locator("#signin input").fill(secret)
             page.locator("#signin button").click()
-            page.locator("#metrics .metric").first.wait_for()
+            expect(page.locator("#metrics .metric b")).to_have_text(["4", "4", "1", "6"])
+            expect(page.locator("#chart-totals")).to_have_text("7 records · 4 flagged")
+            if expect_stale:
+                expect(
+                    page.locator("#health-counts div").filter(has_text="Stale").locator("dd")
+                ).to_have_text("1")
+            page.get_by_text("Hourly counts in UTC").click()
+            expect(page.locator("#hourly-table tbody tr")).to_have_count(24)
+            page.get_by_text("Hourly counts in UTC").click()
             if screenshot:
                 page.screenshot(path=str(screenshot), full_page=True)
             page.locator("nav button").filter(has_text="Investigations").click()
             expect(page.locator("#title")).to_have_text("Investigations")
             page.locator("#table button").first.click()
+            expect(page.locator(".evidence-fields")).to_contain_text("Evidence SHA-256")
             page.locator("dialog summary").last.click()
             assert "event_id" in page.locator("dialog pre").last.text_content()
             page.locator("#close").click()
@@ -66,6 +75,9 @@ def check_browser(origin, credentials, secret, screenshot, support):
             expect(page.locator("#table select").first).to_be_enabled()
             expect(page.locator("#table select").first).to_have_value("Resolved")
             page.set_viewport_size({"width": 390, "height": 844})
+            page.locator("nav button").filter(has_text="Overview").click()
+            expect(page.locator("#metrics .metric b")).to_have_text(["3", "3", "1", "6"])
+            expect(page.locator("#chart-totals")).to_have_text("7 records · 4 flagged")
             assert page.evaluate("document.documentElement.scrollWidth<=innerWidth")
             for tab in ("Endpoints", "Operators", "Policies", "Audit log", "Exports", "Rollouts"):
                 page.locator("nav button").filter(has_text=tab).click()
@@ -141,6 +153,31 @@ def recovery_checks(d, tenant, other):
     print(
         "PASS encrypted tenant recovery, tamper, wrong key, stale generation, foreign scope and overwrite denial"
     )
+
+
+def health_status_checks(d, tenant, endpoint):
+    now = 1770000000.0
+    with closing(connect(d)) as db:
+        db.execute("BEGIN")
+
+        def set_sample(age, failures):
+            db.execute(
+                "UPDATE health SET sampled=?,failures=? WHERE tenant=? AND endpoint=?",
+                (round((now - age) * 1_000_000), failures, tenant, endpoint),
+            )
+            return inventory(db, tenant, now)[0]["health_status"]
+
+        assert set_sample(90, 0) == "Recent"
+        assert set_sample(90.01, 0) == "Stale"
+        assert set_sample(0, 1) == "Recent with failures"
+        assert set_sample(-0.01, 0) == "Clock ahead"
+        db.execute("DELETE FROM health WHERE tenant=? AND endpoint=?", (tenant, endpoint))
+        item = inventory(db, tenant, now)[0]
+        assert item["health_status"] == "No sample"
+        assert item["failures"] is None and item["written"] is None
+        db.execute("INSERT INTO decommissioned VALUES(?,?,?)", (tenant, endpoint, int(now)))
+        assert inventory(db, tenant, now)[0]["health_status"] == "Retired"
+        db.rollback()
 
 
 def run(d, browser, screenshot, heartbeat):
@@ -240,6 +277,7 @@ def run(d, browser, screenshot, heartbeat):
                 pass
             else:
                 raise AssertionError("stale health accepted")
+            health_status_checks(d, tenant, endpoint)
             directory = d / "journal"
             directory.mkdir()
             journal = Journal(directory, secrets.token_bytes(32), tenant, endpoint)
@@ -294,6 +332,17 @@ def run(d, browser, screenshot, heartbeat):
             assert api("Outside", "dashboard")["total"] == 0
             dashboard = api("Mira", "dashboard")
             assert dashboard["total"] == 7
+            assert dashboard["summary"] == {
+                "records": 7,
+                "active": 4,
+                "investigating": 0,
+                "high": 4,
+                "governance": 6,
+            }
+            assert sum(hour["events"] for hour in dashboard["trend"]) == 7
+            assert sum(hour["alerts"] for hour in dashboard["trend"]) == 4
+            if not heartbeat:
+                assert dashboard["endpoints"][0]["health_status"] == "Stale"
             assert dashboard["endpoints"][0]["written"] == sample["counts"]["written"]
             assert api("Outside", "dashboard")["endpoints"] == []
             api("Outside", "record?id=" + key, code=403)
@@ -344,7 +393,9 @@ def run(d, browser, screenshot, heartbeat):
             )
             recovery_checks(d, tenant, other)
             if browser:
-                check_browser(origin, clients["Mira"], secret, screenshot, clients["Support"])
+                check_browser(
+                    origin, clients["Mira"], secret, screenshot, clients["Support"], not heartbeat
+                )
             import time
 
             with closing(connect(d)) as db:

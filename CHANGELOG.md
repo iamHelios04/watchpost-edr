@@ -2,6 +2,7 @@
 
 ## Unreleased • 2026-12-27
 
+- Added exact hourly console activity counts, collector sample status and evidence metadata to the management dashboard.
 - Added Linux canary release coordination, independent rollback, retirement, issuer key refresh, tenant admission limits, HEC destination binding, encrypted tenant recovery and private systemd service definitions.
 
 - Added certificate-bound OIDC, certificate rotation, temporary support, approval-bound trust delivery, audit replication, HEC acknowledgments, record holds, isolated tenant backups and same-host standby recovery. Reduced observed relay tail latency near capacity.
