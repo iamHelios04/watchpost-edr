@@ -81,7 +81,7 @@ func readRegistry(path string) ([]endpointBinding, error) {
 	return bindings, nil
 }
 
-func openRegistry(path, root string, lan bool, seal cipher.AEAD) (*registry, error) {
+func openRegistry(path, root string, lan bool, seal cipher.AEAD, verifyOnly bool) (*registry, error) {
 	bindings, err := readRegistry(path)
 	if err != nil {
 		return nil, err
@@ -104,7 +104,7 @@ func openRegistry(path, root string, lan bool, seal cipher.AEAD) (*registry, err
 		}
 		// The authenticated certificate selects the directory. No tenant label
 		// supplied by the request can change this selection.
-		store, err := openProtectedStore(filepath.Join(root, b.Tenant, b.Endpoint), b.Endpoint, b.Tenant+"/"+b.Endpoint, [sha256.Size]byte{}, seal)
+		store, err := openProtectedStore(filepath.Join(root, b.Tenant, b.Endpoint), b.Endpoint, b.Tenant+"/"+b.Endpoint, [sha256.Size]byte{}, seal, verifyOnly)
 		if err != nil {
 			return fail(err)
 		}

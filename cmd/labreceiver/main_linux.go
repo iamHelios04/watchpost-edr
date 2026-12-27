@@ -45,10 +45,10 @@ type receiver struct {
 }
 
 func openStore(path, endpoint string, pin [sha256.Size]byte) (*receiver, error) {
-	return openProtectedStore(path, endpoint, endpoint, pin, nil)
+	return openProtectedStore(path, endpoint, endpoint, pin, nil, false)
 }
 
-func openProtectedStore(path, endpoint, scope string, pin [sha256.Size]byte, seal cipher.AEAD) (*receiver, error) {
+func openProtectedStore(path, endpoint, scope string, pin [sha256.Size]byte, seal cipher.AEAD, verifyOnly bool) (*receiver, error) {
 	if !events.ValidUUID(endpoint) {
 		return nil, errors.New("expected an endpoint UUIDv4")
 	}
@@ -98,6 +98,12 @@ func openProtectedStore(path, endpoint, scope string, pin [sha256.Size]byte, sea
 		if err == io.EOF {
 			break
 		}
+	}
+	if recoverStage && verifyOnly {
+		return fail(errors.New("store has an unpublished record"))
+	}
+	if verifyOnly {
+		return r, nil
 	}
 	if recoverStage {
 		if err := unix.Unlinkat(fd, pending, 0); err != nil {
@@ -276,6 +282,7 @@ func (r *receiver) publish(fd int, name string, line []byte) error {
 
 func run() error {
 	listen := flag.String("listen", "127.0.0.1:8443", "loopback or explicit private IPv4 listen address")
+	verifyOnly := flag.Bool("verify-store", false, "authenticate a stopped encrypted store without opening a listener")
 	clientIP := flag.String("allow-client-ip", "", "single private IPv4 peer required when listening on the LAN")
 	state := flag.String("state", "", "existing receiver state directory")
 	storageKey := flag.String("storage-key", "", "private 32-byte AES key required for LAN storage")
@@ -301,26 +308,23 @@ func run() error {
 	if *state == "" {
 		return errors.New("expected an explicit state directory")
 	}
-	if lan && *storageKey == "" {
-		return errors.New("LAN ingestion requires an encrypted store")
+	if (lan || *verifyOnly) && *storageKey == "" {
+		return errors.New("LAN ingestion and offline verification require an encrypted store")
 	}
 	seal, err := storageCipher(*storageKey)
 	if err != nil {
 		return err
 	}
-	root := x509.NewCertPool()
-	pem, err := os.ReadFile(*ca)
-	if err != nil || !root.AppendCertsFromPEM(pem) {
-		return errors.New("cannot load client CA")
-	}
 	var handler http.Handler
+	var stores []*receiver
 	if *bindings != "" {
-		registry, err := openRegistry(*bindings, filepath.Clean(*state), lan, seal)
+		registry, err := openRegistry(*bindings, filepath.Clean(*state), lan, seal, *verifyOnly)
 		if err != nil {
 			return err
 		}
 		defer closeRegistry(registry)
 		handler = registry
+		stores = registry.stores
 	} else {
 		pin, err := parsePin(*pinText)
 		if err != nil {
@@ -335,13 +339,29 @@ func run() error {
 		} else if *clientIP != "" {
 			return errors.New("client IP restriction requires the LAN listener")
 		}
-		store, err := openProtectedStore(filepath.Clean(*state), *endpoint, *endpoint, pin, seal)
+		store, err := openProtectedStore(filepath.Clean(*state), *endpoint, *endpoint, pin, seal, *verifyOnly)
 		if err != nil {
 			return err
 		}
 		defer store.dir.Close()
 		store.clientIP = allowed
 		handler = store
+		stores = []*receiver{store}
+	}
+	if *verifyOnly {
+		total := 0
+		for _, store := range stores {
+			total += store.count
+		}
+		return json.NewEncoder(os.Stdout).Encode(struct {
+			Stores  int `json:"stores"`
+			Records int `json:"records"`
+		}{Stores: len(stores), Records: total})
+	}
+	root := x509.NewCertPool()
+	pem, err := os.ReadFile(*ca)
+	if err != nil || !root.AppendCertsFromPEM(pem) {
+		return errors.New("cannot load client CA")
 	}
 	srv := &http.Server{
 		Addr: *listen, Handler: handler, ReadHeaderTimeout: 2 * time.Second,

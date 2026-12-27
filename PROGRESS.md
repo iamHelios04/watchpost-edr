@@ -1,5 +1,9 @@
 # Project status • 2026-12-26
 
+## 2026-12-26 • Layer 2 native replay and restore verification
+
+Added pinned manual LAN replay and offline encrypted-store verification. All Go tests, vet and four binaries passed. The Ubuntu VM replayed a synthetic record to the main server. Outage, wrong server fingerprint and cross-tenant event denial retained the local queue. A valid receipt retired the event. Receiver restart preserved the encrypted record and an exact retry did not duplicate it. The restored copy authenticated with the original key and rejected a different key. Temporary artifacts were removed. Unattended signed service delivery, retention, automated trust, independent health and sustained performance remain open. [Native evidence](docs/development/layer2-private-lan.md#native-lab-evidence--26-december-2026)
+
 ## 2026-12-26 • Layer 2 private network build
 
 Added an opt-in private IPv4 delivery path bound to a signed durable service policy, mutual TLS and an explicit receiver certificate pin. The receiver checks enrolled client certificates and source addresses, routes registry bindings to separate tenant and endpoint stores, and requires encrypted storage on the LAN. Existing loopback mode remains available. All four binaries compiled offline. The owner deferred tests and the VM stayed off. [Setup and remaining acceptance work](docs/development/layer2-private-lan.md)

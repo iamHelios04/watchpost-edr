@@ -52,7 +52,8 @@ func run(args []string) (err error) {
 	maxBytes := flags.Int64("max-bytes", 1<<20, "ciphertext byte budget")
 	maxRecords := flags.Int("max-records", 256, "record count budget")
 	maxAge := flags.Duration("max-age", time.Hour, "maximum age for replay")
-	target := flags.String("target", "", "loopback HTTPS event endpoint")
+	target := flags.String("target", "", "HTTPS event endpoint")
+	receiverPin := flags.String("private-receiver-sha256", "", "receiver leaf certificate fingerprint for private IPv4 replay")
 	cert := flags.String("tls-cert", "", "lab client certificate PEM")
 	private := flags.String("tls-key", "", "private lab client key PEM")
 	ca := flags.String("tls-ca", "", "lab receiver trust roots PEM")
@@ -78,6 +79,10 @@ func run(args []string) (err error) {
 		return errors.New("invalid spool arguments")
 	}
 	command := flags.Arg(0)
+	if *receiverPin != "" && (command != "send" || *target == "" || *peer != "" || *crl != "" ||
+		*crlFloor != 0 || *identityDir != "" || *receiverDocument != "") {
+		return errors.New("private replay requires explicit static TLS identity")
+	}
 	historyQuery := command == "history-timeline" || command == "history-lineage" || command == "history-parents"
 	if (*historyEndpoint != "") != historyQuery {
 		return errors.New("invalid history scope")
@@ -320,7 +325,7 @@ func run(args []string) (err error) {
 		if e != nil {
 			return e
 		}
-		client, e := labTransport(*target, pair, *ca, *peer, *crl, *crlFloor)
+		client, e := labTransport(*target, pair, *ca, *peer, *crl, *crlFloor, *receiverPin)
 		if e != nil {
 			return e
 		}
@@ -505,12 +510,15 @@ func trustRoots(path string) (*x509.CertPool, error) {
 	return pool, nil
 }
 
-func labTransport(target string, pair tls.Certificate, caPath, peer, crl string, floor uint64) (*transport.Client, error) {
+func labTransport(target string, pair tls.Certificate, caPath, peer, crl string, floor uint64, receiverPin string) (*transport.Client, error) {
 	pool, err := trustRoots(caPath)
 	if err != nil {
 		return nil, err
 	}
 	identity := &tls.Config{Certificates: []tls.Certificate{pair}, RootCAs: pool}
+	if receiverPin != "" {
+		return transport.NewPrivateLabClient(target, identity, receiverPin)
+	}
 	if peer == "" && crl == "" && floor == 0 {
 		return transport.NewLoopbackClient(target, identity)
 	}
