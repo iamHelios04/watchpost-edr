@@ -55,7 +55,7 @@ async function api(route, body) {
       }
     : {};
   const response = await fetch("/api/" + route, options);
-  if (response.status === 401) reset();
+  if (response.status === 401 || (response.status === 403 && data?.role === "support")) reset();
   if (!response.ok)
     throw Error(
       {
@@ -205,7 +205,7 @@ async function change(route, body) {
 }
 function policies(items) {
   table(
-    ["Policy", "Scope", "Author", "Review", "Decision"],
+    ["Policy", "Scope", "Author", "Review", "Decision", "Delivery"],
     items.map((p) => {
       const decisions = el("div");
       if (p.status === "Pending" && data.role === "admin" && p.author !== data.actor) {
@@ -216,7 +216,13 @@ function policies(items) {
             ),
           );
       } else decisions.textContent = p.reviewer || "—";
-      return [p.title, p.scope, p.author, pill(p.status), decisions];
+      const delivery = p.revision
+        ? "Revision " +
+          p.revision +
+          " · " +
+          (p.expires <= data.now ? "Expired" : p.staged ? "Staged " + date(p.staged) : "Awaiting pickup")
+        : "—";
+      return [p.title, p.scope, p.author, pill(p.status), decisions, delivery];
     }),
   );
   if (data.role === "viewer") return;
@@ -242,6 +248,21 @@ function policies(items) {
   $("#extra").className = "panel";
   $("#extra").append(form);
 }
+function supportControl(operator) {
+  const control = el("div");
+  const active = operator.expires > data.now;
+  control.append(el("p", active ? "Health access until " + date(operator.expires) : "No health access"));
+  const reason = el("input");
+  reason.placeholder = "Support ticket or reason";
+  reason.maxLength = 250;
+  control.append(
+    reason,
+    button(active ? "End access" : "Grant 30 minutes", () =>
+      change("support", { name: operator.name, reason: reason.value, minutes: active ? 0 : 30 }),
+    ),
+  );
+  return control;
+}
 function navigate(tab) {
   view = tab;
   page = 0;
@@ -259,6 +280,7 @@ async function load() {
   const more = route ? await api(route) : [];
   if (ticket !== request) return;
   data = snapshot;
+  if (data.role === "support") view = "Endpoints";
   clearTimeout(expiry);
   expiry = setTimeout(reset, Math.max(0, data.expires - data.now) * 1000);
   $("#signin [role=alert]").textContent = "";
@@ -271,11 +293,13 @@ async function load() {
   $("#title").textContent = view;
   $("#time").textContent = "Updated " + new Date(data.now * 1000).toLocaleTimeString();
   $("nav").replaceChildren(
-    ...tabs.slice(0, data.role === "admin" ? 9 : 6).map(([tab, icon]) => {
-      const b = button(tab, () => navigate(tab), view === tab ? "active" : "");
-      b.prepend(el("b", icon));
-      return b;
-    }),
+    ...(data.role === "support" ? [tabs[2]] : tabs.slice(0, data.role === "admin" ? 9 : 6)).map(
+      ([tab, icon]) => {
+        const b = button(tab, () => navigate(tab), view === tab ? "active" : "");
+        b.prepend(el("b", icon));
+        return b;
+      },
+    ),
   );
   const overview = view === "Overview";
   $("#metrics").replaceChildren();
@@ -308,7 +332,7 @@ async function load() {
             : view === "Audit log"
               ? "Operator and relay actions"
               : data.total + " records";
-  $("#search").hidden = special;
+  $("#search").hidden = special || data.role === "support";
   $("#pager").hidden =
     view === "Audit log" ? page === 0 && more.length < 50 : special || data.total <= 30;
   $("#prev").disabled = !page;
@@ -342,11 +366,13 @@ async function load() {
         u.name,
         u.enabled < 0
           ? "Revoked"
-          : ["admin", "relay"].includes(u.role)
-            ? u.role
-            : choose(["viewer", "analyst", "disabled"], u.enabled ? u.role : "disabled", (role) =>
-                api("access", { name: u.name, role }),
-              ),
+          : u.role === "support"
+            ? supportControl(u)
+            : ["admin", "relay", "archive"].includes(u.role)
+              ? u.role
+              : choose(["viewer", "analyst", "disabled"], u.enabled ? u.role : "disabled", (role) =>
+                  api("access", { name: u.name, role }),
+                ),
       ]),
     );
   else if (view === "Policies") policies(more);
@@ -421,4 +447,24 @@ setInterval(() => {
   )
     load().catch(showError);
 }, 30000);
-load().catch(() => {});
+async function start() {
+  const auth = await api("auth");
+  if (auth.federated) {
+    $("#signin label").hidden = true;
+    $("#signin input").disabled = true;
+    $("#signin p").textContent = "Continue with your organization’s identity provider.";
+    $("#signin button").textContent = "Sign in with SSO";
+    $("#signin").onsubmit = async (e) => {
+      e.preventDefault();
+      try {
+        location.assign((await api("sso", {})).url);
+      } catch (error) {
+        $("#signin [role=alert]").textContent = error.message;
+      }
+    };
+  }
+  await load();
+}
+start().catch((error) => {
+  if (!error.message.startsWith("Sign in again")) $("#signin [role=alert]").textContent = error.message;
+});

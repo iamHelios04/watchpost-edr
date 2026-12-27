@@ -39,7 +39,7 @@ A second Layer 7 workflow uses separate approval and runtime keys. The signed su
 
 ## Private management console
 
-Layer 8 uses a separate unprivileged loopback HTTPS process and SQLite store. Operator and relay certificates map to one tenant. Each relay also maps to one endpoint. Operator access requires a passphrase and an expiring certificate-bound session. The console consumes approved case exports, Layer 7 relay records and collector health samples. Review decisions remain local administrative records. [Operating model](docs/development/layer8-console.md)
+Layer 8 uses a separate unprivileged loopback HTTPS process and SQLite store. Operator and relay certificates map to one tenant. Each relay also maps to one endpoint. Operator access requires a local passphrase or a pre-bound OIDC subject and an expiring certificate-bound session. The console consumes approved case exports, Layer 7 relay records and collector health samples. A reviewed endpoint and digest permit separate publication of a signed Layer 7 trust bundle. Relays verify signed bytes and stage them under an independent root and revision floor. A read-only tenant identity copies audit metadata to a separate authenticated history. The same-host standby shares one local database and takes the listener lock after exit. [Operating model](docs/development/layer8-console.md)
 
 ## Endpoint path
 

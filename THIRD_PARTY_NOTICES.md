@@ -26,3 +26,5 @@ The optional Layer 7 supervisor adapter uses Python 3 and the host OpenSSL execu
 The optional supervisor journal uses Python standard library sqlite3, hashlib, hmac, ssl and http.client. The host supplies SQLite and OpenSSL. No new Go module is required.
 
 The console uses host Python 3.12, its standard library, SQLite and TLS runtime. Browser assets are local. Playwright and Chromium were used only for the optional test and are excluded from application distribution.
+
+Layer 8 optional OIDC verification uses host Ubuntu packages `python3-jwt` 2.7.0-1ubuntu0.6 (PyJWT, MIT) and `python3-cryptography` 41.0.7-4ubuntu0.4 (Apache-2.0 or BSD-3-Clause). The signed trust tool also uses cryptography. These versions describe the lab host. Review Ubuntu security updates, transitive dependencies and the package copyright files before packaging. No Python wheel or signing key is vendored.

@@ -1,5 +1,13 @@
 # Project status • 2026-12-27
 
+## 2026-12-27 • Layer 8 identity, distribution and recovery
+
+Added [console operations](docs/development/layer8-operations.md) for certificate-bound OIDC, credential rotation, time-limited support, independently signed task trust, tenant-specific backup, retention holds, audit collection, HEC forwarding and same-host standby recovery. The signed bundle reached the actual Go receiver. A synthetic create, exec, connect and exit sequence generated one high-priority alert and corresponding forwarded metadata. The local HEC fixture withheld confirmation and the next invocation recovered the pending acknowledgment. No third-party destination received data.
+
+`make verify test-console-services`, Python lint and both Chromium exercises passed. The console fixture consumed an existing Linux heartbeat sample. The [final recovery run](PERFORMANCE.md#layer-8-console-recovery) retained 128 new deliveries at the 20,000-record limit with a 34.6 ms takeover after process exit. Tests used disposable loopback servers. No public deployment or enforcement was performed.
+
+Open release gates include real identity provider and SIEM validation, verified OpenHomeSIEM interface, managed keys, automated fleet rollout, a supported serving stack, sustained tenant load and fairness, host-level redundancy and independent security assessment.
+
 ## 2026-12-27 • Layer 8 private management console
 
 Implemented a loopback HTTPS console with certificate and passphrase authentication, tenant isolation, viewer, analyst, administrator and relay roles, incident status changes, Layer 6 case inspection, Layer 7 receipt handling, heartbeat inventory, two-person policy review, access management, audit history, backups and JSON metadata export. Chromium 161 exercised sign-in, a real synthetic Layer 6 timeline, triage, navigation, mobile width and logout. The API fixture verified scoped roles, cross-tenant denial, stale edits, permanent revocation, duplicate recovery and backup reopen. The inventory accepted a running native Linux collector sample and rejected an older sample. The test server stopped after verification. [Operation and remaining enterprise gates](docs/development/layer8-console.md)

@@ -1,6 +1,7 @@
 """Private loopback HTTPS console. Run with python3 -m console.server."""
 
 import argparse
+import fcntl
 import getpass
 import hmac
 import os
@@ -17,12 +18,14 @@ from pathlib import Path
 from socketserver import ThreadingMixIn
 from urllib.parse import parse_qs, urlsplit
 
+from .federation import Provider
 from .store import (
     SCHEMA,
     audit,
     backup,
     connect,
     digest,
+    disposition,
     enroll,
     heartbeat,
     import_case,
@@ -30,6 +33,7 @@ from .store import (
     parse,
     password,
     revoke,
+    rotate,
     text,
     wire,
 )
@@ -45,7 +49,8 @@ ASSETS = {
 class Server(ThreadingMixIn, HTTPServer):
     daemon_threads = True
 
-    def __init__(self, directory, port, cert, key, ca):
+    def __init__(self, directory, port, cert, key, ca, provider=None):
+        self.provider = provider
         self.directory = directory
         self.context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
         self.context.minimum_version = ssl.TLSVersion.TLSv1_3
@@ -55,6 +60,8 @@ class Server(ThreadingMixIn, HTTPServer):
         self.context.num_tickets = 0
         self.limit = threading.BoundedSemaphore(16)
         self.login_limit = threading.BoundedSemaphore(2)
+        # Queue local relay writers before SQLite's busy backoff begins.
+        self.writer = threading.Lock()
         self.sessions = {}
         self.lock = threading.Lock()
         super().__init__(("127.0.0.1", port), Handler)
@@ -80,6 +87,16 @@ class Server(ThreadingMixIn, HTTPServer):
 
 def rows(db, sql, *args):
     return [dict(row) for row in db.execute(sql, args)]
+
+
+def inventory(db, tenant):
+    return rows(
+        db,
+        """SELECT e.id,e.name,e.last_seen,h.sampled/1000000 AS sampled,h.failures,h.written
+        FROM endpoints e LEFT JOIN health h ON e.tenant=h.tenant AND e.id=h.endpoint
+        WHERE e.tenant=? ORDER BY e.name LIMIT 512""",
+        tenant,
+    )
 
 
 def dashboard(db, user, page, search, kind):
@@ -115,13 +132,7 @@ def dashboard(db, user, page, search, kind):
         FROM records WHERE tenant=?""",
         (tenant,),
     ).fetchone()
-    endpoints = rows(
-        db,
-        """SELECT e.id,e.name,e.last_seen,h.sampled/1000000 AS sampled,h.failures,h.written
-        FROM endpoints e LEFT JOIN health h ON e.tenant=h.tenant AND e.id=h.endpoint
-        WHERE e.tenant=? ORDER BY e.name LIMIT 512""",
-        tenant,
-    )
+    endpoints = inventory(db, tenant)
     trend = rows(
         db,
         """SELECT created/3600 hour,count(*) events,
@@ -176,6 +187,18 @@ def update(db, user, route, body):
             (name, decision, tenant, key, name),
         )
         action = decision + " policy"
+    elif route == "/api/support":
+        key = text(body["name"])
+        reason = text(body["reason"], 250)
+        minutes = body["minutes"]
+        if type(minutes) is not int or minutes not in (0, 15, 30, 60):
+            raise ValueError("invalid support duration")
+        changed = db.execute(
+            """INSERT OR REPLACE INTO support SELECT pin,?,? FROM identities
+            WHERE tenant=? AND name=? AND role='support' AND enabled=1""",
+            (int(time.time()) + 60 * minutes, reason, tenant, key),
+        )
+        action = "support " + str(minutes) + " min " + reason
     elif route == "/api/access":
         key, new = text(body["name"]), body["role"]
         if key == name or new not in ("viewer", "analyst", "disabled"):
@@ -203,6 +226,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_response(code)
         self.send_header("Content-Type", content + "; charset=utf-8")
         self.send_header("Content-Length", str(len(raw)))
+        self.send_header("Cross-Origin-Resource-Policy", "same-origin")
         self.send_header("Cache-Control", "no-store")
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Referrer-Policy", "no-referrer")
@@ -217,6 +241,24 @@ class Handler(BaseHTTPRequestHandler):
             )
         self.end_headers()
         self.wfile.write(raw)
+
+    def session(self, db, user, expiry, redirect=False):
+        token = secrets.token_hex(32)
+        with self.server.lock:
+            db.commit()
+            self.server.sessions[user["pin"]] = (token, expiry, redirect)
+        if redirect:
+            self.send_response(303)
+            self.send_header("Location", "/")
+            self.send_header("Referrer-Policy", "no-referrer")
+            self.send_header("Cache-Control", "no-store")
+            self.send_header(
+                "Set-Cookie",
+                "__Host-watchpost=" + token + "; Path=/; Secure; HttpOnly; SameSite=Strict",
+            )
+            self.end_headers()
+        else:
+            self.reply(200, {"ok": True}, cookie=token)
 
     def login(self, db, user, secret):
         if not self.server.login_limit.acquire(False):
@@ -240,16 +282,13 @@ class Handler(BaseHTTPRequestHandler):
                 db.commit()
                 return self.reply(401, {})
             changed = db.execute(
-                "UPDATE identities SET failures=0,retry=0 WHERE pin=? AND enabled=1", (user["pin"],)
+                "UPDATE identities SET failures=0,retry=0 WHERE pin=? AND enabled=1 AND verifier IS NOT NULL",
+                (user["pin"],),
             )
             if changed.rowcount != 1:
                 raise PermissionError
             audit(db, user["tenant"], user["name"], "signed in", "console")
-            db.commit()
-            token = secrets.token_hex(32)
-            with self.server.lock:
-                self.server.sessions[user["pin"]] = (token, now + 1800)
-            self.reply(200, {"ok": True}, cookie=token)
+            self.session(db, user, now + 1800)
         finally:
             self.server.login_limit.release()
 
@@ -274,17 +313,73 @@ class Handler(BaseHTTPRequestHandler):
             raw = self.rfile.read(size)
             if len(raw) != size:
                 raise ValueError("truncated")
+        if user["role"] == "support":
+            grant = db.execute("SELECT expires FROM support WHERE pin=?", (pin,)).fetchone()
+            if not grant or grant[0] <= time.time():
+                raise PermissionError
+        if user["role"] == "archive":
+            if post or route != "/v1/audit":
+                raise PermissionError
+            from .archive import batch
+
+            after = int(parse_qs(url.query, max_num_fields=1)["after"][0])
+            if after < 0:
+                raise ValueError("negative cursor")
+            return self.reply(200, batch(db, tenant, after))
+        if user["role"] == "relay" and route == "/v1/task-trust":
+            from .distribution import delivery
+
+            db.execute("BEGIN IMMEDIATE")
+            current = db.execute(
+                "SELECT * FROM identities WHERE pin=? AND enabled=1", (pin,)
+            ).fetchone()
+            if not current:
+                raise PermissionError
+            receipt = parse(raw) if post else None
+            if post and not isinstance(receipt, dict):
+                raise ValueError("invalid receipt")
+            result = delivery(db, current, receipt)
+            db.commit()
+            return self.reply(200, result)
         if user["role"] == "relay":
             if not post or route not in ("/v1/governance/events", "/v1/health"):
                 raise PermissionError
             key = self.headers.get("Idempotency-Key")
+            with self.server.writer, db:
+                db.execute("BEGIN IMMEDIATE")
+                if not db.execute(
+                    "SELECT 1 FROM identities WHERE pin=? AND enabled=1", (pin,)
+                ).fetchone():
+                    raise PermissionError
+                handler = heartbeat if route == "/v1/health" else ingest
+                checksum = handler(db, user, raw, key)
+            return self.reply(200, {"event_id": key, "sha256": checksum})
+        binding = db.execute("SELECT * FROM federation WHERE pin=?", (pin,)).fetchone()
+        provider = self.server.provider
+        if not post and route == "/api/auth":
+            return self.reply(200, {"federated": bool(binding)})
+        if binding and (not provider or provider.issuer != binding["issuer"]):
+            raise PermissionError
+        if binding and not post and route == "/oidc/callback":
+            params = parse_qs(url.query, max_num_fields=8, strict_parsing=True)
+            if (
+                any(len(values) != 1 for values in params.values())
+                or params.get("iss", [provider.issuer])[0] != provider.issuer
+            ):
+                raise PermissionError
+            try:
+                expiry = provider.complete(
+                    pin, binding["subject"], params["state"][0], params["code"][0]
+                )
+            except PermissionError:
+                audit(db, tenant, actor, "SSO rejected", "console")
+                db.commit()
+                raise
             db.execute("BEGIN IMMEDIATE")
             if not db.execute("SELECT 1 FROM identities WHERE pin=? AND enabled=1", (pin,)).fetchone():
                 raise PermissionError
-            handler = heartbeat if route == "/v1/health" else ingest
-            checksum = handler(db, user, raw, key)
-            db.commit()
-            return self.reply(200, {"event_id": key, "sha256": checksum})
+            audit(db, tenant, actor, "SSO sign-in", "console")
+            return self.session(db, user, min(expiry, int(time.time()) + 1800), True)
         if not post and route in ASSETS:
             file, kind = ASSETS[route]
             return self.reply(200, (STATIC / file).read_bytes(), kind)
@@ -297,13 +392,20 @@ class Handler(BaseHTTPRequestHandler):
             body = parse(raw)
             if not isinstance(body, dict):
                 raise ValueError("body")
+            if route == "/api/sso" and binding:
+                return self.reply(
+                    200, {"url": provider.begin(pin, "https://" + self.server.host + "/oidc/callback")}
+                )
             if route == "/api/login":
+                if binding:
+                    raise PermissionError
                 return self.login(db, user, body["password"])
         cookies = SimpleCookie(self.headers.get("Cookie", ""))
         with self.server.lock:
-            token, expiry = self.server.sessions.get(pin, ("", 0))
+            token, expiry, federated = self.server.sessions.get(pin, ("", 0, False))
             if (
-                expiry <= time.time()
+                federated != bool(binding)
+                or expiry <= time.time()
                 or "__Host-watchpost" not in cookies
                 or not hmac.compare_digest(token, cookies["__Host-watchpost"].value)
             ):
@@ -322,7 +424,7 @@ class Handler(BaseHTTPRequestHandler):
                 db.commit()
                 return self.reply(200, {}, cookie="; Max-Age=0")
             result = update(db, current, route, body)
-            if route == "/api/access":
+            if route in ("/api/access", "/api/support"):
                 target = db.execute(
                     "SELECT pin FROM identities WHERE tenant=? AND name=?", (tenant, body["name"])
                 ).fetchone()[0]
@@ -334,10 +436,26 @@ class Handler(BaseHTTPRequestHandler):
             if not 0 <= page <= 10000:
                 raise ValueError("page")
             if route == "/api/dashboard":
-                result = dashboard(
-                    db, user, page, params.get("q", [""])[0][:100], params.get("kind", ["Overview"])[0]
-                )
+                if user["role"] == "support":
+                    expiry = min(expiry, grant[0])
+                    audit(db, tenant, actor, "support read", "endpoint health")
+                    result = {
+                        "endpoints": inventory(db, tenant),
+                        "now": int(time.time()),
+                        "items": [],
+                        "total": 0,
+                    }
+                else:
+                    result = dashboard(
+                        db,
+                        user,
+                        page,
+                        params.get("q", [""])[0][:100],
+                        params.get("kind", ["Overview"])[0],
+                    )
                 result.update(actor=actor, role=user["role"], tenant=tenant, expires=expiry)
+            elif user["role"] == "support":
+                raise PermissionError
             elif route == "/api/record" and user["role"] != "viewer":
                 key = text(params["id"][0])
                 row = db.execute(
@@ -348,7 +466,11 @@ class Handler(BaseHTTPRequestHandler):
                 result = {"evidence": parse(row["body"]), "sha256": row["hash"]}
                 audit(db, tenant, actor, "opened evidence", key)
             elif route == "/api/policies":
-                result = rows(db, "SELECT * FROM policies WHERE tenant=? ORDER BY created DESC", tenant)
+                result = rows(
+                    db,
+                    "SELECT p.*,r.endpoint,r.revision,r.expires,r.staged FROM policies p LEFT JOIN releases r ON p.tenant=r.tenant AND p.id=r.policy WHERE p.tenant=? ORDER BY p.created DESC",
+                    tenant,
+                )
             elif route == "/api/audit" and user["role"] == "admin":
                 result = rows(
                     db,
@@ -358,7 +480,9 @@ class Handler(BaseHTTPRequestHandler):
                 )
             elif route == "/api/users" and user["role"] == "admin":
                 result = rows(
-                    db, "SELECT name,role,enabled FROM identities WHERE tenant=? ORDER BY name", tenant
+                    db,
+                    "SELECT i.name,i.role,i.enabled,s.expires FROM identities i LEFT JOIN support s ON i.pin=s.pin WHERE i.tenant=? ORDER BY i.name",
+                    tenant,
                 )
             elif route == "/api/export" and user["role"] == "admin":
                 result = rows(
@@ -402,18 +526,38 @@ def main():
     parser.add_argument("--state", required=True, type=Path)
     commands = parser.add_subparsers(dest="command", required=True)
     serve = commands.add_parser("serve")
+    serve.add_argument("--standby", action="store_true")
+    serve.add_argument("--oidc", type=Path)
+    bind = commands.add_parser("bind-sso")
+    bind.add_argument("--cert", type=Path, required=True)
+    bind.add_argument("--tenant", required=True)
+    bind.add_argument("--issuer", required=True)
+    bind.add_argument("--subject", required=True)
     serve.add_argument("--port", type=int, default=9443)
     for flag in ("cert", "key", "ca"):
         serve.add_argument("--" + flag, required=True)
     add = commands.add_parser("enroll")
-    add.add_argument("--role", required=True, choices=("viewer", "analyst", "admin", "relay"))
+    add.add_argument(
+        "--role", required=True, choices=("viewer", "analyst", "admin", "relay", "archive", "support")
+    )
     add.add_argument("--name", required=True)
     add.add_argument("--cert", type=Path, required=True)
     disable = commands.add_parser("revoke")
     disable.add_argument("--tenant", required=True)
     disable.add_argument("--cert", type=Path, required=True)
+    replace = commands.add_parser("rotate")
+    replace.add_argument("--tenant", required=True)
+    replace.add_argument("--cert", type=Path, required=True)
+    replace.add_argument("--replacement", type=Path, required=True)
     snapshot = commands.add_parser("backup")
     snapshot.add_argument("file", type=Path)
+    snapshot.add_argument("--tenant")
+    retire = commands.add_parser("disposition")
+    retire.add_argument("--tenant", required=True)
+    retire.add_argument("--event", required=True)
+    retire.add_argument("--reason", required=True)
+    retire.add_argument("--before", type=int)
+    retire.add_argument("operation", choices=("hold", "release", "retire"))
     case = commands.add_parser("import-case")
     case.add_argument("file", type=Path)
     for sub in (add, case):
@@ -422,14 +566,42 @@ def main():
     args = parser.parse_args()
     with closing(connect(args.state)) as db:
         db.executescript(SCHEMA)
+        if args.command == "bind-sso":
+            from .federation import https
+
+            https(args.issuer)
+            pin = digest(ssl.PEM_cert_to_DER_cert(args.cert.read_text()))
+            changed = db.execute(
+                """INSERT INTO federation SELECT pin,?,? FROM identities
+                  WHERE tenant=? AND pin=? AND enabled=1 AND role NOT IN ('relay','archive')""",
+                (args.issuer, text(args.subject, 255), args.tenant, pin),
+            )
+            if changed.rowcount != 1:
+                raise ValueError("expected an active operator certificate")
+            db.execute("UPDATE identities SET salt=NULL,verifier=NULL WHERE pin=?", (pin,))
+            audit(db, args.tenant, "local operator", "required SSO", pin)
         if args.command == "backup":
-            backup(db, args.file)
+            backup(db, args.file, args.tenant)
+            if args.tenant:
+                audit(db, args.tenant, "local operator", "tenant backup", "isolated recovery")
+            else:
+                for row in db.execute("SELECT DISTINCT tenant FROM identities").fetchall():
+                    audit(db, row[0], "local operator", "installation backup", "all tenants")
+        if args.command == "disposition":
+            disposition(db, args.tenant, args.event, args.operation, args.reason, args.before)
+        if args.command == "rotate":
+            rotate(
+                db,
+                args.tenant,
+                digest(ssl.PEM_cert_to_DER_cert(args.cert.read_text())),
+                digest(ssl.PEM_cert_to_DER_cert(args.replacement.read_text())),
+            )
         if args.command == "revoke":
             revoke(db, args.tenant, digest(ssl.PEM_cert_to_DER_cert(args.cert.read_text())))
         if args.command == "enroll":
             pin = digest(ssl.PEM_cert_to_DER_cert(args.cert.read_text()))
             secret = None
-            if args.role != "relay":
+            if args.role not in ("relay", "archive"):
                 secret = getpass.getpass("Operator passphrase: ")
                 if secret != getpass.getpass("Confirm passphrase: "):
                     raise ValueError("passphrases differ")
@@ -442,8 +614,11 @@ def main():
             import_case(db, args.tenant, args.endpoint, raw)
         db.commit()
     if args.command == "serve":
-        with Server(args.state, args.port, args.cert, args.key, args.ca) as server:
-            server.serve_forever()
+        provider = Provider(parse(args.oidc.read_bytes())) if args.oidc else None
+        with (args.state / "leader.lock").open("a") as leader:
+            fcntl.flock(leader, fcntl.LOCK_EX | (0 if args.standby else fcntl.LOCK_NB))
+            with Server(args.state, args.port, args.cert, args.key, args.ca, provider) as server:
+                server.serve_forever()
 
 
 if __name__ == "__main__":

@@ -2,6 +2,8 @@
 
 ## Unreleased • 2026-12-27
 
+- Added certificate-bound OIDC, certificate rotation, temporary support, approval-bound trust delivery, audit replication, HEC acknowledgments, record holds, isolated tenant backups and same-host standby recovery. Reduced observed relay tail latency near capacity.
+
 - Added the Layer 8 private security console, scoped access, durable governance intake, health samples, evidence review, triage, policy review, metadata export and backup verification.
 - Added live Linux task evidence, descendant correlation, signed registry bundles, a Codex app-server observer, authenticated local journaling and a mutual TLS relay.
 - Added separate runtime and approval signers, supervised Linux worker receipts, lifecycle evidence checks and managed task review counts.

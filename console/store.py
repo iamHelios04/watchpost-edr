@@ -62,6 +62,17 @@ CREATE TABLE IF NOT EXISTS identities (
  pin TEXT PRIMARY KEY, tenant TEXT NOT NULL, name TEXT NOT NULL, role TEXT NOT NULL,
  endpoint TEXT, salt BLOB, verifier BLOB, enabled INTEGER DEFAULT 1,
  failures INTEGER DEFAULT 0, retry INTEGER DEFAULT 0, UNIQUE(tenant,name));
+CREATE TABLE IF NOT EXISTS superseded (pin TEXT PRIMARY KEY);
+CREATE TABLE IF NOT EXISTS federation (
+ pin TEXT PRIMARY KEY REFERENCES identities(pin), issuer TEXT NOT NULL, subject TEXT NOT NULL,
+ UNIQUE(issuer,subject));
+CREATE TABLE IF NOT EXISTS holds (
+ tenant TEXT, event TEXT, reason TEXT, PRIMARY KEY(tenant,event),
+ FOREIGN KEY(tenant,event) REFERENCES records(tenant,id));
+CREATE TABLE IF NOT EXISTS retired (
+ tenant TEXT, event TEXT, endpoint TEXT, hash TEXT, retired INTEGER, PRIMARY KEY(tenant,event));
+CREATE TABLE IF NOT EXISTS support (
+ pin TEXT PRIMARY KEY REFERENCES identities(pin), expires INTEGER, reason TEXT);
 CREATE TABLE IF NOT EXISTS endpoints (
  tenant TEXT, id TEXT, name TEXT, last_seen INTEGER, PRIMARY KEY(tenant,id));
 CREATE TABLE IF NOT EXISTS health (
@@ -72,9 +83,23 @@ CREATE TABLE IF NOT EXISTS records (
  priority TEXT, status TEXT, owner TEXT, revision INTEGER, hash TEXT, body BLOB,
  PRIMARY KEY(tenant,id), FOREIGN KEY(tenant,endpoint) REFERENCES endpoints(tenant,id));
 CREATE INDEX IF NOT EXISTS recent ON records(tenant,created DESC);
+CREATE TABLE IF NOT EXISTS usage(tenant TEXT PRIMARY KEY, total INTEGER NOT NULL);
+INSERT OR IGNORE INTO usage SELECT tenant,count(*) FROM records GROUP BY tenant;
+CREATE TRIGGER IF NOT EXISTS record_added AFTER INSERT ON records BEGIN
+ INSERT INTO usage VALUES(NEW.tenant,1) ON CONFLICT(tenant) DO UPDATE SET total=total+1;
+END;
+CREATE TRIGGER IF NOT EXISTS record_removed AFTER DELETE ON records BEGIN
+ UPDATE usage SET total=total-1 WHERE tenant=OLD.tenant;
+END;
 CREATE TABLE IF NOT EXISTS audit (
  seq INTEGER PRIMARY KEY, tenant TEXT, at INTEGER, actor TEXT, action TEXT, subject TEXT);
+CREATE TABLE IF NOT EXISTS audit_evidence(
+ seq INTEGER PRIMARY KEY REFERENCES audit(seq), metadata TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS history ON audit(tenant,seq DESC);
+CREATE TABLE IF NOT EXISTS releases (
+ tenant TEXT, endpoint TEXT, policy TEXT, revision INTEGER, expires INTEGER, hash TEXT,
+ body BLOB, signature BLOB, staged INTEGER, PRIMARY KEY(tenant,endpoint),
+ FOREIGN KEY(tenant,endpoint) REFERENCES endpoints(tenant,id));
 CREATE TABLE IF NOT EXISTS policies (
  tenant TEXT, id TEXT, title TEXT, scope TEXT, author TEXT, reviewer TEXT,
  status TEXT, created INTEGER, PRIMARY KEY(tenant,id));
@@ -103,21 +128,51 @@ def connect(directory):
 
 
 def audit(db, tenant, actor, action, subject):
-    db.execute(
+    row = db.execute(
         "INSERT INTO audit(tenant,at,actor,action,subject) VALUES(?,?,?,?,?)",
         (tenant, int(time.time()), actor, action, subject),
     )
+
+    if action in (
+        "received AI governance",
+        "received Investigation",
+        "Open",
+        "Resolved",
+        "Investigating",
+    ):
+        evidence = db.execute(
+            "SELECT endpoint,id,kind,priority,title,hash,revision FROM records WHERE tenant=? AND id=?",
+            (tenant, subject),
+        ).fetchone()
+        if evidence:
+            db.execute(
+                "INSERT INTO audit_evidence VALUES(?,?)", (row.lastrowid, wire(dict(evidence)).decode())
+            )
+
+
+def endpoint_room(db, tenant, endpoint):
+    if db.execute("SELECT 1 FROM endpoints WHERE tenant=? AND id=?", (tenant, endpoint)).fetchone():
+        return
+    if db.execute("SELECT count(*) FROM endpoints WHERE tenant=?", (tenant,)).fetchone()[0] >= 512:
+        reject("endpoint capacity")
 
 
 def enroll(db, tenant, name, role, pin, endpoint=None, secret=None):
     identifier(tenant)
     text(name, 64)
-    if role not in ("admin", "analyst", "viewer", "relay"):
+    if not db.in_transaction:
+        db.execute("BEGIN IMMEDIATE")
+    if db.execute("SELECT 1 FROM superseded WHERE pin=?", (pin,)).fetchone():
+        reject("retired certificate")
+    if role not in ("admin", "analyst", "viewer", "relay", "archive", "support"):
         reject("unknown role")
-    if role == "relay":
-        if db.execute("SELECT count(*) FROM endpoints WHERE tenant=?", (tenant,)).fetchone()[0] >= 512:
-            reject("endpoint capacity")
+    if role == "archive":
+        if endpoint is not None:
+            reject("archive identity is tenant-scoped")
+        salt = verifier = None
+    elif role == "relay":
         identifier(endpoint)
+        endpoint_room(db, tenant, endpoint)
         db.execute(
             "INSERT INTO endpoints(tenant,id,name) VALUES(?,?,?) ON CONFLICT DO NOTHING",
             (tenant, endpoint, name),
@@ -137,6 +192,13 @@ def enroll(db, tenant, name, role, pin, endpoint=None, secret=None):
 
 def insert(db, tenant, endpoint, event, kind, title, priority, raw, actor):
     checksum = digest(raw)
+    retired = db.execute(
+        "SELECT endpoint,hash FROM retired WHERE tenant=? AND event=?", (tenant, event)
+    ).fetchone()
+    if retired:
+        if retired["endpoint"] != endpoint or retired["hash"] != checksum:
+            reject("conflicting retired event")
+        return checksum
     existing = db.execute(
         "SELECT hash,endpoint FROM records WHERE tenant=? AND id=?", (tenant, event)
     ).fetchone()
@@ -144,7 +206,8 @@ def insert(db, tenant, endpoint, event, kind, title, priority, raw, actor):
         if existing["hash"] != checksum or existing["endpoint"] != endpoint:
             reject("conflicting event")
         return checksum
-    if db.execute("SELECT count(*) FROM records WHERE tenant=?", (tenant,)).fetchone()[0] >= 20000:
+    usage = db.execute("SELECT total FROM usage WHERE tenant=?", (tenant,)).fetchone()
+    if usage and usage[0] >= 20000:
         reject("tenant capacity")
     now = int(time.time())
     status = "Open" if priority else "Observed"
@@ -281,6 +344,7 @@ def import_case(db, tenant, endpoint, raw):
     priority = finding.get("triage_priority", "review")
     if priority not in ("high", "medium", "low", "review"):
         reject("invalid case priority")
+    endpoint_room(db, tenant, endpoint)
     db.execute(
         "INSERT INTO endpoints(tenant,id,name) VALUES(?,?,?) ON CONFLICT DO NOTHING",
         (tenant, endpoint, endpoint),
@@ -339,6 +403,29 @@ def heartbeat(db, user, raw, event):
     return checksum
 
 
+def rotate(db, tenant, old, new):
+    """Keep the operator identity, role and issuer while retiring its old certificate."""
+    identifier(tenant)
+    db.execute("BEGIN IMMEDIATE")
+    row = db.execute(
+        "SELECT name FROM identities WHERE tenant=? AND pin=? AND enabled=1", (tenant, old)
+    ).fetchone()
+    if (
+        not row
+        or db.execute(
+            "SELECT 1 FROM identities WHERE pin=? UNION ALL SELECT 1 FROM superseded WHERE pin=?",
+            (new, new),
+        ).fetchone()
+    ):
+        reject("expected an active identity and an unused replacement certificate")
+    db.execute("PRAGMA defer_foreign_keys=ON")
+    db.execute("INSERT INTO superseded VALUES(?)", (old,))
+    db.execute("DELETE FROM support WHERE pin=?", (old,))
+    db.execute("UPDATE identities SET pin=? WHERE pin=?", (new, old))
+    db.execute("UPDATE federation SET pin=? WHERE pin=?", (new, old))
+    audit(db, tenant, "local operator", "rotated certificate", row["name"] + " " + old + " " + new)
+
+
 def revoke(db, tenant, pin):
     identifier(tenant)
     changed = db.execute(
@@ -349,15 +436,20 @@ def revoke(db, tenant, pin):
     audit(db, tenant, "local operator", "revoked certificate", pin)
 
 
-def backup(db, target):
+def backup(db, target, tenant=None):
     """Take a consistent installation backup into a new private file."""
     fd = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
     try:
         try:
             out = sqlite3.connect(target)
             try:
-                db.backup(out)
-                if out.execute("PRAGMA integrity_check").fetchall() != [("ok",)]:
+                if tenant is None:
+                    db.backup(out)
+                else:
+                    tenant_snapshot(db, out, identifier(tenant))
+                if out.execute("PRAGMA foreign_key_check").fetchone() or out.execute(
+                    "PRAGMA integrity_check"
+                ).fetchall() != [("ok",)]:
                     reject("backup verification failed")
             finally:
                 out.close()
@@ -372,3 +464,65 @@ def backup(db, target):
             raise
     finally:
         os.close(fd)
+
+
+def tenant_snapshot(db, out, tenant):
+    """Build a fresh recovery DB. Never copy another tenant's pages or login material."""
+    if db.in_transaction:
+        reject("expected an idle source connection")
+    out.executescript(SCHEMA)
+    db.execute("BEGIN")
+    try:
+        if not db.execute("SELECT 1 FROM audit WHERE tenant=?", (tenant,)).fetchone():
+            reject("unknown tenant")
+        with out:
+            for table in ("endpoints", "health", "records", "holds", "retired", "audit", "policies"):
+                rows = db.execute(f"SELECT * FROM {table} WHERE tenant=?", (tenant,))
+                marks = ",".join("?" for _ in rows.description)
+                out.executemany(f"INSERT INTO {table} VALUES({marks})", rows)
+            out.executemany(
+                "INSERT INTO audit_evidence VALUES(?,?)",
+                db.execute(
+                    "SELECT e.* FROM audit_evidence e JOIN audit a ON a.seq=e.seq WHERE a.tenant=?",
+                    (tenant,),
+                ),
+            )
+            # Restoring a snapshot must not reauthorize an old distribution.
+            out.execute("UPDATE policies SET status='Archived' WHERE status IN ('Approved','Pending')")
+            audit(
+                out, tenant, "local operator", "isolated tenant recovery", "fresh enrollment required"
+            )
+    finally:
+        db.rollback()
+
+
+def disposition(db, tenant, event, operation, reason, before=None):
+    identifier(tenant)
+    text(reason, 250)
+    text(event, 64)
+    db.execute("BEGIN IMMEDIATE")
+    row = db.execute("SELECT * FROM records WHERE tenant=? AND id=?", (tenant, event)).fetchone()
+    if not row:
+        reject("unknown record")
+    if operation == "hold":
+        db.execute("INSERT INTO holds VALUES(?,?,?)", (tenant, event, reason))
+    elif operation == "release":
+        if db.execute("DELETE FROM holds WHERE tenant=? AND event=?", (tenant, event)).rowcount != 1:
+            reject("missing hold")
+    elif operation == "retire":
+        if (
+            not before
+            or before > time.time()
+            or row["created"] >= before
+            or row["status"] not in ("Resolved", "Observed")
+            or db.execute("SELECT 1 FROM holds WHERE tenant=? AND event=?", (tenant, event)).fetchone()
+        ):
+            reject("record ineligible for retirement")
+        db.execute(
+            "INSERT INTO retired VALUES(?,?,?,?,?)",
+            (tenant, event, row["endpoint"], row["hash"], int(time.time())),
+        )
+        db.execute("DELETE FROM records WHERE tenant=? AND id=?", (tenant, event))
+    else:
+        reject("unknown operation")
+    audit(db, tenant, "local operator", operation, event + " " + reason)

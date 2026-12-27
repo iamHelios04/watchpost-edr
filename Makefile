@@ -45,3 +45,8 @@ build-receiver:
 test-console: build-receiver
 	python3 -B tests/integration/layer8_console.py
 	python3 -B tests/integration/layer7_relay.py
+
+.PHONY: test-console-services
+test-console-services: test-console
+	python3 -B tests/integration/layer8_services.py
+	python3 -B tests/integration/layer8_recovery.py

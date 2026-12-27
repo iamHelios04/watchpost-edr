@@ -191,3 +191,17 @@ On the two-core Intel Celeron 847 development host with GOMAXPROCS=1, Go benchma
 One complete CLI run against the encrypted synthetic reference (48 records) and cumulative current snapshot (58 records) took 70 ms wall time, including authenticated reads, model fitting, rule evaluation and report output. This single-host lab measurement does not establish sustained throughput, customer latency or fleet memory requirements. [Dataset, model and accuracy evidence](docs/development/layer4-behavior.md)
 
 **2026-12-27 Layer 7 local journal.** The one-minute synthetic run targeted 50 records/s and verified 3,000 records after reopening. Elapsed 59.985 s, Python CPU 6.662 s, peak RSS 20,352 KiB, SQLite database 1,384,448 bytes. Append latency p50 4.708 ms, p99 8.909 ms, maximum 14.673 ms. This measures metadata append on the lab host. End-to-end sensor, network delivery and fleet overhead require separate trials.
+
+## Layer 8 console recovery
+
+On 2026-12-27 the unprivileged loopback fixture `tests/integration/layer8_recovery.py` seeded 512 inventory rows and 19,872 synthetic metadata records in disposable storage. Four mutual TLS clients each submitted 32 unique governance signals. Times cover request through receipt, including TLS and database commits. After the writes the fixture checked the 20,000-row ceiling, refused one extra record, killed the disposable active process and probed the local standby with a new TLS connection. Takeover starts after confirmed process exit. Child peak RSS is the largest terminated child reported by `RUSAGE_CHILDREN`.
+
+| Run | Write phase, s | Median, ms | p99, ms | Max, ms | Takeover, ms | Child peak, KiB |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Initial | 2.379 | 36.67 | 566.86 | 968.98 | — | — |
+| Revised 1 | 1.525 | 45.55 | 67.40 | 81.02 | 38.7 | 58,328 |
+| Revised 2 | 1.862 | 49.37 | 147.87 | 168.29 | 34.0 | 58,420 |
+| Revised 3 | 1.552 | 45.53 | 99.50 | 127.51 | 36.0 | 58,072 |
+| Final regression | 1.534 | 46.45 | 72.64 | 73.02 | 34.6 | 58,312 |
+
+The revised path maintains counts in the same transaction as the records and serializes local relay writes before SQLite contention. The trials show higher median latency and lower tail latency. The final run checked all 128 priority records by count after recovery, sampled the last payload of each writer, retried a prior receipt, denied the old session and passed the database integrity check. This short fixture neither simulates 512 concurrent machines nor measures a host outage, in-flight power loss or sustained throughput.

@@ -23,6 +23,7 @@ from console.store import (
     backup,
     connect,
     digest,
+    disposition,
     enroll,
     import_case,
     revoke,
@@ -31,7 +32,7 @@ from console.store import (
 from tools.task_journal import Journal, Relay
 
 
-def check_browser(origin, credentials, secret, screenshot):
+def check_browser(origin, credentials, secret, screenshot, support):
     from playwright.sync_api import expect, sync_playwright
 
     cert, key = credentials
@@ -69,6 +70,29 @@ def check_browser(origin, credentials, secret, screenshot):
             for tab in ("Endpoints", "Operators", "Policies", "Audit log", "Exports"):
                 page.locator("nav button").filter(has_text=tab).click()
                 expect(page.locator("#title")).to_have_text(tab)
+            page.locator("nav button").filter(has_text="Operators").click()
+            page.get_by_placeholder("Support ticket or reason").fill("test-4")
+            page.get_by_text("Grant 30 minutes").click()
+            page.get_by_text("End access").wait_for()
+            helper = browser.new_page(
+                ignore_https_errors=True,
+                client_certificates=[
+                    {"origin": origin, "certPath": str(support[0]), "keyPath": str(support[1])}
+                ],
+            )
+            helper.set_default_timeout(6000)
+            helper.on("pageerror", lambda error: errors.append(str(error)))
+            helper.goto(origin)
+            helper.locator("#signin input").fill(secret)
+            helper.locator("#signin button").click()
+            expect(helper.locator("#title")).to_have_text("Endpoints")
+            expect(helper.locator("nav button")).to_have_count(1)
+            page.get_by_placeholder("Support ticket or reason").fill("test-4 complete")
+            page.get_by_text("End access").click()
+            page.get_by_text("Grant 30 minutes").wait_for()
+            helper.locator("#refresh").click()
+            expect(helper.locator("#signin")).to_be_visible()
+            helper.close()
             page.locator("#logout").click()
             page.locator("#signin").wait_for()
             assert not errors, errors
@@ -91,6 +115,7 @@ def run(d, browser, screenshot, heartbeat):
         "Kai": "analyst",
         "Lee": "viewer",
         "Outside": "admin",
+        "Support": "support",
         "linux-lab-01": "relay",
     }
     clients = {name: certificate(d, name, "extendedKeyUsage=clientAuth") for name in roles}
@@ -214,6 +239,16 @@ def run(d, browser, screenshot, heartbeat):
             api("Lee", "login", {"password": secrets.token_hex(16)}, 401)
             for name in ("Mira", "Outside", "Kai", "Lee"):
                 api(name, "login", {"password": secret})
+            api("Support", "login", {"password": secret}, 403)
+            api("Outside", "support", {"name": "Support", "minutes": 15, "reason": "case-3"}, 400)
+            api("Mira", "support", {"name": "Support", "minutes": 15, "reason": "case-3"})
+            api("Support", "login", {"password": secret})
+            grant = api("Support", "dashboard")
+            assert grant["endpoints"] and not grant["items"] and "summary" not in grant
+            api("Support", "record?id=" + key, code=403)
+            api("Support", "audit", code=403)
+            api("Mira", "support", {"name": "Support", "minutes": 0, "reason": "complete"})
+            api("Support", "dashboard", code=403)
             assert api("Outside", "dashboard")["total"] == 0
             dashboard = api("Mira", "dashboard")
             assert dashboard["total"] == 7
@@ -266,7 +301,46 @@ def run(d, browser, screenshot, heartbeat):
                 "PASS relay receipt, deduplication, isolation, role changes, conflict handling, policy review and export"
             )
             if browser:
-                check_browser(origin, clients["Mira"], secret, screenshot)
+                check_browser(origin, clients["Mira"], secret, screenshot, clients["Support"])
+            import time
+
+            with closing(connect(d)) as db:
+                isolated = d / "isolated"
+                isolated.mkdir()
+                backup(db, isolated / "console.db", tenant)
+                with closing(connect(isolated)) as clone:
+                    assert clone.execute("SELECT count(*) FROM records").fetchone()[0] == 7
+                    assert not clone.execute("SELECT 1 FROM identities").fetchone()
+                    assert not clone.execute(
+                        "SELECT 1 FROM audit WHERE tenant!=?", (tenant,)
+                    ).fetchone()
+                    assert not clone.execute(
+                        "SELECT 1 FROM policies WHERE status='Approved'"
+                    ).fetchone()
+                selected = db.execute(
+                    "SELECT * FROM records WHERE status='Observed' LIMIT 1"
+                ).fetchone()
+                event_id = selected["id"]
+                # Make the synthetic sample unambiguously older than the retirement cutoff.
+                db.execute(
+                    "UPDATE records SET created=created-60 WHERE tenant=? AND id=?", (tenant, event_id)
+                )
+                db.commit()
+                disposition(db, tenant, event_id, "hold", "test")
+                db.commit()
+                try:
+                    disposition(db, tenant, event_id, "retire", "test", int(time.time()))
+                except ValueError:
+                    db.rollback()
+                else:
+                    raise AssertionError("retired held evidence")
+                disposition(db, tenant, event_id, "release", "test")
+                db.commit()
+                disposition(db, tenant, event_id, "retire", "test", int(time.time()))
+                db.commit()
+                assert relay(event_id, selected["body"]) == (event_id, selected["hash"])
+                assert not db.execute("SELECT 1 FROM records WHERE id=?", (event_id,)).fetchone()
+            print("PASS temporary support, isolated recovery, retention hold and retired replay")
         finally:
             host.shutdown()
             thread.join(timeout=3)
