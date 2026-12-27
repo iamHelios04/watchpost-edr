@@ -1,17 +1,36 @@
 "use strict";
 const $ = (selector) => document.querySelector(selector);
 const tabs = [
-  ["Overview", "◫"],
-  ["Alerts", "△"],
-  ["Endpoints", "▣"],
-  ["Investigations", "◎"],
-  ["AI governance", "◇"],
-  ["Policies", "≡"],
-  ["Operators", "♙"],
-  ["Audit log", "◷"],
-  ["Exports", "↓"],
-  ["Rollouts", "↗"],
+  ["Overview", "M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z"],
+  ["Alerts", "M12 3 2 21h20L12 3zM12 10v4m0 3v.3"],
+  ["Endpoints", "M2 4h20v13H2zM8 21h8m-4 0v-4"],
+  ["Investigations", "M18 10.5a7.5 7.5 0 1 1-15 0 7.5 7.5 0 0 1 15 0ZM16 16l5 5M7 11h2l1-3 2 5 1-2h2"],
+  ["AI governance", "m10 4 2.5 6.5L19 13l-6.5 2.5L10 22l-2.5-6.5L1 13l6.5-2.5ZM19 2v6m-3-3h6"],
+  ["Policies", "M12 2 3 6v5q0 7 9 11 9-4 9-11V6ZM8 12l3 3 5-6"],
+  ["Operators", "M14 8a4 4 0 1 1-8 0 4 4 0 1 1 8 0ZM2 21a8 6 0 0 1 16 0M18 5q6 3 0 6m1 5q3 1 3 5"],
+  ["Audit log", "M3 11a9 9 0 1 1 2 7M3 5v6h6m3-4v5l3 2"],
+  ["Exports", "M12 2v14m-5-5 5 5 5-5M3 16v5h18v-5"],
+  ["Rollouts", "M12 2 2 7l10 5 10-5ZM2 12l10 5 10-5M2 17l10 5 10-5"],
 ];
+const paths = {
+  ...Object.fromEntries(tabs),
+  building: "M4 21V3h11v18M2 21h20M15 9h5v12M8 7h3M8 11h3M8 15h3",
+  refresh: "M20 10a8 8 0 1 0-1 7M20 4v6h-6",
+  search: "M17 10a7 7 0 1 1-14 0 7 7 0 0 1 14 0ZM15 15l6 6",
+  priority: "M12 2 3 6v5q0 7 9 11 9-4 9-11V6ZM12 7v5m0 3v.3",
+  arrow: "M6 18 18 6M7 6h11v11",
+};
+function icon(key) {
+  const ns = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(ns, "svg");
+  svg.setAttribute("aria-hidden", "true");
+  svg.setAttribute("viewBox", "0 0 24 24");
+  const path = document.createElementNS(ns, "path");
+  path.setAttribute("d", paths[key]);
+  svg.append(path);
+  return svg;
+}
+for (const slot of document.querySelectorAll("[data-icon]")) slot.append(icon(slot.dataset.icon));
 let view = "Overview",
   page = 0,
   request = 0,
@@ -61,6 +80,7 @@ function reset() {
   $("#table").replaceChildren();
   $("#extra").replaceChildren();
   data = null;
+  windowHours = 24;
   view = "Overview";
   page = 0;
 }
@@ -117,88 +137,162 @@ function hourlyCounts() {
     (_, i) => counts.get(first + i) || { hour: first + i, events: 0, alerts: 0 },
   );
 }
+let windowHours = 24;
+const colors = ["#36d9bb", "#fb7487", "#ffb85f", "#8397b4", "#79b7ff", "#b6a0fa"];
 function graph() {
+  $("#tip").hidden = true;
   if (!data || $("#overview-panels").hidden) return;
-  const canvas = $("canvas"),
+  const canvas = $("#chart canvas"),
     w = canvas.clientWidth,
     h = canvas.clientHeight;
+  if (w < 100 || !h) return;
   const ratio = window.devicePixelRatio || 1;
   canvas.width = w * ratio;
   canvas.height = h * ratio;
   const c = canvas.getContext("2d");
   c.scale(ratio, ratio);
-  const values = hourlyCounts();
-  const max = Math.ceil(Math.max(1, ...values.map((v) => v.events)) / 4) * 4;
-  const dx = (w - 75) / 24;
+  const values = hourlyCounts().slice(-windowHours);
+  const peak = Math.max(1, ...values.map((v) => v.events));
+  const steps = Math.min(4, peak);
+  const max = Math.ceil(peak / steps) * steps;
   c.font = "11px system-ui";
-  c.fillStyle = "#617184";
-  for (let i = 0; i <= 4; i++) {
-    const y = 12 + i * 37;
-    c.fillText(String((max * (4 - i)) / 4), 12, y + 4);
-    c.fillStyle = "#edf1f4";
-    c.fillRect(47, y, w - 66, 1);
-    c.fillStyle = "#617184";
+  const left = c.measureText(String(max)).width + 13,
+    right = w - 20,
+    base = h - 28;
+  const dx = (right - left) / (values.length - 1);
+  const x = (i) => left + i * dx,
+    y = (n) => base - ((base - 10) * n) / max;
+  c.fillStyle = "#9caec5";
+  c.strokeStyle = "#293b52";
+  c.setLineDash([3, 4]);
+  c.textAlign = "right";
+  for (let i = 0; i <= steps; i++) {
+    const value = (max * i) / steps,
+      py = y(value);
+    c.fillText(String(value), left - 10, py + 4);
+    c.beginPath();
+    c.moveTo(left, py);
+    c.lineTo(right, py);
+    c.stroke();
   }
+  c.textAlign = "center";
+  const step = Math.ceil(55 / dx);
   values.forEach((v, i) => {
-    const x = 49 + i * dx;
-    const flagged = (v.alerts * 148) / max;
-    const ordinary = ((v.events - v.alerts) * 148) / max;
-    c.fillStyle = "#b85321";
-    c.fillRect(x, 160 - flagged, dx * 0.72, flagged);
-    c.fillStyle = "#087e71";
-    c.fillRect(x, 160 - flagged - ordinary, dx * 0.72, ordinary);
-    if (i % (w < 520 ? 6 : 3) === 0) {
-      c.fillStyle = "#617184";
-      c.fillText(String(v.hour % 24).padStart(2, "0") + ":00", x, 182);
-    }
+    if (i % step === 0) c.fillText(String(v.hour % 24).padStart(2, "0") + ":00", x(i), h - 6);
   });
-  c.fillStyle = "#617184";
-  c.fillText("UTC", w - 38, 182);
-}
-function overviewPanels() {
-  const { active, high, investigating, governance } = data.summary;
-  const counts = new Map(healthStates.map((state) => [state, 0]));
-  for (const endpoint of data.endpoints)
-    counts.set(endpoint.health_status, counts.get(endpoint.health_status) + 1);
-  const recent = counts.get("Recent") + counts.get("Recent with failures");
-  const cards = [
-    ["Active alerts", active, investigating + " investigating", "Alerts"],
-    ["High-priority active", high, "Subset of active alerts", "Alerts"],
-    ["Tracked endpoints", data.endpoints.length, recent + " with recent samples", "Endpoints"],
-    ["AI governance records", governance, "All retained governance records", "AI governance"],
-  ];
-  for (const [name, count, detail, destination] of cards) {
-    const card = button(name, () => navigate(destination), "metric");
-    card.append(el("b", count.toLocaleString()), el("span", detail, "metric-detail"));
-    $("#metrics").append(card);
+  c.setLineDash([]);
+  function series(key, color) {
+    c.beginPath();
+    values.forEach((v, i) => c.lineTo(x(i), y(v[key])));
+    c.lineWidth = 2.3;
+    c.lineJoin = "round";
+    c.strokeStyle = color;
+    c.stroke();
+    if (key === "events") {
+      c.lineTo(right, base);
+      c.lineTo(left, base);
+      const fade = c.createLinearGradient(0, 0, 0, base);
+      fade.addColorStop(0, color + "60");
+      fade.addColorStop(1, color + "05");
+      c.fillStyle = fade;
+      c.fill();
+    }
+    c.fillStyle = color;
+    values.forEach((v, i) => {
+      if (!v[key]) return;
+      c.beginPath();
+      c.arc(x(i), y(v[key]), key === "events" ? 4 : 2.7, 0, 2 * Math.PI);
+      c.fill();
+    });
   }
-  const hours = hourlyCounts();
-  const records = hours.reduce((total, hour) => total + hour.events, 0);
-  const alerts = hours.reduce((total, hour) => total + hour.alerts, 0);
+  series("events", colors[0]);
+  c.setLineDash([5, 4]);
+  series("alerts", colors[2]);
+  const tip = $("#tip");
+  canvas.onpointermove = (event) => {
+    const i = Math.min(values.length - 1, Math.max(0, Math.round((event.offsetX - left) / dx)));
+    const v = values[i];
+    tip.textContent =
+      utc.format(v.hour * 3600000) +
+      " UTC\n" +
+      v.events.toLocaleString() +
+      " total · " +
+      v.alerts.toLocaleString() +
+      " flagged";
+    tip.hidden = false;
+    tip.style.left = Math.max(0, Math.min(w - tip.offsetWidth, x(i) - tip.offsetWidth / 2)) + "px";
+  };
+  canvas.onpointerleave = () => (tip.hidden = true);
+}
+function activity() {
+  const hours = hourlyCounts().slice(-windowHours);
+  const records = hours.reduce((sum, row) => sum + row.events, 0);
+  const flagged = hours.reduce((sum, row) => sum + row.alerts, 0);
   $("#chart-totals").textContent =
-    records.toLocaleString() + " records · " + alerts.toLocaleString() + " flagged";
+    records.toLocaleString() + " records · " + flagged.toLocaleString() + " flagged";
+  for (const b of document.querySelectorAll("#ranges button"))
+    b.setAttribute("aria-pressed", String(Number(b.value) === windowHours));
   table(
     ["UTC hour", "Other records", "Flagged", "Total"],
     hours
-      .slice()
       .reverse()
       .map((hour) => [
-        utc.format(hour.hour * 3600 * 1000),
+        utc.format(hour.hour * 3600000),
         hour.events - hour.alerts,
         hour.alerts,
         hour.events,
       ]),
     $("#hourly-table"),
   );
+  graph();
+}
+for (const b of document.querySelectorAll("#ranges button"))
+  b.onclick = () => {
+    windowHours = Number(b.value);
+    activity();
+  };
+function overviewPanels() {
+  const { active, high, investigating, governance } = data.summary;
+  const counts = new Map(healthStates.map((state) => [state, 0]));
+  for (const endpoint of data.endpoints)
+    counts.set(endpoint.health_status, counts.get(endpoint.health_status) + 1);
+  const total = data.endpoints.length;
+  const recent = counts.get("Recent") + counts.get("Recent with failures");
+  const cards = [
+    ["Active alerts", active, investigating + " investigating", "Alerts"],
+    ["High priority", high, "Of active alerts", "Alerts", "priority"],
+    ["Tracked endpoints", total, recent + " with recent samples", "Endpoints"],
+    ["AI governance", governance, "Retained records", "AI governance"],
+  ];
+  for (const [name, count, detail, destination, symbol] of cards) {
+    const card = button(undefined, () => navigate(destination), "metric");
+    const title = el("span", name, "metric-name");
+    title.prepend(icon(symbol || destination));
+    title.append(icon("arrow"));
+    card.append(title, el("b", count.toLocaleString()), el("span", detail, "metric-detail"));
+    $("#metrics").append(card);
+  }
+  activity();
+  let offset = 0;
+  const arcs = [];
+  $("#endpoint-total").textContent = total.toLocaleString();
+  $(".ring span").textContent = total === 1 ? "Endpoint" : "Endpoints";
   $("#health-counts").replaceChildren(
-    ...healthStates.map((state) => {
+    ...healthStates.map((state, i) => {
+      const count = counts.get(state);
       const row = el("div");
-      const label = el("dt");
-      label.append(healthPill(state));
-      row.append(label, el("dd", counts.get(state).toLocaleString()));
+      const label = el("dt", state);
+      label.style.setProperty("--dot", colors[i]);
+      row.append(label, el("dd", count.toLocaleString()));
+      if (count) {
+        const end = offset + (count / total) * 360;
+        arcs.push(colors[i] + " " + offset + "deg " + end + "deg");
+        offset = end;
+      }
       return row;
     }),
   );
+  $("#donut").style.background = total ? "conic-gradient(" + arcs.join(",") + ")" : "";
 }
 function healthPill(status) {
   const tone = {
@@ -280,8 +374,16 @@ function records() {
           : choose(["Open", "Investigating", "Resolved"], item.status, (status) =>
               api("triage", { id: item.id, revision: item.revision, status }),
             );
+      const activity = el("div", undefined, "record");
+      const glyph = el("span", undefined, item.priority ? "risk" : "");
+      glyph.append(
+        icon(
+          item.priority ? "Alerts" : item.kind === "AI governance" ? "AI governance" : "Investigations",
+        ),
+      );
+      activity.append(glyph, title);
       return [
-        title,
+        activity,
         names.get(item.endpoint) || item.endpoint,
         item.priority ? pill(item.priority) : "—",
         status,
@@ -453,18 +555,25 @@ async function load() {
   $("#shell").hidden = false;
   $("#actor").textContent = data.actor;
   $("#role").textContent = data.role;
-  $("#tenant").textContent = "Tenant · " + data.tenant;
+  $("#tenant").textContent = data.tenant;
+  $("#avatar").textContent = Array.from(data.actor)[0]?.toUpperCase() || "";
+  $("#date").textContent = new Date(data.now * 1000).toLocaleDateString(undefined, {
+    weekday: "long",
+    month: "long",
+    day: "numeric",
+    year: "numeric",
+  });
   $("#title").textContent = view;
   $("#time").textContent = "Updated " + new Date(data.now * 1000).toLocaleTimeString();
   $("nav").replaceChildren(
     ...(data.role === "support"
       ? [tabs[2]]
       : tabs.slice(0, data.role === "admin" ? tabs.length : 6)
-    ).map(([tab, icon]) => {
+    ).map(([tab]) => {
       const b = button(tab, () => navigate(tab), view === tab ? "active" : "");
-      const glyph = el("b", icon);
-      glyph.setAttribute("aria-hidden", "true");
-      b.prepend(glyph);
+      b.prepend(icon(tab));
+      if (tab === "Alerts" && data.summary.active)
+        b.append(el("span", data.summary.active.toLocaleString(), "active-count"));
       if (view === tab) b.setAttribute("aria-current", "page");
       return b;
     }),
@@ -473,11 +582,10 @@ async function load() {
   $("#metrics").replaceChildren();
   $("#overview-panels").hidden = !overview;
   if (overview) overviewPanels();
-  graph();
   $("#extra").className = "";
   $("#extra").replaceChildren();
   $("#label").textContent = overview
-    ? "Recent console records"
+    ? "Recent activity"
     : view === "Rollouts"
       ? "Linux release progress"
       : view === "Endpoints"
@@ -491,7 +599,7 @@ async function load() {
               : view === "Audit log"
                 ? "Operator and relay actions"
                 : data.total + " records";
-  $("#search").hidden = special || data.role === "support";
+  $("#query").hidden = special || data.role === "support";
   $("#pager").hidden =
     view === "Audit log" ? page === 0 && more.length < 50 : special || data.total <= 30;
   $("#prev").disabled = !page;

@@ -2,6 +2,8 @@
 
 ## Unreleased • 2026-12-27
 
+- Redesigned the Watchpost console with a dark theme, selectable activity windows, collector health breakdown and mobile activity rows.
+
 - Added exact hourly console activity counts, collector sample status and evidence metadata to the management dashboard.
 - Added Linux canary release coordination, independent rollback, retirement, issuer key refresh, tenant admission limits, HEC destination binding, encrypted tenant recovery and private systemd service definitions.
 

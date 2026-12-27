@@ -1,5 +1,11 @@
 # Project status • 2026-12-27
 
+## 2026-12-27 • Watchpost console and browser access
+
+Redesigned sign-in, navigation, activity, and collector health. The chart, hover details and accessible table use the same 6, 12 or 24 UTC hour buckets. The first phone layout check exposed overflow from the activity header. The corrected layout passed the 390-pixel document and table checks. The read-only sample preview also passed Chromium checks at 320, 390, 840, 1120 and 1440 pixels. Its fixed sample contained 5, 10 and 12 records in those three windows, including 3, 4 and 4 flagged records respectively.
+
+The Layer 8 console, services and fleet browser suites passed, including SSO, temporary support revocation and the intentional corrupt release rejection. A separate local check used the encrypted preview identity with server certificate validation to sign in as an analyst, read the dashboard and sign out. The TLS listener refused a missing client certificate. The synthetic preview returned 404 for the identity and password filenames. Native Mac Keychain import and Safari access from a second device remain unverified. No authentication policy change or release claim.
+
 ## 2026-12-27 • Layer 8 dashboard detail and accuracy
 
 The overview now reads a single tenant-scoped SQLite snapshot. It shows active and high-priority alerts, exact UTC hour counts for retained console records and the latest collector sample states. Evidence dialogs display record identity, receipt time and the content digest. Collector counters describe the reported session. The dashboard fixture checks the 90-second freshness boundary, future timestamps, reported failures, missing samples, retired endpoints, exact alert counts and responsive layout. The console operations suite and Chromium fixture passed. [Console guide](docs/development/layer8-console.md)

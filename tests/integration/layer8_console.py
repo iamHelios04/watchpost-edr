@@ -57,6 +57,14 @@ def check_browser(origin, credentials, secret, screenshot, support, expect_stale
                 ).to_have_text("1")
             page.get_by_text("Hourly counts in UTC").click()
             expect(page.locator("#hourly-table tbody tr")).to_have_count(24)
+            for hours in (6, 12, 24):
+                window = page.locator(f'#ranges button[value="{hours}"]')
+                window.click()
+                expect(window).to_have_attribute("aria-pressed", "true")
+                expect(page.locator("#hourly-table tbody tr")).to_have_count(hours)
+                expect(page.locator("#chart-totals")).to_have_text("7 records · 4 flagged")
+            page.locator("#chart canvas").hover()
+            expect(page.locator("#tip")).to_contain_text("UTC")
             page.get_by_text("Hourly counts in UTC").click()
             if screenshot:
                 page.screenshot(path=str(screenshot), full_page=True)
@@ -79,6 +87,9 @@ def check_browser(origin, credentials, secret, screenshot, support, expect_stale
             expect(page.locator("#metrics .metric b")).to_have_text(["3", "3", "1", "6"])
             expect(page.locator("#chart-totals")).to_have_text("7 records · 4 flagged")
             assert page.evaluate("document.documentElement.scrollWidth<=innerWidth")
+            assert page.locator("#table").evaluate("el => el.scrollWidth <= el.clientWidth")
+            page.locator("#metrics .metric").nth(2).click()
+            expect(page.locator("#title")).to_have_text("Endpoints")
             for tab in ("Endpoints", "Operators", "Policies", "Audit log", "Exports", "Rollouts"):
                 page.locator("nav button").filter(has_text=tab).click()
                 expect(page.locator("#title")).to_have_text(tab)
