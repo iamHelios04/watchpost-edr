@@ -111,24 +111,33 @@ func validate(d Declaration) error {
 		entity, err := hex.DecodeString(task.Entity)
 		if !events.ValidUUID(task.ID) || seen[task.ID] || task.PID == 0 || task.PID > 1<<31-1 ||
 			err != nil || len(entity) != 32 || hex.EncodeToString(entity) != task.Entity ||
-			task.Start == 0 || task.Start >= task.End ||
-			len(task.Files) > 64 || len(task.Peers) > 64 {
+			task.Start == 0 || task.Start >= task.End {
 			return errors.New("invalid task identity, window or policy size")
 		}
 		seen[task.ID] = true
-		for _, f := range task.Files {
-			inode, err := strconv.ParseUint(f.Inode, 10, 64)
-			if err != nil || inode == 0 || strconv.FormatUint(inode, 10) != f.Inode ||
-				f.Major > 4095 || f.Minor > 1048575 || access(f.Access) == 0 {
-				return errors.New("invalid file policy")
-			}
+		if err := validatePolicy(task.Files, task.Peers); err != nil {
+			return err
 		}
-		for _, p := range task.Peers {
-			ip, err := netip.ParseAddr(p.Address)
-			if err != nil || ip.Zone() != "" || ip.String() != p.Address ||
-				p.Port == 0 || ip.Is4() && p.Scope != 0 {
-				return errors.New("invalid network policy")
-			}
+	}
+	return nil
+}
+
+func validatePolicy(files []File, peers []Peer) error {
+	if len(files) > 64 || len(peers) > 64 {
+		return errors.New("task policy too large")
+	}
+	for _, f := range files {
+		inode, err := strconv.ParseUint(f.Inode, 10, 64)
+		if err != nil || inode == 0 || strconv.FormatUint(inode, 10) != f.Inode ||
+			f.Major > 4095 || f.Minor > 1048575 || access(f.Access) == 0 {
+			return errors.New("invalid file policy")
+		}
+	}
+	for _, p := range peers {
+		ip, err := netip.ParseAddr(p.Address)
+		if err != nil || ip.Zone() != "" || ip.String() != p.Address ||
+			p.Port == 0 || ip.Is4() && p.Scope != 0 {
+			return errors.New("invalid network policy")
 		}
 	}
 	return nil
@@ -148,6 +157,21 @@ func access(mode string) uint8 {
 }
 
 func verdict(task Task, event events.Event) string {
+	if f := event.FileActivity; f != nil {
+		var mode string
+		switch event.Action {
+		case "readv", "iter_read":
+			mode = "read"
+		case "writev", "iter_write":
+			mode = "write"
+		default:
+			return "unknown"
+		}
+		event.File = &events.File{DeviceMajor: f.Major, DeviceMinor: f.Minor, Inode: f.Inode, Access: mode}
+	}
+	if event.SocketActivity != nil {
+		return "unknown"
+	}
 	if file := event.File; file != nil {
 		var granted uint8
 		for _, f := range task.Files {
@@ -212,7 +236,7 @@ func evaluate(d Declaration, snap behavior.Description, lines [][]byte, manifest
 		}
 		sessionPresent = true
 		seen[e.EventID] = true
-		if e.Category != "process" && e.File == nil && e.Network == nil {
+		if e.Category != "process" && e.File == nil && e.Network == nil && e.FileActivity == nil && e.SocketActivity == nil {
 			continue
 		}
 		ns, err := strconv.ParseUint(e.Time.MonotonicNS, 10, 64)

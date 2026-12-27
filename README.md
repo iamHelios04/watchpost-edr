@@ -10,6 +10,8 @@ EDR stands for **Endpoint Detection and Response**. The Linux agent observes act
 
 > **Why do the commands say HELIOS?** HELIOS is the original engineering name. The Go module, binaries, service units and older documents still use `helios`. The commands below use the names in the source tree.
 
+[Live Linux task review](docs/development/layer7-live.md) follows an approved worker and its descendants, records selected Codex app-server permissions through a cooperating client and supports verified relay retries.
+
 ## How it works
 
 Imagine a shell starts a program that opens a file and connects to a server. With the relevant profiles enabled, Watchpost can record separate observations for each step. An investigator can follow the process identity across those records and see which operations succeeded.

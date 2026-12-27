@@ -299,6 +299,9 @@ func run() error {
 	finding := flag.String("open-finding", "", "open a reproduced finding from the selected detection or behavior scope")
 	format := flag.String("case-format", "html", "investigation export format")
 	audit := flag.String("investigation-audit", "", "dedicated private audit directory")
+	taskRoot := flag.String("task-root", "", "pinned administrative Ed25519 PEM for signed task trust bundles")
+	taskFloor := flag.Uint64("task-min-revision", 0, "minimum permitted signed trust revision")
+	taskLive := flag.Bool("task-live", false, "review a trusted local sensor stream for a signed task start")
 	taskTrust := flag.String("task-trust", "", "operator-provisioned scoped runtime and approval registry")
 	taskApproval := flag.String("task-approval", "", "signed independent task scope")
 	taskApprovalSig := flag.String("task-approval-signature", "", "detached task approval signature")
@@ -307,15 +310,15 @@ func run() error {
 	taskSignature := flag.String("task-signature", "", "detached binary Ed25519 task signature")
 	taskAuthority := flag.String("task-authority", "", "operator-pinned Ed25519 public key in PEM")
 	flag.Parse()
-	if *taskTrust != "" || *taskApproval != "" || *taskApprovalSig != "" || *taskTenant != "" || *taskDeclaration != "" || *taskSignature != "" || *taskAuthority != "" {
+	if *taskRoot != "" || *taskFloor != 0 || *taskLive || *taskTrust != "" || *taskApproval != "" || *taskApprovalSig != "" || *taskTenant != "" || *taskDeclaration != "" || *taskSignature != "" || *taskAuthority != "" {
 		if flag.NArg() != 0 || *verifyOnly || *bindings != "" || *clientIP != "" || *pinText != "" ||
 			*ca != "" || *cert != "" || *key != "" || *listen != "127.0.0.1:8443" ||
 			*behaviorTenant != "" || *detectTenant != "" || *finding != "" || *format != "html" ||
 			*baselineRoot != "" || *baselineSHA != "" {
-			return errors.New("task analysis requires an exclusive offline scope")
+			return errors.New("task analysis requires an dedicated analysis scope")
 		}
 		return (taskOptions{
-			root: *state, key: *storageKey, tenant: *taskTenant, endpoint: *endpoint,
+			admin: *taskRoot, floor: *taskFloor, live: *taskLive, root: *state, key: *storageKey, tenant: *taskTenant, endpoint: *endpoint,
 			trust: *taskTrust, approval: *taskApproval, approvalSig: *taskApprovalSig, declaration: *taskDeclaration, signature: *taskSignature, authority: *taskAuthority, audit: *audit,
 		}).evaluate(os.Stdout)
 	}

@@ -38,7 +38,7 @@ def claim_task(directory, scope, digest):
         os.close(fd)
 
 
-def supervise(approval, signature, pinned_approver, scope, claims, launch, wait, sign):
+def supervise(approval, signature, pinned_approver, scope, claims, launch, wait, sign, on_start=None):
     """Return the exit status, exact receipt bytes and detached signature.
 
     launch() returns a fresh subprocess.Popen. wait(child) must reap the
@@ -77,7 +77,15 @@ def supervise(approval, signature, pinned_approver, scope, claims, launch, wait,
         raise ValueError("approval expired before launch")
     start_ns = time.monotonic_ns()
     child = launch()
-    wait(child)
+    try:
+        if on_start is not None:
+            start = dict(version="WP-START-1", approval_sha256=hashlib.sha256(approval).hexdigest(),
+                         pid=child.pid, start_ns=str(start_ns), end_ns="0",
+                         started_unix=started, finished_unix=0)
+            body = json.dumps(start, separators=(",", ":")).encode()
+            on_start(body, sign(body))
+    finally:
+        wait(child)
     if child.returncode is None:
         raise RuntimeError("worker not reaped")
     end_ns = time.monotonic_ns()

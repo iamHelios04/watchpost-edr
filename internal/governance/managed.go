@@ -83,6 +83,10 @@ func canonicalJSON(raw []byte, target any) error {
 }
 
 func (in Inputs) verify(tenant, endpoint string, now int64) (Approval, Receipt, Proof, string, error) {
+	return in.verifyMode(tenant, endpoint, now, false)
+}
+
+func (in Inputs) verifyMode(tenant, endpoint string, now int64, live bool) (Approval, Receipt, Proof, string, error) {
 	var reg Registry
 	var a Approval
 	var r Receipt
@@ -97,10 +101,16 @@ func (in Inputs) verify(tenant, endpoint string, now int64) (Approval, Receipt, 
 		!events.ValidUUID(a.ID) || !events.ValidUUID(a.Session) || a.From <= 0 || a.Until <= a.From || a.Until-a.From > 86400 || a.Files == nil || a.Peers == nil {
 		return fail("invalid task approval")
 	}
-	if canonicalJSON(in.Receipt, &r) != nil || r.Version != "WP-LAUNCH-1" || r.Approval != sha(in.Approval) ||
-		r.Started < a.From || r.Finished >= a.Until || r.Finished < r.Started || r.Finished > now || r.Start >= r.End ||
+	if canonicalJSON(in.Receipt, &r) != nil || r.Approval != sha(in.Approval) || r.Started < a.From || r.Started > now || r.PID == 0 || r.PID > 1<<31-1 || r.Start == 0 {
+		return fail("invalid task launch")
+	}
+	if live {
+		if r.Version != "WP-START-1" || r.Finished != 0 || r.End != 0 || now >= a.Until {
+			return fail("invalid active task window")
+		}
+	} else if r.Version != "WP-LAUNCH-1" || r.Finished >= a.Until || r.Finished < r.Started || r.Finished > now || r.Start >= r.End ||
 		r.End-r.Start > uint64(r.Finished-r.Started+1)*uint64(time.Second) {
-		return fail("invalid task launch or approval window")
+		return fail("invalid completed task window")
 	}
 	seen := map[string]bool{}
 	var signer string

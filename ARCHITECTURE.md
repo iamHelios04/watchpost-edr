@@ -35,6 +35,8 @@ The offline Layer 7 evaluator verifies a signed runtime declaration bound to a t
 
 A second Layer 7 workflow uses separate approval and runtime keys. The signed supervisor receipt binds an approved task to one dedicated Linux worker. Managed reviews require a matching observed create, exec and exit and record both signing identities in the export audit.
 
+[Live task review](docs/development/layer7-live.md) consumes a local sensor pipe and a signed supervisor start. Provisional root observations and descendant references remain distinct from completed task evidence. A cooperating Codex client can publish selected permission metadata to the same scoped journal.
+
 ## Endpoint path
 
 M1 uses a foreground C eBPF sensor at sched_process_exec. It submits a fixed record with capture time and host TGID. An opt-in lab profile adds bounded process details. Separate per-CPU counters cover delivery into the ring. A Linux Go adapter owns the reader, link, programs and maps and decodes the native record. The portable schema validates normalized identity, time, provenance and process fields. One event object per line goes to a dedicated local stdout pipe. A second local pipe on stderr carries structured health. See the [sensor implementation](docs/architecture/linux-exec.md).

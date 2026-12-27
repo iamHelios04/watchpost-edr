@@ -166,3 +166,5 @@ Inject a directory-sync failure after publish and after retirement. Require repl
 **Layer 7 offline task review.** Run `python3 -B tests/integration/layer7_tasks.py` after `make verify build-receiver`. Check signature and snapshot binding, attribution abstention, file and peer scope, exact event digests, unchanged evidence and export receipts. Native runtime attribution and deployment remain separate acceptance tests.
 
 Run the authorized [native worker test](docs/development/layer7-governance.md#linux-reproduction) to verify approval rejection, independent key revocation, lifecycle completeness and real file scope verdicts. Test key overlap and expiry with go test ./internal/governance.
+
+**Layer 7 live checks.** Run make verify build-receiver and targeted Go race checks. Run tests/integration/layer7_tasks.py, layer7_journal.py, layer7_relay.py and layer7_codex.py with the absolute local CLI path for the last fixture. Run the authorized layer7_native.py reproduction and layer7_benchmark.py for the bounded journal measurement. [Acceptance matrix](docs/development/layer7-live.md#acceptance-evidence-and-boundaries)

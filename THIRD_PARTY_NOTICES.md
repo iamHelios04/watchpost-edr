@@ -22,3 +22,5 @@ Endpoint CSR enrollment, capability clearing and the telemetry additions reuse t
 The optional Debian lab packaging tests use installed dpkg-deb, dpkg, Python and OpenSSL command-line tools. These build tools are not bundled. Review redistribution of binaries and notices separately before release.
 
 The optional Layer 7 supervisor adapter uses Python 3 and the host OpenSSL executable for approval verification. The native fixture uses an independently installed Codex CLI for a local version query. No CLI or model is bundled.
+
+The optional supervisor journal uses Python standard library sqlite3, hashlib, hmac, ssl and http.client. The host supplies SQLite and OpenSSL. No new Go module is required.

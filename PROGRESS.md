@@ -1,5 +1,9 @@
 # Project status • 2026-12-27
 
+## 2026-12-27 • Live governance, trust bundles and delivery
+
+Added provisional Linux process-tree review, Codex app-server permission observation, signed scoped registry updates, a bounded authenticated journal and a mutual TLS relay. A real Codex thread reported its initial read-only sandbox and on-request policy. Approval replies were simulated. Native testing confirmed a worker write before exit, separate child attribution, blocking connect and pending connect. The first timeout-mode test missed the pending operation until the connect-result profile was enabled. The final native run retained 75 Python and 13 Codex version-query worker records. The retry fixture recovered a lost receipt with one stored remote copy. Go tests, vet, builds, targeted race checks and Layer 6 and 7 regression exercises passed. [Operational limits and remaining enterprise gates](docs/development/layer7-live.md)
+
 ## 2026-12-27 • Layer 7 independent approval and native worker attribution
 
 Added separate task approval and supervisor signatures, scoped key validity and revocation, a Linux supervisor adapter and lifecycle-verified reports. A bounded native lab exercise captured 35 Python worker records and 13 Codex version-query records. It verified actual read and write verdicts in the Python control, incomplete lifetime rejection, altered approval and duplicate launch rejection, both key revocations, reconciled shutdown and BPF cleanup. Go tests, vet, builds, receiver and governance race checks and the Layer 6 and 7 loopback exercises passed. Real interactive approvals, live monitoring and centrally enforced trust remain pending. [Reproduction and limitations](docs/development/layer7-governance.md#independent-approval-and-launch-review)
