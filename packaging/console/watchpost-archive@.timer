@@ -1,0 +1,11 @@
+[Unit]
+Description=Periodic private Watchpost operation for %p %i
+
+[Timer]
+OnBootSec=1min
+OnUnitInactiveSec=30s
+AccuracySec=3s
+RandomizedDelaySec=4s
+
+[Install]
+WantedBy=timers.target

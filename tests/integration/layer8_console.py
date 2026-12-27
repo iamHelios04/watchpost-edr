@@ -67,7 +67,7 @@ def check_browser(origin, credentials, secret, screenshot, support):
             expect(page.locator("#table select").first).to_have_value("Resolved")
             page.set_viewport_size({"width": 390, "height": 844})
             assert page.evaluate("document.documentElement.scrollWidth<=innerWidth")
-            for tab in ("Endpoints", "Operators", "Policies", "Audit log", "Exports"):
+            for tab in ("Endpoints", "Operators", "Policies", "Audit log", "Exports", "Rollouts"):
                 page.locator("nav button").filter(has_text=tab).click()
                 expect(page.locator("#title")).to_have_text(tab)
             page.locator("nav button").filter(has_text="Operators").click()
@@ -99,6 +99,48 @@ def check_browser(origin, credentials, secret, screenshot, support):
             print("PASS browser sign-in, timeline, triage, mobile width, admin navigation and sign-out")
         finally:
             browser.close()
+
+
+def recovery_checks(d, tenant, other):
+    from cryptography.exceptions import InvalidTag
+
+    from console.recovery import restore, seal
+
+    archive = d / "tenant.sealed"
+    empty = d / "empty"
+    empty.mkdir()
+    key = secrets.token_bytes(32)
+    seal(d, tenant, key, archive, 10)
+    raw = archive.read_bytes()
+    assert b"SQLite format 3" not in raw
+    for scope, secret, minimum, data in (
+        (other, key, 10, raw),
+        (tenant, key, 11, raw),
+        (tenant, secrets.token_bytes(32), 10, raw),
+        (tenant, key, 10, raw[:-1]),
+        (tenant, key, 10, raw[:100] + bytes([raw[100] ^ 1]) + raw[101:]),
+    ):
+        bad = d / "bad.sealed"
+        bad.write_bytes(data)
+        try:
+            restore(empty, scope, secret, bad, minimum, 300)
+        except (ValueError, InvalidTag):
+            assert not list(empty.iterdir())
+        else:
+            raise AssertionError("invalid recovery accepted")
+    assert restore(empty, tenant, key, archive, 10, 300) == 7
+    try:
+        restore(empty, tenant, key, archive, 10, 300)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("existing state replaced")
+    with closing(connect(empty)) as db:
+        assert db.execute("SELECT count(*) FROM records WHERE tenant=?", (tenant,)).fetchone()[0] == 7
+        assert not db.execute("SELECT 1 FROM identities").fetchone()
+    print(
+        "PASS encrypted tenant recovery, tamper, wrong key, stale generation, foreign scope and overwrite denial"
+    )
 
 
 def run(d, browser, screenshot, heartbeat):
@@ -300,6 +342,7 @@ def run(d, browser, screenshot, heartbeat):
             print(
                 "PASS relay receipt, deduplication, isolation, role changes, conflict handling, policy review and export"
             )
+            recovery_checks(d, tenant, other)
             if browser:
                 check_browser(origin, clients["Mira"], secret, screenshot, clients["Support"])
             import time

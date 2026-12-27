@@ -53,6 +53,30 @@ class Archive:
           seq INTEGER PRIMARY KEY, body BLOB NOT NULL, tag TEXT NOT NULL,
           channel TEXT, ack INTEGER, sent TEXT, requested INTEGER, pending_mac TEXT)""")
 
+    def status(self, anchor=None):
+        with self.db:
+            self.db.execute("BEGIN")
+            last, _ = self.verify(anchor)
+            total, waiting, oldest = self.db.execute(
+                "SELECT count(*),count(*) FILTER(WHERE sent IS NULL),min(seq) FILTER(WHERE sent IS NULL) FROM history"
+            ).fetchone()
+            return {"archived": total, "last": last, "waiting": waiting, "oldest_waiting": oldest}
+
+    def destination(self, host, port, anchor=None):
+        # Never reuse a pending HEC channel, or count sent rows, on another server.
+        with self.db:
+            self.db.execute("BEGIN IMMEDIATE")
+            self.db.execute(
+                "CREATE TABLE IF NOT EXISTS destination(id INTEGER PRIMARY KEY CHECK(id=1),tag TEXT NOT NULL)"
+            )
+            tag = self.mac("hec", host, port)
+            prior = self.db.execute("SELECT tag FROM destination WHERE id=1").fetchone()
+            if prior is None:
+                self.verify(anchor)
+                self.db.execute("INSERT INTO destination VALUES(1,?)", (tag,))
+            elif not hmac.compare_digest(prior[0], tag):
+                reject("archive bound to a different HEC destination")
+
     def mac(self, *fields):
         return hmac.digest(self.key, wire(["WP-AUDIT-1", self.tenant, *fields]), "sha256").hex()
 
@@ -64,6 +88,8 @@ class Archive:
             "SELECT seq,body,tag,sent,channel,ack,requested,pending_mac FROM history ORDER BY seq"
         ):
             expected = self.mac(previous, seq, digest(body))
+            if ack is None and any(v is not None for v in (pending, channel, requested, sent)):
+                reject("incomplete acknowledgment")
             if ack is not None and (
                 not pending
                 or not hmac.compare_digest(pending, self.mac("pending", tag, channel, ack, requested))
@@ -132,7 +158,12 @@ class Archive:
                     {"time": event["at"], "sourcetype": "watchpost:audit:v1", "event": event},
                 )
                 ack = result.get("ackId")
-                if result.get("code") != 0 or type(ack) != int or not 0 <= ack < 2**63:
+                if (
+                    type(result.get("code")) is not int
+                    or result["code"] != 0
+                    or type(ack) is not int
+                    or not 0 <= ack < 2**63
+                ):
                     reject("missing SIEM acknowledgment identifier")
                 with self.db:
                     requested = int(time.time())
@@ -159,6 +190,7 @@ def private_file(path):
             not stat.S_ISREG(info.st_mode)
             or info.st_mode & 0o077
             or info.st_uid != os.geteuid()
+            or info.st_nlink != 1
             or info.st_size > 4096
         ):
             reject("private key or token required")
@@ -179,6 +211,7 @@ def main():
     siem = modes.add_parser("hec")
     siem.add_argument("--token", type=Path, required=True)
     modes.add_parser("verify")
+    modes.add_parser("status")
     for mode in (collect, siem):
         mode.add_argument("--host", required=True)
         mode.add_argument("--port", type=int, required=True)
@@ -187,6 +220,9 @@ def main():
     archive = Archive(args.directory, args.tenant, private_file(args.mac_key))
     anchor = parse(args.anchor.read_bytes()) if args.anchor else None
     with closing(archive.db):
+        if args.mode == "status":
+            print(wire(archive.status(anchor)).decode())
+            return
         if args.mode == "verify":
             print(wire(archive.verify(anchor)).decode())
             return
@@ -231,6 +267,7 @@ def main():
 
             with (args.directory / "hec.lock").open("a") as lock:
                 fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                archive.destination(args.host, args.port, anchor)
                 print(archive.forward(send, anchor))
 
 

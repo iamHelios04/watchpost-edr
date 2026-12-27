@@ -75,6 +75,9 @@ CREATE TABLE IF NOT EXISTS support (
  pin TEXT PRIMARY KEY REFERENCES identities(pin), expires INTEGER, reason TEXT);
 CREATE TABLE IF NOT EXISTS endpoints (
  tenant TEXT, id TEXT, name TEXT, last_seen INTEGER, PRIMARY KEY(tenant,id));
+CREATE TABLE IF NOT EXISTS decommissioned (
+ tenant TEXT, endpoint TEXT, at INTEGER NOT NULL, PRIMARY KEY(tenant,endpoint),
+ FOREIGN KEY(tenant,endpoint) REFERENCES endpoints(tenant,id));
 CREATE TABLE IF NOT EXISTS health (
  tenant TEXT, endpoint TEXT, sampled INTEGER, session TEXT, failures INTEGER, written INTEGER,
  hash TEXT, PRIMARY KEY(tenant,endpoint), FOREIGN KEY(tenant,endpoint) REFERENCES endpoints(tenant,id));
@@ -96,6 +99,14 @@ CREATE TABLE IF NOT EXISTS audit (
 CREATE TABLE IF NOT EXISTS audit_evidence(
  seq INTEGER PRIMARY KEY REFERENCES audit(seq), metadata TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS history ON audit(tenant,seq DESC);
+CREATE TABLE IF NOT EXISTS campaigns(
+ tenant TEXT PRIMARY KEY, plan TEXT NOT NULL, release TEXT NOT NULL, operation TEXT NOT NULL,
+ sequence INTEGER NOT NULL, expires INTEGER NOT NULL, status TEXT NOT NULL,
+ wave INTEGER NOT NULL, opened INTEGER NOT NULL, timeout INTEGER NOT NULL, revision INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS targets(
+ tenant TEXT, endpoint TEXT, wave INTEGER NOT NULL, state TEXT NOT NULL,
+ baseline TEXT, verified INTEGER, PRIMARY KEY(tenant,endpoint),
+ FOREIGN KEY(tenant,endpoint) REFERENCES endpoints(tenant,id));
 CREATE TABLE IF NOT EXISTS releases (
  tenant TEXT, endpoint TEXT, policy TEXT, revision INTEGER, expires INTEGER, hash TEXT,
  body BLOB, signature BLOB, staged INTEGER, PRIMARY KEY(tenant,endpoint),
@@ -172,6 +183,10 @@ def enroll(db, tenant, name, role, pin, endpoint=None, secret=None):
         salt = verifier = None
     elif role == "relay":
         identifier(endpoint)
+        if db.execute(
+            "SELECT 1 FROM decommissioned WHERE tenant=? AND endpoint=?", (tenant, endpoint)
+        ).fetchone():
+            reject("retired endpoint ID")
         endpoint_room(db, tenant, endpoint)
         db.execute(
             "INSERT INTO endpoints(tenant,id,name) VALUES(?,?,?) ON CONFLICT DO NOTHING",
@@ -476,7 +491,16 @@ def tenant_snapshot(db, out, tenant):
         if not db.execute("SELECT 1 FROM audit WHERE tenant=?", (tenant,)).fetchone():
             reject("unknown tenant")
         with out:
-            for table in ("endpoints", "health", "records", "holds", "retired", "audit", "policies"):
+            for table in (
+                "endpoints",
+                "decommissioned",
+                "health",
+                "records",
+                "holds",
+                "retired",
+                "audit",
+                "policies",
+            ):
                 rows = db.execute(f"SELECT * FROM {table} WHERE tenant=?", (tenant,))
                 marks = ",".join("?" for _ in rows.description)
                 out.executemany(f"INSERT INTO {table} VALUES({marks})", rows)

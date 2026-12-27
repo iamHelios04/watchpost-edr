@@ -63,3 +63,5 @@ The disposable Ubuntu 24.04.5 VirtualBox guest ran 6.8.0-155-generic with BTF. T
 The Layer 8 console was exercised on Ubuntu 24.04 with Python 3.12.3 and headless Chromium 161 on Linux. Additional browsers, operating systems and external access paths remain unverified.
 
 Layer 8 OIDC and HEC protocol fixtures ran locally over HTTPS. The signed trust fixture exercised the Linux Go receiver through the staged bundle path. Standby and staging use Linux file locking and local filesystem semantics. No commercial identity provider, external SIEM or multi-host cluster was tested.
+
+The Linux AMD64 fleet fixture used separate standard and stripped builds of the same Go agent source with the existing lab catalogue verifier. It verified file activation in temporary roots. No installed payload executed. Ubuntu systemd 255 accepted the private unit definitions in static verification. Unit startup, hardening enforcement, other hosts, physical power failure and production providers remain unverified.

@@ -10,6 +10,7 @@ const tabs = [
   ["Operators", "♙"],
   ["Audit log", "◷"],
   ["Exports", "↓"],
+  ["Rollouts", "↗"],
 ];
 let view = "Overview",
   page = 0,
@@ -248,6 +249,71 @@ function policies(items) {
   $("#extra").className = "panel";
   $("#extra").append(form);
 }
+function renderRollout(campaign) {
+  if (!campaign.plan) {
+    $("#table").replaceChildren(el("p", "No rollout scheduled for this tenant.", "empty"));
+    return;
+  }
+  const names = new Map(data.endpoints.map((e) => [e.id, e.name]));
+  table(
+    ["Endpoint", "Group", "Reported state"],
+    campaign.targets.map((t) => [
+      names.get(t.endpoint) || t.endpoint,
+      t.wave ? "Wave " + t.wave : "Canary",
+      pill(t.state),
+    ]),
+  );
+  const form = el("form");
+  const healthy = campaign.targets.filter((t) => t.state === "Healthy").length;
+  form.append(
+    el("h2", campaign.release + " · " + campaign.status),
+    el(
+      "p",
+      campaign.operation +
+        " · sequence " +
+        campaign.sequence +
+        " · " +
+        healthy +
+        " of " +
+        campaign.targets.length +
+        " passed the health check · expires " +
+        date(campaign.expires),
+    ),
+    el("p", "Plan SHA-256 · " + campaign.plan),
+    el(
+      "p",
+      "Verified means the relay checked the installed files. A new collector session reports health separately.",
+    ),
+  );
+  if (["Running", "Paused"].includes(campaign.status)) {
+    const reason = el("input");
+    reason.placeholder = "Ticket or reason for change";
+    reason.maxLength = 160;
+    form.onsubmit = (e) => e.preventDefault();
+    for (const action of [campaign.status === "Paused" ? "resume" : "pause", "cancel"]) {
+      const b = button(action[0].toUpperCase() + action.slice(1) + " rollout", () => {
+        if (!reason.value.trim()) return showError(Error("Enter a ticket or reason."));
+        if (
+          action === "cancel" &&
+          !window.confirm("Cancel future pickup? Already issued work may finish.")
+        )
+          return;
+        return change("rollout", {
+          plan: campaign.plan,
+          wave: campaign.wave,
+          revision: campaign.revision,
+          reason: reason.value,
+          action,
+        });
+      });
+      b.type = "button";
+      form.append(b);
+    }
+    form.insertBefore(reason, form.querySelector("button"));
+  }
+  $("#extra").className = "panel";
+  $("#extra").append(form);
+}
 function supportControl(operator) {
   const control = el("div");
   const active = operator.expires > data.now;
@@ -272,11 +338,18 @@ function navigate(tab) {
 async function load() {
   const ticket = ++request;
   const kind = view === "Investigations" ? "Investigation" : view;
-  const special = ["Policies", "Operators", "Audit log", "Exports", "Endpoints"].includes(view);
+  const special = ["Policies", "Operators", "Audit log", "Exports", "Endpoints", "Rollouts"].includes(
+    view,
+  );
   const params = new URLSearchParams({ page, kind: special ? "Overview" : kind, q: $("#search").value });
   const snapshot = await api("dashboard?" + params);
   if (ticket !== request) return;
-  const route = { Policies: "policies", Operators: "users", "Audit log": "audit?page=" + page }[view];
+  const route = {
+    Rollouts: "rollout",
+    Policies: "policies",
+    Operators: "users",
+    "Audit log": "audit?page=" + page,
+  }[view];
   const more = route ? await api(route) : [];
   if (ticket !== request) return;
   data = snapshot;
@@ -293,13 +366,14 @@ async function load() {
   $("#title").textContent = view;
   $("#time").textContent = "Updated " + new Date(data.now * 1000).toLocaleTimeString();
   $("nav").replaceChildren(
-    ...(data.role === "support" ? [tabs[2]] : tabs.slice(0, data.role === "admin" ? 9 : 6)).map(
-      ([tab, icon]) => {
-        const b = button(tab, () => navigate(tab), view === tab ? "active" : "");
-        b.prepend(el("b", icon));
-        return b;
-      },
-    ),
+    ...(data.role === "support"
+      ? [tabs[2]]
+      : tabs.slice(0, data.role === "admin" ? tabs.length : 6)
+    ).map(([tab, icon]) => {
+      const b = button(tab, () => navigate(tab), view === tab ? "active" : "");
+      b.prepend(el("b", icon));
+      return b;
+    }),
   );
   const overview = view === "Overview";
   $("#metrics").replaceChildren();
@@ -321,17 +395,19 @@ async function load() {
   $("#extra").replaceChildren();
   $("#label").textContent = overview
     ? "Recent activity"
-    : view === "Endpoints"
-      ? "Endpoint inventory"
-      : view === "Policies"
-        ? "Policy review"
-        : view === "Exports"
-          ? "Integration exports"
-          : view === "Operators"
-            ? "Certificate bindings"
-            : view === "Audit log"
-              ? "Operator and relay actions"
-              : data.total + " records";
+    : view === "Rollouts"
+      ? "Linux release progress"
+      : view === "Endpoints"
+        ? "Endpoint inventory"
+        : view === "Policies"
+          ? "Policy review"
+          : view === "Exports"
+            ? "Integration exports"
+            : view === "Operators"
+              ? "Certificate bindings"
+              : view === "Audit log"
+                ? "Operator and relay actions"
+                : data.total + " records";
   $("#search").hidden = special || data.role === "support";
   $("#pager").hidden =
     view === "Audit log" ? page === 0 && more.length < 50 : special || data.total <= 30;
@@ -356,7 +432,15 @@ async function load() {
         date(e.sampled),
         e.written,
         e.failures,
-        pill(!e.sampled ? "Unknown" : data.now - e.sampled > 90 ? "Stale" : "Recent"),
+        pill(
+          e.retired
+            ? "Retired"
+            : !e.sampled
+              ? "Unknown"
+              : data.now - e.sampled > 90
+                ? "Stale"
+                : "Recent",
+        ),
       ]),
     );
   else if (view === "Operators")
@@ -375,6 +459,7 @@ async function load() {
                 ),
       ]),
     );
+  else if (view === "Rollouts") renderRollout(more);
   else if (view === "Policies") policies(more);
   else if (view === "Audit log")
     table(

@@ -50,3 +50,11 @@ test-console: build-receiver
 test-console-services: test-console
 	python3 -B tests/integration/layer8_services.py
 	python3 -B tests/integration/layer8_recovery.py
+
+.PHONY: build-console-fixtures test-console-operations
+build-console-fixtures: build-lab
+	$(GO) build -trimpath -buildvcs=false -ldflags="-s -w" -o build/fleet-upgrade-agent ./cmd/agent
+
+test-console-operations: test-console-services build-console-fixtures
+	python3 -B tests/integration/layer8_fleet.py
+	python3 -B tests/integration/layer8_load.py

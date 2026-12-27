@@ -28,3 +28,5 @@ The optional supervisor journal uses Python standard library sqlite3, hashlib, h
 The console uses host Python 3.12, its standard library, SQLite and TLS runtime. Browser assets are local. Playwright and Chromium were used only for the optional test and are excluded from application distribution.
 
 Layer 8 optional OIDC verification uses host Ubuntu packages `python3-jwt` 2.7.0-1ubuntu0.6 (PyJWT, MIT) and `python3-cryptography` 41.0.7-4ubuntu0.4 (Apache-2.0 or BSD-3-Clause). The signed trust tool also uses cryptography. These versions describe the lab host. Review Ubuntu security updates, transitive dependencies and the package copyright files before packaging. No Python wheel or signing key is vendored.
+
+The Layer 8 encrypted tenant backup uses the existing Ubuntu cryptography package. The optional lab unit templates require systemd, and the validation fixture uses a second build of the existing Go agent. No additional application package or external Go module was added.

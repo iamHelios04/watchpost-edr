@@ -205,3 +205,14 @@ On 2026-12-27 the unprivileged loopback fixture `tests/integration/layer8_recove
 | Final regression | 1.534 | 46.45 | 72.64 | 73.02 | 34.6 | 58,312 |
 
 The revised path maintains counts in the same transaction as the records and serializes local relay writes before SQLite contention. The trials show higher median latency and lower tail latency. The final run checked all 128 priority records by count after recovery, sampled the last payload of each writer, retried a prior receipt, denied the old session and passed the database integrity check. This short fixture neither simulates 512 concurrent machines nor measures a host outage, in-flight power loss or sustained throughput.
+
+## Layer 8 two-tenant exercise
+
+On 2026-12-27 `python3 -B tests/integration/layer8_load.py --seconds 120` ran both relay workloads and authenticated dashboard reads against one loopback service. A separate admission probe held four accepted requests from one tenant, verified that tenant's fifth request received HTTP 429 and confirmed the other tenant could still access its assigned endpoints and dashboard.
+
+| Workload target | Unique receipts | Exact retries | Heartbeats | Median, ms | p99, ms |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 10 per second | 1,194 | 120 | 120 | 22.80 | 37.24 |
+| 2 per second | 240 | 24 | 24 | 23.66 | 37.68 |
+
+The fixture verified database integrity, tenant counts and inventory scope after 438 dashboard reads. All 1,434 unique records were present once by count. Times include TLS for each unique delivery. The 120.15-second workload consumed 43.60 process CPU seconds, about 36% of one core for the combined Python server and clients. The process peak including fixture setup was 62,996 KiB. The database occupied 2,162,688 bytes. Other local activity was not isolated. This bounded run measures one synthetic mixture. It does not measure agent overhead, prove storage fairness or set an enterprise service objective.

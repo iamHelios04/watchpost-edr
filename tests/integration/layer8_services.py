@@ -39,6 +39,12 @@ class Fixture(BaseHTTPRequestHandler):
 
     def do_GET(self):
         url = urlsplit(self.path)
+        if url.path == "/keys":
+            self.server.requests += 1
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(wire({"keys": self.server.jwks}))
+            return
         assert url.path == "/authorize"
         self.server.auth = parse_qs(url.query)
         redirect = self.server.auth["redirect_uri"][0]
@@ -66,13 +72,18 @@ class Fixture(BaseHTTPRequestHandler):
             claims = {
                 "iss": self.server.issuer,
                 "sub": "operator42",
+                "acr": "urn:test:strong",
                 "aud": "watchpost",
                 "iat": now,
                 "exp": now + 300,
                 "nonce": auth["nonce"][0],
             }
             claims.update(self.server.override)
-            result = {"id_token": jwt.encode(claims, self.server.signer, algorithm="RS256")}
+            result = {
+                "id_token": jwt.encode(
+                    claims, self.server.signer, algorithm="RS256", headers={"kid": self.server.kid}
+                )
+            }
         else:
             assert self.headers["Authorization"] == "Splunk " + self.server.token
             channel = self.headers["X-Splunk-Request-Channel"]
@@ -131,6 +142,8 @@ def run(d):
             (foreign, "foreign", "restricted", "private", 1),
         )
     with HTTPServer(("127.0.0.1", 0), Fixture) as fixture:
+        fixture.kid = "key-one"
+        fixture.requests = 0
         fixture.tenant = tenant
         fixture.ready = False
         fixture.received = {}
@@ -384,6 +397,55 @@ def exercise(host, fixture, d, tenant, endpoint, clients, leaf, cli):
         oldpin = digest(ssl.PEM_cert_to_DER_cert(clients["admin"][0].read_text()))
         denied(lambda: enroll(db, tenant, "reused", "archive", oldpin))
     print("PASS certificate rotation, old session and re-enrollment denial, preserved SSO binding")
+
+    def exported():
+        return {
+            **json.loads(jwt.algorithms.RSAAlgorithm.to_jwk(fixture.signer.public_key())),
+            "kid": fixture.kid,
+            "use": "sig",
+            "alg": "RS256",
+        }
+
+    fixture.jwks = [exported()]
+    host.provider = Provider(
+        {
+            "issuer": fixture.issuer,
+            "client_id": "watchpost",
+            "ca": str(leaf),
+            "authorization_endpoint": fixture.issuer + "/authorize",
+            "token_endpoint": fixture.issuer + "/token",
+            "jwks_uri": fixture.issuer + "/keys",
+            "required_acr": "urn:test:strong",
+        }
+    )
+
+    def signin(status):
+        fixture.auth = parse_qs(urlsplit(api("/api/sso", {})["url"]).query)
+        assert fixture.auth["acr_values"] == ["urn:test:strong"]
+        api("/oidc/callback?code=fixture&state=" + fixture.auth["state"][0], status=status)
+
+    signin(303)
+    fixture.override = {"acr": "urn:test:weak"}
+    signin(403)
+    fixture.override = {}
+    old = fixture.signer
+    fixture.signer = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    fixture.kid = "key-two"
+    fixture.jwks = [exported()]
+    signin(403)
+    assert fixture.requests == 1
+    host.provider.refresh_after = 0
+    signin(303)
+    assert fixture.requests == 2
+    fixture.signer = old
+    fixture.kid = "key-one"
+    signin(403)
+    host.provider.refresh_after = host.provider.valid_until = 0
+    fixture.jwks = [exported(), exported()]
+    signin(403)
+    print(
+        "PASS HTTPS issuer key rollover, refresh throttling, retired key, ambiguous key and insufficient authentication denial"
+    )
     signing = ed25519.Ed25519PrivateKey.generate()
     root = signing.public_key().public_bytes(
         serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo
@@ -519,9 +581,15 @@ def exercise(host, fixture, d, tenant, endpoint, clients, leaf, cli):
         "--token",
         token,
     ]
+    malformed = Archive(destination, tenant, mac.read_bytes())
+    with closing(malformed.db):
+        denied(lambda: malformed.forward(lambda *_: {"code": False, "ackId": 0}, anchor))
+        assert not malformed.db.execute("SELECT 1 FROM history WHERE ack IS NOT NULL").fetchone()
     assert archive(*hec) == 0 and len(fixture.received) == 1
+    assert archive("status")["waiting"] == archive("status")["archived"]
     pending = Archive(destination, tenant, mac.read_bytes())
     with closing(pending.db):
+        denied(lambda: pending.destination("wrong.example", 8443))
         pending.db.execute("UPDATE history SET ack=99 WHERE ack IS NOT NULL")
         denied(pending.verify)
         pending.db.rollback()
@@ -534,6 +602,7 @@ def exercise(host, fixture, d, tenant, endpoint, clients, leaf, cli):
         )
         == 1
     )
+    assert archive("status")["waiting"] == 0
     journal = Archive(destination, tenant, mac.read_bytes())
     with closing(journal.db):
         journal.db.execute("DELETE FROM history WHERE seq=?", (anchor[0],))

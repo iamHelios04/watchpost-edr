@@ -18,6 +18,7 @@ from pathlib import Path
 from socketserver import ThreadingMixIn
 from urllib.parse import parse_qs, urlsplit
 
+from . import fleet
 from .federation import Provider
 from .store import (
     SCHEMA,
@@ -62,6 +63,7 @@ class Server(ThreadingMixIn, HTTPServer):
         self.login_limit = threading.BoundedSemaphore(2)
         # Queue local relay writers before SQLite's busy backoff begins.
         self.writer = threading.Lock()
+        self.inflight = {}
         self.sessions = {}
         self.lock = threading.Lock()
         super().__init__(("127.0.0.1", port), Handler)
@@ -92,8 +94,9 @@ def rows(db, sql, *args):
 def inventory(db, tenant):
     return rows(
         db,
-        """SELECT e.id,e.name,e.last_seen,h.sampled/1000000 AS sampled,h.failures,h.written
+        """SELECT e.id,e.name,e.last_seen,d.at AS retired,h.sampled/1000000 AS sampled,h.failures,h.written
         FROM endpoints e LEFT JOIN health h ON e.tenant=h.tenant AND e.id=h.endpoint
+        LEFT JOIN decommissioned d ON d.tenant=e.tenant AND d.endpoint=e.id
         WHERE e.tenant=? ORDER BY e.name LIMIT 512""",
         tenant,
     )
@@ -177,6 +180,8 @@ def update(db, user, route, body):
         action = "proposed policy"
     elif role != "admin":
         raise PermissionError
+    elif route == "/api/rollout":
+        return fleet.control(db, user, body)
     elif route == "/api/review":
         key, decision = text(body["id"]), body["decision"]
         if decision not in ("Approved", "Rejected"):
@@ -295,15 +300,33 @@ class Handler(BaseHTTPRequestHandler):
     def handle_api(self, db):
         pin = digest(self.connection.getpeercert(binary_form=True))
         user = db.execute("SELECT * FROM identities WHERE pin=? AND enabled=1", (pin,)).fetchone()
-        if not user or self.headers.get("Host") != self.server.host:
+        if not user or self.headers.get_all("Host") != [self.server.host]:
             raise PermissionError
+        if user["role"] == "relay":
+            tenant = user["tenant"]
+            with self.server.lock:
+                admitted = self.server.inflight.get(tenant, 0) < 4
+                if admitted:
+                    self.server.inflight[tenant] = self.server.inflight.get(tenant, 0) + 1
+            if not admitted:
+                return self.reply(429, {})
+            try:
+                return self.route(db, user, pin)
+            finally:
+                with self.server.lock:
+                    self.server.inflight[tenant] -= 1
+                    if not self.server.inflight[tenant]:
+                        del self.server.inflight[tenant]
+        return self.route(db, user, pin)
+
+    def route(self, db, user, pin):
         url = urlsplit(self.path)
         route = url.path
         post = self.command == "POST"
         tenant, actor = user["tenant"], user["name"]
         if post:
             if (
-                self.headers.get("Transfer-Encoding")
+                self.headers.get_all("Transfer-Encoding")
                 or len(self.headers.get_all("Content-Length", [])) != 1
             ):
                 raise ValueError("framing")
@@ -326,7 +349,7 @@ class Handler(BaseHTTPRequestHandler):
             if after < 0:
                 raise ValueError("negative cursor")
             return self.reply(200, batch(db, tenant, after))
-        if user["role"] == "relay" and route == "/v1/task-trust":
+        if user["role"] == "relay" and route in ("/v1/task-trust", "/v1/rollout"):
             from .distribution import delivery
 
             db.execute("BEGIN IMMEDIATE")
@@ -338,12 +361,14 @@ class Handler(BaseHTTPRequestHandler):
             receipt = parse(raw) if post else None
             if post and not isinstance(receipt, dict):
                 raise ValueError("invalid receipt")
-            result = delivery(db, current, receipt)
+            result = (fleet.delivery if route == "/v1/rollout" else delivery)(db, current, receipt)
             db.commit()
             return self.reply(200, result)
         if user["role"] == "relay":
             if not post or route not in ("/v1/governance/events", "/v1/health"):
                 raise PermissionError
+            if len(self.headers.get_all("Idempotency-Key", [])) != 1:
+                raise ValueError("expected one event identifier")
             key = self.headers.get("Idempotency-Key")
             with self.server.writer, db:
                 db.execute("BEGIN IMMEDIATE")
@@ -353,6 +378,8 @@ class Handler(BaseHTTPRequestHandler):
                     raise PermissionError
                 handler = heartbeat if route == "/v1/health" else ingest
                 checksum = handler(db, user, raw, key)
+                if handler is heartbeat:
+                    fleet.health(db, user)
             return self.reply(200, {"event_id": key, "sha256": checksum})
         binding = db.execute("SELECT * FROM federation WHERE pin=?", (pin,)).fetchone()
         provider = self.server.provider
@@ -384,10 +411,9 @@ class Handler(BaseHTTPRequestHandler):
             file, kind = ASSETS[route]
             return self.reply(200, (STATIC / file).read_bytes(), kind)
         if post:
-            if (
-                self.headers.get("Origin") != "https://" + self.server.host
-                or self.headers.get("X-Watchpost") != "1"
-            ):
+            if self.headers.get_all("Origin") != [
+                "https://" + self.server.host
+            ] or self.headers.get_all("X-Watchpost") != ["1"]:
                 raise PermissionError
             body = parse(raw)
             if not isinstance(body, dict):
@@ -419,6 +445,20 @@ class Handler(BaseHTTPRequestHandler):
             ).fetchone()
             if not current:
                 raise PermissionError
+            if route != "/api/logout":
+                # A capability change or second login may have invalidated a
+                # request while it waited for the SQLite writer.
+                with self.server.lock:
+                    if (
+                        self.server.sessions.get(pin) != (token, expiry, federated)
+                        or expiry <= time.time()
+                    ):
+                        raise PermissionError
+                if (
+                    bool(db.execute("SELECT 1 FROM federation WHERE pin=?", (pin,)).fetchone())
+                    != federated
+                ):
+                    raise PermissionError
             if route == "/api/logout":
                 audit(db, tenant, actor, "signed out", "console")
                 db.commit()
@@ -465,6 +505,10 @@ class Handler(BaseHTTPRequestHandler):
                     raise PermissionError
                 result = {"evidence": parse(row["body"]), "sha256": row["hash"]}
                 audit(db, tenant, actor, "opened evidence", key)
+            elif route == "/api/rollout" and user["role"] == "admin":
+                db.execute("BEGIN IMMEDIATE")
+                fleet.advance(db, tenant)
+                result = fleet.report(db, tenant)
             elif route == "/api/policies":
                 result = rows(
                     db,
@@ -549,6 +593,9 @@ def main():
     replace.add_argument("--tenant", required=True)
     replace.add_argument("--cert", type=Path, required=True)
     replace.add_argument("--replacement", type=Path, required=True)
+    offboard = commands.add_parser("decommission")
+    for arg in ("tenant", "endpoint", "reason"):
+        offboard.add_argument("--" + arg, required=True)
     snapshot = commands.add_parser("backup")
     snapshot.add_argument("file", type=Path)
     snapshot.add_argument("--tenant")
@@ -580,6 +627,8 @@ def main():
                 raise ValueError("expected an active operator certificate")
             db.execute("UPDATE identities SET salt=NULL,verifier=NULL WHERE pin=?", (pin,))
             audit(db, args.tenant, "local operator", "required SSO", pin)
+        if args.command == "decommission":
+            fleet.decommission(db, args.tenant, args.endpoint, args.reason)
         if args.command == "backup":
             backup(db, args.file, args.tenant)
             if args.tenant:

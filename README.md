@@ -12,7 +12,7 @@ EDR stands for **Endpoint Detection and Response**. The Linux agent observes act
 
 [Live Linux task review](docs/development/layer7-live.md) follows an approved worker and its descendants, records selected Codex app-server permissions through a cooperating client and supports verified relay retries.
 
-[Layer 8 security console](docs/development/layer8-console.md) provides a private browser dashboard for tenant-scoped alerts, endpoint health samples, case timelines, AI governance, policy decisions, operator access and audit history. [Console operations](docs/development/layer8-operations.md) covers SSO, temporary support, signed trust delivery, audit forwarding and recovery. Run `make test-console-services` to check the local workflow.
+[Layer 8 security console](docs/development/layer8-console.md) provides a private browser dashboard for tenant-scoped alerts, endpoint health samples, case timelines, AI governance, policy decisions, operator access and audit history. [Console operations](docs/development/layer8-operations.md) covers SSO, temporary support, signed trust delivery, audit forwarding and recovery. [Linux fleet operations](docs/development/layer8-fleet.md) covers canary upgrades, rollback, retirement and the private service templates. Run `make verify test-console-operations` as an unprivileged user to check the local workflow.
 
 ## How it works
 

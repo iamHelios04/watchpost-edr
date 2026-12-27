@@ -13,10 +13,11 @@ Optional OpenID Connect requires the distribution packages `python3-jwt` and `py
 | `issuer` | Exact HTTPS issuer, including any trailing slash |
 | `client_id` | Registered public client identifier |
 | `authorization_endpoint` and `token_endpoint` | Explicit HTTPS URLs without credentials, query or fragment |
-| `public_key` | Pinned RS256 verification key as a PEM string, at least 2048 bits |
+| `public_key` or `jwks_uri` | Select exactly one. Use a pinned RS256 public PEM or an explicitly trusted HTTPS key set URL |
+| `required_acr` | Optional provider-specific authentication context. The browser requests this value and the signed ID token must match it exactly |
 | `ca` | Optional path to the provider TLS issuer bundle. Defaults to system roots |
 
-Verify provider configuration and the immutable subject out of band. Binding clears the local passphrase verifier. An absent or mismatched provider locks out bound users. Keep a separately protected recovery administrator. Change the issuer verification key through a reviewed configuration update and restart both processes. There is no discovery, automatic key rollover, account creation from claims or synchronization of provider logout.
+Verify provider configuration and the immutable subject out of band. Binding clears the local passphrase verifier. An absent or mismatched provider locks out bound users. Keep a separately protected recovery administrator. For a pinned key, coordinate configuration replacement and restart both processes. With `jwks_uri` the console uses a verified HTTPS key set of at most 32 entries and 64 KiB. It accepts RSA signing keys of 2048–8192 bits, refreshes on unknown IDs with a five-second cooldown, caches for at most five minutes and refuses stale keys on refresh failure. A newly rotated key may need a fresh sign-in attempt after the cooldown. A cached key can remain accepted during the cache interval. Revoke local access separately for an incident. There is no discovery, account creation from claims or synchronization of provider logout. See [OIDC key rotation](https://openid.net/specs/openid-connect-core-1_0.html#RotateSigKeys).
 
 ```sh
 python3 -B -m console.server --state "$STATE" bind-sso --cert "$OPERATOR_CERT" \
@@ -50,7 +51,7 @@ python3 -B -m console.distribution --tenant "$TENANT" --endpoint "$ENDPOINT" \
   --ca "$SERVER_CA" --interval 60
 ```
 
-The relay requests `/v1/task-trust`, verifies the signature and scope again, syncs both files and atomically switches `current`. It reports the revision and exact digest. **Staged** means the relay reported storage. It cannot prove use or enforcement. Use `$STAGE/current/bundle` with the Layer 7 receiver's `-task-trust` plus `-task-root` and `-task-min-revision`. Protect the revision floor across restores. A trust change during live review interrupts the stream. Restart under the updated policy and record the coverage gap. Monitor expiry and the 256-directory limit. Archive superseded versions under approved retention before reaching capacity. The console cannot run arbitrary commands or update binaries.
+The relay requests `/v1/task-trust`, verifies the signature and scope again, syncs both files and atomically switches `current`. It reports the revision and exact digest. **Staged** means the relay reported storage. It cannot prove use or enforcement. Use `$STAGE/current/bundle` with the Layer 7 receiver's `-task-trust` plus `-task-root` and `-task-min-revision`. Protect the revision floor across restores. A trust change during live review interrupts the stream. Restart under the updated policy and record the coverage gap. Monitor expiry and the 256-directory limit. Archive superseded versions under approved retention before reaching capacity. Signed Linux release plans use a separate [fleet workflow](layer8-fleet.md). The console has no arbitrary command interface.
 
 ## Independent audit collection and optional forwarding
 
@@ -74,7 +75,7 @@ python3 -B -m console.archive --tenant "$TENANT" --directory "$ARCHIVE" \
   --port 8088 --ca "$HEC_CA" --token "$HEC_TOKEN_FILE"
 ```
 
-The command prints the number confirmed, processes up to 64 rows in order and stops on a pending receipt. Schedule repeat invocations with monitoring for a stalled cursor. It saves a pending channel and ID across restarts and retries unconfirmed submissions after ten minutes. Lost replies or interrupted commits can produce duplicates. Deduplicate on `watchpost_event_id` and use a separate archive for each destination. See [HEC indexer acknowledgments](https://help.splunk.com/en/splunk-enterprise/get-data-in/collect-http-event-data/about-http-event-collector-indexer-acknowledgment). A live Splunk deployment and OpenHomeSIEM remain unverified. OpenHomeSIEM requires its own confirmed schema, authentication, replay and receipt contract.
+The first HEC invocation binds this archive to a destination host and port. Verify that choice before running, including for upgraded archives. A changed destination requires a separate archive and reconciliation of historical exports. The `status` subcommand verifies the archive and returns the row count, last sequence, waiting count and oldest waiting sequence. The command `hec` prints the number confirmed, processes up to 64 rows in order and stops on a pending receipt. Schedule repeat invocations with monitoring for a stalled cursor. It saves a pending channel and ID across restarts and retries unconfirmed submissions after ten minutes. Lost replies or interrupted commits can produce duplicates. Deduplicate on `watchpost_event_id` and use a separate archive for each destination. See [HEC indexer acknowledgments](https://help.splunk.com/en/splunk-enterprise/get-data-in/collect-http-event-data/about-http-event-collector-indexer-acknowledgment). A live Splunk deployment and OpenHomeSIEM remain unverified. OpenHomeSIEM requires its own confirmed schema, authentication, replay and receipt contract.
 
 ## Retention and recovery
 
@@ -92,6 +93,17 @@ A tenant backup builds a new database containing inventory, health, records, hol
 
 For process recovery, start the normal console first. Start the same command with `serve --standby` and identical options on the same machine, using the same private local filesystem. A file lock selects one listener. After the active process exits the standby acquires the lock and serves the same database. Reauthenticate users and start a replacement standby. During maintenance stop the standby first. A hung leader, disk failure or loss of the host requires an independent recovery procedure. Never share this lock over network storage.
 
+### Encrypted tenant transfer
+
+Use a dedicated independently protected 32-byte random key in a private file. Only process approved snapshots on protected volumes. Temporary plaintext exists during creation and restoration. Choose a fresh increasing generation, preserve the latest accepted minimum separately, and use a new private directory for restore. Pass an explicit maximum age in seconds. No credentials or live rollout authorizations transfer. Retired endpoint markers do transfer.
+
+```sh
+python3 -B -m console.recovery --state "$STATE" --tenant "$TENANT" --key "$RECOVERY_KEY"   seal --generation "$GENERATION" "$PRIVATE_BACKUP/tenant.sealed"
+python3 -B -m console.recovery --state "$EMPTY_DIR" --tenant "$TENANT" --key "$RECOVERY_KEY"   restore --minimum "$MINIMUM" --max-age "$MAX_AGE" "$PRIVATE_BACKUP/tenant.sealed"
+```
+
+The WPDR0001 envelope uses AES-256-GCM with a random 96-bit nonce and a 128-bit tag. Its authenticated header includes tenant, generation and creation time. Data is streamed in 256 KiB blocks up to 512 MiB. The restore verifies the tag before opening SQLite, then checks scope, foreign keys, evidence digests, counts and absence of active authority. It publishes the verified file without replacing an existing database. Maintain offline key escrow, independently reconcile changes after backup, and re-enroll approved identities. This workflow supports cold recovery. It does not replicate writes between hosts. See the [cryptography GCM documentation](https://cryptography.io/en/latest/hazmat/primitives/symmetric-encryption/).
+
 ## Verification boundary
 
-Run `make test-console-services`. The disposable providers exercise the protocol and the real Go receiver, SQLite and browser clients operate locally. The [measurement record](../../PERFORMANCE.md#layer-8-console-recovery) describes the workload. External provider interoperability, third-party assurance, sustained mixed-fleet load, multi-host failover, automatic agent rollout and managed encryption keys remain separate release gates.
+Run `make test-console-operations` and see [fleet validation](layer8-fleet.md#service-templates-and-validation). The disposable providers exercise the protocol and the real Go receiver, SQLite and browser clients operate locally. The [measurement record](../../PERFORMANCE.md#layer-8-console-recovery) describes the workload. External provider interoperability, third-party assurance, sustained mixed-fleet load, multi-host failover, native unattended agent lifecycle and managed encryption keys remain separate release gates.

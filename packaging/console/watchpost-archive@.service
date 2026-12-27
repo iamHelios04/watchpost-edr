@@ -1,0 +1,36 @@
+[Unit]
+Description=Watchpost local audit collection and HEC forwarding for %i
+
+[Service]
+Type=oneshot
+DynamicUser=yes
+UMask=0077
+WorkingDirectory=/opt/watchpost
+StateDirectory=watchpost-audit-%i
+StateDirectoryMode=0700
+ExecStartPre=/usr/bin/install -d -m 0700 /var/lib/watchpost-audit-%i/store
+LoadCredential=archive.key:/etc/watchpost/audit/%i/archive.key
+LoadCredential=mac.key:/etc/watchpost/audit/%i/mac.key
+LoadCredential=hec.token:/etc/watchpost/audit/%i/hec.token
+ExecStart=/usr/bin/python3 -E -s -B -m console.archive --tenant %i --directory /var/lib/watchpost-audit-%i/store --mac-key %d/mac.key --anchor /etc/watchpost/audit/%i/anchor.json collect --host 127.0.0.1 --port 9443 --cert /etc/watchpost/audit/%i/archive.pem --key %d/archive.key --ca /etc/watchpost/audit/%i/server-ca.pem
+ExecStart=/usr/bin/python3 -E -s -B -m console.archive --tenant %i --directory /var/lib/watchpost-audit-%i/store --mac-key %d/mac.key --anchor /etc/watchpost/audit/%i/anchor.json hec --host 127.0.0.1 --port 8088 --ca /etc/watchpost/audit/%i/hec-ca.pem --token %d/hec.token
+ExecStartPost=/usr/bin/python3 -E -s -B -m console.archive --tenant %i --directory /var/lib/watchpost-audit-%i/store --mac-key %d/mac.key --anchor /etc/watchpost/audit/%i/anchor.json status
+TimeoutStartSec=90s
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+PrivateTmp=yes
+PrivateDevices=yes
+RestrictAddressFamilies=AF_INET AF_UNIX
+IPAddressDeny=any
+IPAddressAllow=127.0.0.1/32
+LockPersonality=yes
+RestrictSUIDSGID=yes
+RestrictNamespaces=yes
+TasksMax=12
+MemoryMax=192M
+LimitCORE=0

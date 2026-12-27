@@ -1,5 +1,13 @@
 # Project status • 2026-12-27
 
+## 2026-12-27 • Layer 8 controlled Linux releases and recovery
+
+The [fleet workflow](docs/development/layer8-fleet.md) now coordinates canary installation, signed upgrades and signed rollback using pre-positioned Linux artifacts. Administrators can see wave status and pause, resume or cancel. Endpoint retirement closes console relay access while preserving history. Added per-tenant relay admission, OIDC HTTPS key rollover with optional authentication context, HEC destination binding and queue status, encrypted tenant transfer and private service templates.
+
+`make verify test-console-operations`, Ruff, all three Chromium workflows and `systemd-analyze verify packaging/console/*` passed. Two disposable roots used distinct agent builds. The intentional corrupt upgrade failed verification, paused the campaign and preserved the prior active selection. Tests exercised lost receipt recovery, stale control denial, timeout, retirement and independent rollback. Encrypted recovery verified seven records and rejected modified, truncated, wrong-scope, wrong-key, old-generation and overwrite attempts. The [two-minute local workload](PERFORMANCE.md#layer-8-two-tenant-exercise) delivered 1,434 unique events, 144 retries and 144 health samples across two tenants with 438 dashboard reads. In the separate same-host takeover regression all 128 new events remained present after leader termination. Readiness returned 36.7 ms after confirmed exit.
+
+**Release status remains open.** Tests used disposable loopback providers and synthetic workloads. Signed installation changed only temporary directories. Service definitions were statically checked. Production acceptance still requires a supported serving environment, actual service transitions with running release verification, a real identity provider and SIEM, a confirmed OpenHomeSIEM interface, independently managed keys, representative sustained fleet and outage tests, multi-host redundancy, approved service objectives and independent security and privacy review. No percentage is inferred from local test counts.
+
 ## 2026-12-27 • Layer 8 identity, distribution and recovery
 
 Added [console operations](docs/development/layer8-operations.md) for certificate-bound OIDC, credential rotation, time-limited support, independently signed task trust, tenant-specific backup, retention holds, audit collection, HEC forwarding and same-host standby recovery. The signed bundle reached the actual Go receiver. A synthetic create, exec, connect and exit sequence generated one high-priority alert and corresponding forwarded metadata. The local HEC fixture withheld confirmation and the next invocation recovered the pending acknowledgment. No third-party destination received data.

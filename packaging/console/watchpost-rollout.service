@@ -1,0 +1,34 @@
+[Unit]
+Description=Check an independently approved Watchpost lab release
+ConditionPathExists=/etc/watchpost/rollout/plan.json
+
+[Service]
+Type=oneshot
+User=watchpost-rollout
+Group=watchpost-rollout
+UMask=0077
+WorkingDirectory=/opt/watchpost
+StateDirectory=watchpost-rollout
+StateDirectoryMode=0700
+EnvironmentFile=/etc/watchpost/rollout/scope
+LoadCredential=relay.key:/etc/watchpost/rollout/relay.key
+ExecStart=/usr/bin/python3 -E -s -B -m console.fleet --plan /etc/watchpost/rollout/plan.json poll --installer /opt/watchpost/helios-labrelease --root /var/lib/watchpost-rollout --public-key /etc/watchpost/rollout/root.pub --catalogue /etc/watchpost/rollout/catalogue.json --bundle /etc/watchpost/rollout/bundle --ticket /etc/watchpost/rollout/rollback.json --cert /etc/watchpost/rollout/relay.pem --key %d/relay.key --ca /etc/watchpost/rollout/server-ca.pem --tenant ${TENANT} --endpoint ${ENDPOINT} --floor ${FLOOR}
+TimeoutStartSec=60s
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+PrivateTmp=yes
+PrivateDevices=yes
+RestrictAddressFamilies=AF_INET AF_UNIX
+IPAddressDeny=any
+IPAddressAllow=127.0.0.1/32
+LockPersonality=yes
+RestrictSUIDSGID=yes
+RestrictNamespaces=yes
+TasksMax=24
+MemoryMax=256M
+LimitCORE=0

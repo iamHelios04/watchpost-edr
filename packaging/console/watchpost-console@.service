@@ -1,0 +1,39 @@
+[Unit]
+Description=Watchpost private console worker %i
+StartLimitIntervalSec=60
+StartLimitBurst=4
+
+[Service]
+Type=exec
+User=watchpost-console
+Group=watchpost-console
+UMask=0077
+WorkingDirectory=/opt/watchpost
+StateDirectory=watchpost-console
+StateDirectoryMode=0700
+LoadCredential=server.key:/etc/watchpost/console/server.key
+ExecStart=/usr/bin/python3 -E -s -B -m console.server --state /var/lib/watchpost-console serve --standby --key %d/server.key --cert /etc/watchpost/console/server.pem --ca /etc/watchpost/console/clients.pem --oidc /etc/watchpost/console/issuer.json
+Restart=on-failure
+RestartSec=4s
+TimeoutStopSec=30s
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+PrivateTmp=yes
+PrivateDevices=yes
+RestrictAddressFamilies=AF_INET AF_UNIX
+IPAddressDeny=any
+IPAddressAllow=127.0.0.1/32
+LockPersonality=yes
+RestrictSUIDSGID=yes
+RestrictNamespaces=yes
+TasksMax=32
+MemoryMax=384M
+LimitCORE=0
+
+[Install]
+WantedBy=multi-user.target

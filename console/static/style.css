@@ -456,3 +456,19 @@ pre {
 #table > .primary {
   margin: 0 22px 22px;
 }
+#extra form p {
+  margin: 8px 0;
+  overflow-wrap: anywhere;
+}
+#extra form button + button {
+  margin-left: 8px;
+}
+.pill.Healthy,
+.pill.Verified {
+  background: #e1f6ee;
+  color: #126350;
+}
+.pill.Failed {
+  background: #ffedeb;
+  color: #a82b30;
+}
