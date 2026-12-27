@@ -159,6 +159,74 @@ For example, at **5 total events per second**, two hours offline produces **36,0
 
 The first applicable limit wins. When storage refuses a write, the durable collector stops the session, keeps the existing backlog and reports the failure. Free disk space alone cannot override a configured record limit. See [storage limits and recovery](docs/development/offline-spool.md) and the [sender implementation](internal/delivery/drain_linux.go).
 
+## Set up the lab in simple steps
+
+This setup is for a private Ubuntu lab. You need the Ubuntu development server, the disposable Ubuntu VM, and a Mac or other computer for viewing the dashboard. The standard dashboard starts with sample data. Real VM events appear only after the Linux lab collector is connected.
+
+### 1. Get the code on the Ubuntu development server
+
+The repository is private, so first sign in to GitHub with an account that has access. On the development server, use a normal Linux account and run:
+
+```sh
+git clone https://github.com/iamHelios04/watchpost-edr.git
+cd watchpost-edr
+```
+
+If you already have a checkout, update it with `git pull`.
+
+### 2. Build the lab programs
+
+Install the documented Go version and GNU Make from the [build instructions](#build-locally). Then run:
+
+```sh
+go version
+GOTOOLCHAIN=local go mod download
+GOTOOLCHAIN=local go mod verify
+make verify build-lab build-receiver
+```
+
+The programs in `build/` include the Linux agent and the private lab receiver. Build them on the Linux development server. The lab receiver and test service are not a one-command production installer.
+
+### 3. Prepare the disposable Ubuntu VM
+
+Power on only the authorized test VM. Check its Ubuntu version, kernel, snapshot, SSH host key and sudo access using the [VM runbook](docs/development/linux-virtualbox-acceptance.md). Install and run the signed, temporary lab service by following that runbook. Keep testing on the VM. Do not run the service installation, reboot or module tests on a regular computer.
+
+### 4. See real events on a Mac
+
+The developer server starts a private, read-only event view when the VM collector and relay are configured. For the enrolled operator dashboard, connect your Mac to the development server's SSH account and forward only the local browser port. Replace `DEVELOPMENT_SERVER` with its address:
+
+```sh
+ssh -N -T -L 127.0.0.1:9443:127.0.0.1:9443 helios@DEVELOPMENT_SERVER
+```
+
+While the tunnel is open, visit `https://127.0.0.1:9443/` in the browser. The console requires an enrolled client certificate and operator sign-in. The certificate and passphrase must come from the private enrollment setup. Do not copy the private key into this repository or paste it into chat. Follow [console enrollment](docs/development/layer8-console.md) and [live VM viewing](docs/development/linux-live-view.md) before using the command.
+
+The separate owner-only lab viewer uses a Unix socket. If that viewer is running on the development server, forward its socket to a local browser port with:
+
+```sh
+ssh -N -T -L 127.0.0.1:8787:/home/helios/Helios-EDR/build/vm-live.lwa0UPTv/view.sock helios@DEVELOPMENT_SERVER
+```
+
+Then open `http://127.0.0.1:8787/` on the Mac. The socket path is temporary and can change when the lab viewer restarts. Use the current path shown by the launcher. This single-user view does not ask for a browser certificate. Keep the SSH tunnel open while viewing. The Unix socket view uses the SSH account as its access control.
+
+### 5. Understand where the events are
+
+```mermaid
+flowchart LR
+    VM[Ubuntu test VM] -->|capture| S[encrypted local spool]
+    S -->|deliver and retry| R[lab receiver on development server]
+    R -->|authorized review| D[operator dashboard]
+    VM -.->|optional lab view| V[private live viewer]
+```
+
+While the receiver is offline, the VM keeps encrypted, bounded events in its local spool and retries delivery after reconnection. A record is retired only after the receiver confirms the same event ID and event bytes. The optional live viewer reads the events sent to that viewer and keeps its own optional encrypted history. That history does not prove server delivery. The main receiver store and the VM spool are separate. See [offline storage and limits](#offline-delivery).
+
+### Before using the lab
+
+The VM and receiver examples require private certificates, tenant and endpoint IDs, protected keys and a local trust setup. The runbooks explain those steps. Never use example IPs as your own settings without checking which machine they identify. Do not send private keys to GitHub. A browser asking for a client certificate needs the operator certificate and matching private key installed in the Mac browser or keychain.
+
+The current recorded VM test used Ubuntu 24.04.5 on kernel 6.8.0-155-generic. Results are specific to that VM and lab build. They do not establish Windows or macOS agent support or production readiness.
+
 ## Build locally
 
 Use a regular development account on **Linux amd64**. The recorded build uses Go **1.27.5** and GNU Make. The [module file](go.mod) declares Go 1.25.0 and pins `cilium/ebpf` v0.22.0 and `x/sys` v0.43.0. Generated Linux eBPF objects and Go bindings are checked in.
