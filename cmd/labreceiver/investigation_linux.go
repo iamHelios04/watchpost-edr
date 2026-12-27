@@ -29,7 +29,9 @@ type accessRecord struct {
 	UID          int    `json:"effective_uid"`
 	Tenant       string `json:"tenant_id"`
 	Endpoint     string `json:"endpoint_id"`
-	Finding      string `json:"finding_id"`
+	Finding      string `json:"finding_id,omitempty"`
+	Purpose      string `json:"purpose,omitempty"`
+	Declaration  string `json:"declaration_sha256,omitempty"`
 	Format       string `json:"format"`
 	Snapshot     string `json:"snapshot_sha256,omitempty"`
 	Baseline     string `json:"baseline_sha256,omitempty"`
@@ -212,6 +214,15 @@ func (o caseOptions) open(out io.Writer) (err error) {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
+	return exportAudited(ctx, out, f, a, func(sink io.Writer) error {
+		if o.format == "html" {
+			return investigation.WriteHTML(sink, c)
+		}
+		return json.NewEncoder(sink).Encode(c)
+	})
+}
+
+func exportAudited(ctx context.Context, out io.Writer, f *os.File, a accessRecord, encode func(io.Writer) error) error {
 	if sink, ok := out.(*os.File); ok {
 		deadline, _ := ctx.Deadline()
 		if e := sink.SetWriteDeadline(deadline); e != nil && !errors.Is(e, os.ErrNoDeadline) {
@@ -223,15 +234,10 @@ func (o caseOptions) open(out io.Writer) (err error) {
 	if err := a.write(f, "export_authorized"); err != nil {
 		return err
 	}
-	if o.format == "html" {
-		err = investigation.WriteHTML(sink, c)
-	} else {
-		err = json.NewEncoder(sink).Encode(c)
-	}
-	if err != nil {
+	if err := encode(sink); err != nil {
 		return err
 	}
-	if err = sink.Flush(); err != nil {
+	if err := sink.Flush(); err != nil {
 		return err
 	}
 	a.ExportDigest = hex.EncodeToString(hash.Sum(nil))

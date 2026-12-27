@@ -53,3 +53,5 @@ The latest guest checks passed short delivery recovery, workload scoping, packag
 ## 2026-12-24 • Repeated VM scheduling gaps
 
 The guest reported CPU 2 stalls of 52 and 47 seconds on separate attempts. Each exceeded the lab watchdog deadline. The guest journal alone cannot attribute the delay to a particular host condition. The revised service and diagnostic replay path await validation. A restart can recover committed records, but events during a capture gap remain unknown. The post-stop report requires systemd to be able to run the matching launcher. The manager restart count can reset and supplies only a local warning about prior coverage.
+
+**Layer 7.** Offline task scope review uses a manually provisioned signing authority and an exact stopped snapshot. Production runtime adapters, native attribution accuracy, managed key lifecycle and live enforcement remain pending. File identity cannot establish pathname or inode continuity.

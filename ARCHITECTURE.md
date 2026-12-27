@@ -1,6 +1,6 @@
 # HELIOS architecture
 
-**Layer 1 Linux laboratory implementation.** One private repository and one endpoint contract across future native builds. Layer 2 adds lab ingestion. Layer 3 adds offline rule evaluation. Layer 4 adds scoped historical comparison. Layer 6 adds manual, audited investigation. Layer 5 AI remains deferred.
+**Layer 1 Linux laboratory implementation.** One private repository and one endpoint contract across future native builds. Layer 2 adds lab ingestion. Layer 3 adds offline rule evaluation. Layer 4 adds scoped historical comparison. Layer 6 adds manual, audited investigation. Layer 7 adds offline review of signed runtime tasks. Layer 5 AI remains deferred.
 
 ## Product boundaries
 
@@ -28,6 +28,10 @@ Layer 4 reuses Layer 3's authenticated snapshot reader. It learns process and ne
 ## Manual investigation
 
 Layer 6 reproduces one selected finding against authenticated evidence. It uses the existing lineage checks, scopes related events by process lifetime and records access before plaintext export. A static local HTML view and a JSON representation expose the same evidence. [Manual investigation scope and controls](docs/development/layer6-investigation.md)
+
+## AI runtime governance
+
+The offline Layer 7 evaluator verifies a signed runtime declaration bound to a tenant, endpoint, collector session and exact dataset. It joins signed task windows with stable process lifetimes, abstains on ambiguous assignments and evaluates observed file identities and connect peers against declared scope. Exports retain evidence digests and use the local access audit. [Runtime handoff and limits](docs/development/layer7-governance.md)
 
 ## Endpoint path
 

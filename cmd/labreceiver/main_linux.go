@@ -299,7 +299,23 @@ func run() error {
 	finding := flag.String("open-finding", "", "open a reproduced finding from the selected detection or behavior scope")
 	format := flag.String("case-format", "html", "investigation export format")
 	audit := flag.String("investigation-audit", "", "dedicated private audit directory")
+	taskTenant := flag.String("task-tenant", "", "evaluate a signed task declaration against an encrypted snapshot")
+	taskDeclaration := flag.String("task-declaration", "", "signed Layer 7 task declaration JSON")
+	taskSignature := flag.String("task-signature", "", "detached binary Ed25519 task signature")
+	taskAuthority := flag.String("task-authority", "", "operator-pinned Ed25519 public key in PEM")
 	flag.Parse()
+	if *taskTenant != "" || *taskDeclaration != "" || *taskSignature != "" || *taskAuthority != "" {
+		if flag.NArg() != 0 || *verifyOnly || *bindings != "" || *clientIP != "" || *pinText != "" ||
+			*ca != "" || *cert != "" || *key != "" || *listen != "127.0.0.1:8443" ||
+			*behaviorTenant != "" || *detectTenant != "" || *finding != "" || *format != "html" ||
+			*baselineRoot != "" || *baselineSHA != "" {
+			return errors.New("task analysis requires an exclusive offline scope")
+		}
+		return (taskOptions{
+			root: *state, key: *storageKey, tenant: *taskTenant, endpoint: *endpoint,
+			declaration: *taskDeclaration, signature: *taskSignature, authority: *taskAuthority, audit: *audit,
+		}).evaluate(os.Stdout)
+	}
 	if *finding == "" && (*audit != "" || *format != "html") {
 		return errors.New("case options require a finding")
 	}

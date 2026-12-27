@@ -1,5 +1,9 @@
 # Change history
 
+## Unreleased • 2026-12-27
+
+- Added offline Layer 7 review of signed task windows with file and connect scope verdicts, explicit attribution uncertainty and audited JSON exports.
+
 ## Unreleased • 2026-12-26
 
 - Added audited manual investigation of scoped findings with linked timelines, original evidence and bounded process ancestry.

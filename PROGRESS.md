@@ -1,4 +1,8 @@
-# Project status • 2026-12-26
+# Project status • 2026-12-27
+
+## 2026-12-27 • Layer 7 offline task governance
+
+The offline Linux evaluator verifies signed runtime task declarations against an exact authenticated snapshot. It correlates process lifetime and session windows, applies exact file-access and network-peer scope checks, and exports evidence references with a private audit receipt. An encrypted loopback fixture verified out-of-scope file access, an in-scope peer, overlap abstention, PID reuse, missing identity, the end boundary and failure of altered, cross-tenant and wrong-snapshot declarations. Go regression tests, vet, builds, receiver race tests and the Layer 6 and 7 loopback tests passed. Native launcher integration, centrally managed trust and live controls remain open. [Task contract and verification](docs/development/layer7-governance.md)
 
 ## 2026-12-26 • Layer 6 manual investigation
 
