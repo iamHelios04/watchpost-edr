@@ -183,3 +183,9 @@ A 90.18-second active durable arm matched 261 controlled execs. Peak cgroup memo
 ### 2026-12-24 • One-minute mixed loopback regression
 
 The local bounded synthetic run retired 600 unique events through the temporary TLS receiver in 63.41 seconds. It exercised 11 retries and two duplicate retries, peaked at 256 sampled queued records, and committed 499,350 bytes at the receiver. The combined test fixture used 5.99 user CPU seconds and 1.39 system CPU seconds, or 11% of one CPU by GNU time, with 15,744 KiB maximum RSS. All 600 were retired. The representative native mixed workload and the two-hour outage remain separate gates.
+
+## 2026-12-26 • Layer 4 offline comparison
+
+On the two-core Intel Celeron 847 development host with GOMAXPROCS=1, Go benchmarks used 48 historical events and 256 benign holdout execs. Five timed iterations measured 31.22 ms and 1,818,547 allocated bytes per combined behavioral and rule comparison including JSON encoding. Rules alone on the same holdout took 28.58 ms and 1,744,228 allocated bytes per iteration. These are cumulative allocations, not peak RSS. Inputs were in memory. The comparison excludes initial snapshot I/O and dataset parsing. Reproduce with `go test -p=1 ./internal/behavior -run '^$' -bench . -benchmem -benchtime=5x`.
+
+One complete CLI run against the encrypted synthetic reference (48 records) and cumulative current snapshot (58 records) took 70 ms wall time, including authenticated reads, model fitting, rule evaluation and report output. This single-host lab measurement does not establish sustained throughput, customer latency or fleet memory requirements. [Dataset, model and accuracy evidence](docs/development/layer4-behavior.md)

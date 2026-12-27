@@ -282,6 +282,9 @@ func (r *receiver) publish(fd int, name string, line []byte) error {
 
 func run() error {
 	listen := flag.String("listen", "127.0.0.1:8443", "loopback or explicit private IPv4 listen address")
+	behaviorTenant := flag.String("behavior-tenant", "", "describe or compare an encrypted behavioral snapshot")
+	baselineRoot := flag.String("baseline-state", "", "approved historical receiver snapshot root")
+	baselineSHA := flag.String("baseline-sha256", "", "approved scoped dataset digest")
 	detectTenant := flag.String("detect-tenant", "", "evaluate Layer 3 rules on one encrypted offline tenant/endpoint partition")
 	verifyOnly := flag.Bool("verify-store", false, "authenticate a stopped encrypted store without opening a listener")
 	clientIP := flag.String("allow-client-ip", "", "single private IPv4 peer required when listening on the LAN")
@@ -294,10 +297,19 @@ func run() error {
 	cert := flag.String("cert", "", "server certificate in PEM format")
 	key := flag.String("key", "", "server private key in PEM format")
 	flag.Parse()
-	if *detectTenant != "" {
+	if *behaviorTenant == "" && (*baselineRoot != "" || *baselineSHA != "") {
+		return errors.New("baseline options require behavior mode")
+	}
+	if *detectTenant != "" || *behaviorTenant != "" {
 		if flag.NArg() != 0 || *verifyOnly || *bindings != "" || *clientIP != "" || *pinText != "" ||
 			*ca != "" || *cert != "" || *key != "" || *listen != "127.0.0.1:8443" {
 			return errors.New("detection accepts only state, storage key, tenant and endpoint")
+		}
+		if *behaviorTenant != "" {
+			if *detectTenant != "" {
+				return errors.New("choose one analysis mode")
+			}
+			return analyzeBehavior(*state, *storageKey, *behaviorTenant, *endpoint, *baselineRoot, *baselineSHA, os.Stdout)
 		}
 		return analyzeStore(*state, *storageKey, *detectTenant, *endpoint, os.Stdout)
 	}

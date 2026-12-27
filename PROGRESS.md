@@ -1,5 +1,9 @@
 # Project status • 2026-12-26
 
+## 2026-12-26 • Layer 4 offline behavioral comparison
+
+Implemented three endpoint behavioral models, approved reference fingerprints, holdout isolation, drift review and an event-level label evaluator. On 48 reference events and ten synthetic labeled holdout events, the behavioral models added five true positives and one false positive over Layer 3. One positive was missed by both. Go regression, vet, receiver build, targeted race checks and Layer 3 and 4 loopback exercises passed. Representative fleet precision, recall and live scoring remain unverified. [Operating guide and evidence](docs/development/layer4-behavior.md)
+
 ## 2026-12-26 • Layer 3 offline detection
 
 Implemented five versioned Linux detection rules over an authenticated tenant and endpoint snapshot. Full Go tests, vet, the receiver build and race checks for detection and receiver packages passed. A loopback integration run accepted three submissions, retained two distinct events and reproduced both expected findings with the correct evidence. A 4,096-event benign fixture produced no findings. Production detection accuracy remains unmeasured. [Rules, usage and evaluation](docs/development/layer3-detection.md)
