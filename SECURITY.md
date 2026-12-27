@@ -40,3 +40,5 @@ Keep operator policy, minimum revisions and signing keys outside endpoint-writab
 ### 2026-12-22 • Service follow-up
 
 Isolate the policy and transition verification keys from the endpoint issuer. Protect unit files, arguments, revision floors and package transaction state independently. Collector syscall filtering applies only after attachment. Review residual access through inherited handles and shared service ownership before enabling a service.
+
+Use separate operator and endpoint client keys, a dedicated CA, a private encrypted state directory and certificate revocation for the [Layer 8 console](docs/development/layer8-console.md). Keep the loopback service private. Policy review provides no endpoint action path.

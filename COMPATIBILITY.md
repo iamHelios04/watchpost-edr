@@ -59,3 +59,5 @@ The opt-in evidence group adds ten internal kernel hooks. The expanded syscall l
 ## 2026-12-23 • Native validation
 
 The disposable Ubuntu 24.04.5 VirtualBox guest ran 6.8.0-155-generic with BTF. The exec and selected optional profiles passed native regressions. This adds evidence for one kernel build. A missing internal hook or incompatible prototype still fails the selected profile.
+
+The Layer 8 console was exercised on Ubuntu 24.04 with Python 3.12.3 and headless Chromium 161 on Linux. Additional browsers, operating systems and external access paths remain unverified.

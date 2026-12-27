@@ -1,0 +1,450 @@
+"""Private loopback HTTPS console. Run with python3 -m console.server."""
+
+import argparse
+import getpass
+import hmac
+import os
+import secrets
+import sqlite3
+import ssl
+import threading
+import time
+import uuid
+from contextlib import closing
+from http.cookies import SimpleCookie
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from pathlib import Path
+from socketserver import ThreadingMixIn
+from urllib.parse import parse_qs, urlsplit
+
+from .store import (
+    SCHEMA,
+    audit,
+    backup,
+    connect,
+    digest,
+    enroll,
+    heartbeat,
+    import_case,
+    ingest,
+    parse,
+    password,
+    revoke,
+    text,
+    wire,
+)
+
+STATIC = Path(__file__).parent / "static"
+ASSETS = {
+    "/": ("index.html", "text/html"),
+    "/app.js": ("app.js", "text/javascript"),
+    "/style.css": ("style.css", "text/css"),
+}
+
+
+class Server(ThreadingMixIn, HTTPServer):
+    daemon_threads = True
+
+    def __init__(self, directory, port, cert, key, ca):
+        self.directory = directory
+        self.context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        self.context.minimum_version = ssl.TLSVersion.TLSv1_3
+        self.context.verify_mode = ssl.CERT_REQUIRED
+        self.context.load_cert_chain(cert, key)
+        self.context.load_verify_locations(cafile=ca)
+        self.context.num_tickets = 0
+        self.limit = threading.BoundedSemaphore(16)
+        self.login_limit = threading.BoundedSemaphore(2)
+        self.sessions = {}
+        self.lock = threading.Lock()
+        super().__init__(("127.0.0.1", port), Handler)
+        self.host = "127.0.0.1:" + str(self.server_port)
+
+    def process_request(self, request, address):
+        if not self.limit.acquire(False):
+            self.shutdown_request(request)
+            return
+        super().process_request(request, address)
+
+    def process_request_thread(self, request, address):
+        try:
+            request.settimeout(10)
+            with self.context.wrap_socket(request, server_side=True) as client:
+                self.finish_request(client, address)
+        except OSError:
+            pass
+        finally:
+            request.close()
+            self.limit.release()
+
+
+def rows(db, sql, *args):
+    return [dict(row) for row in db.execute(sql, args)]
+
+
+def dashboard(db, user, page, search, kind):
+    tenant = user["tenant"]
+    where = " FROM records WHERE tenant=?"
+    params = [tenant]
+    if kind == "Alerts":
+        where += " AND priority!=''"
+    elif kind in ("AI governance", "Investigation"):
+        where += " AND kind=?"
+        params.append(kind)
+    elif kind != "Overview":
+        raise ValueError("invalid view")
+    if search:
+        where += (
+            " AND instr(lower(title||' '||endpoint||' '||owner||' '||status||' '||priority),lower(?))>0"
+        )
+        params.append(search)
+    total = db.execute("SELECT count(*)" + where, params).fetchone()[0]
+    items = rows(
+        db,
+        "SELECT id,endpoint,created,kind,title,priority,status,owner,revision"
+        + where
+        + " ORDER BY created DESC,rowid DESC LIMIT 30 OFFSET ?",
+        *params,
+        page * 30,
+    )
+    summary = db.execute(
+        """SELECT count(*) records,
+        count(*) FILTER (WHERE status IN ('Open','Investigating')) active,
+        count(*) FILTER (WHERE priority='high' AND status!='Resolved') high,
+        count(*) FILTER (WHERE kind='AI governance') governance
+        FROM records WHERE tenant=?""",
+        (tenant,),
+    ).fetchone()
+    endpoints = rows(
+        db,
+        """SELECT e.id,e.name,e.last_seen,h.sampled/1000000 AS sampled,h.failures,h.written
+        FROM endpoints e LEFT JOIN health h ON e.tenant=h.tenant AND e.id=h.endpoint
+        WHERE e.tenant=? ORDER BY e.name LIMIT 512""",
+        tenant,
+    )
+    trend = rows(
+        db,
+        """SELECT created/3600 hour,count(*) events,
+        count(*) FILTER (WHERE priority!='') alerts FROM records WHERE tenant=? AND created>=?
+        GROUP BY hour""",
+        tenant,
+        (int(time.time()) // 3600 - 23) * 3600,
+    )
+    return {
+        "summary": dict(summary),
+        "endpoints": endpoints,
+        "items": items,
+        "total": total,
+        "trend": trend,
+        "now": int(time.time()),
+    }
+
+
+def update(db, user, route, body):
+    tenant, name, role = user["tenant"], user["name"], user["role"]
+    if role not in ("analyst", "admin"):
+        raise PermissionError
+    if route == "/api/triage":
+        key = text(body["id"])
+        status = body["status"]
+        if status not in ("Open", "Investigating", "Resolved"):
+            raise ValueError("status")
+        changed = db.execute(
+            """UPDATE records SET status=?,owner=?,revision=revision+1
+               WHERE tenant=? AND id=? AND revision=? AND priority!=''""",
+            (status, name if status != "Open" else "", tenant, key, body["revision"]),
+        )
+        action = status
+    elif route == "/api/propose":
+        key = str(uuid.uuid4())
+        title, scope = text(body["title"]), text(body["scope"], 500)
+        changed = db.execute(
+            """INSERT INTO policies SELECT ?,?,?,?,?,'','Pending',?
+            WHERE (SELECT count(*) FROM policies WHERE tenant=?)<256""",
+            (tenant, key, title, scope, name, int(time.time()), tenant),
+        )
+        action = "proposed policy"
+    elif role != "admin":
+        raise PermissionError
+    elif route == "/api/review":
+        key, decision = text(body["id"]), body["decision"]
+        if decision not in ("Approved", "Rejected"):
+            raise ValueError("decision")
+        changed = db.execute(
+            """UPDATE policies SET reviewer=?, status=?
+           WHERE tenant=? AND id=? AND status='Pending' AND author!=?""",
+            (name, decision, tenant, key, name),
+        )
+        action = decision + " policy"
+    elif route == "/api/access":
+        key, new = text(body["name"]), body["role"]
+        if key == name or new not in ("viewer", "analyst", "disabled"):
+            raise PermissionError
+        changed = db.execute(
+            """UPDATE identities SET enabled=?,role=?
+            WHERE tenant=? AND name=? AND role IN ('viewer','analyst') AND enabled>=0""",
+            (new != "disabled", "viewer" if new == "disabled" else new, tenant, key),
+        )
+        action = "access " + new
+    else:
+        raise PermissionError
+    if changed.rowcount != 1:
+        raise ValueError("missing or stale")
+    audit(db, tenant, name, action, key)
+    return {"ok": True}
+
+
+class Handler(BaseHTTPRequestHandler):
+    def log_message(self, *_):
+        pass
+
+    def reply(self, code, data, content="application/json", cookie=None):
+        raw = data if isinstance(data, bytes) else wire(data)
+        self.send_response(code)
+        self.send_header("Content-Type", content + "; charset=utf-8")
+        self.send_header("Content-Length", str(len(raw)))
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Referrer-Policy", "no-referrer")
+        self.send_header(
+            "Content-Security-Policy",
+            "default-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
+        )
+        if cookie is not None:
+            self.send_header(
+                "Set-Cookie",
+                "__Host-watchpost=" + cookie + "; Path=/; Secure; HttpOnly; SameSite=Strict",
+            )
+        self.end_headers()
+        self.wfile.write(raw)
+
+    def login(self, db, user, secret):
+        if not self.server.login_limit.acquire(False):
+            return self.reply(429, {})
+        try:
+            now = int(time.time())
+            if user["retry"] > now:
+                return self.reply(429, {})
+            valid = (
+                isinstance(secret, str)
+                and 14 <= len(secret) <= 256
+                and hmac.compare_digest(password(secret, user["salt"]), user["verifier"])
+            )
+            if not valid:
+                db.execute(
+                    """UPDATE identities SET failures=failures+1,
+                    retry=CASE WHEN failures>=4 THEN ? ELSE 0 END WHERE pin=?""",
+                    (now + 60, user["pin"]),
+                )
+                audit(db, user["tenant"], user["name"], "sign-in failed", "console")
+                db.commit()
+                return self.reply(401, {})
+            changed = db.execute(
+                "UPDATE identities SET failures=0,retry=0 WHERE pin=? AND enabled=1", (user["pin"],)
+            )
+            if changed.rowcount != 1:
+                raise PermissionError
+            audit(db, user["tenant"], user["name"], "signed in", "console")
+            db.commit()
+            token = secrets.token_hex(32)
+            with self.server.lock:
+                self.server.sessions[user["pin"]] = (token, now + 1800)
+            self.reply(200, {"ok": True}, cookie=token)
+        finally:
+            self.server.login_limit.release()
+
+    def handle_api(self, db):
+        pin = digest(self.connection.getpeercert(binary_form=True))
+        user = db.execute("SELECT * FROM identities WHERE pin=? AND enabled=1", (pin,)).fetchone()
+        if not user or self.headers.get("Host") != self.server.host:
+            raise PermissionError
+        url = urlsplit(self.path)
+        route = url.path
+        post = self.command == "POST"
+        tenant, actor = user["tenant"], user["name"]
+        if post:
+            if (
+                self.headers.get("Transfer-Encoding")
+                or len(self.headers.get_all("Content-Length", [])) != 1
+            ):
+                raise ValueError("framing")
+            size = int(self.headers["Content-Length"])
+            if not 0 < size <= 4096 or self.headers.get_content_type() != "application/json":
+                raise ValueError("body")
+            raw = self.rfile.read(size)
+            if len(raw) != size:
+                raise ValueError("truncated")
+        if user["role"] == "relay":
+            if not post or route not in ("/v1/governance/events", "/v1/health"):
+                raise PermissionError
+            key = self.headers.get("Idempotency-Key")
+            db.execute("BEGIN IMMEDIATE")
+            if not db.execute("SELECT 1 FROM identities WHERE pin=? AND enabled=1", (pin,)).fetchone():
+                raise PermissionError
+            handler = heartbeat if route == "/v1/health" else ingest
+            checksum = handler(db, user, raw, key)
+            db.commit()
+            return self.reply(200, {"event_id": key, "sha256": checksum})
+        if not post and route in ASSETS:
+            file, kind = ASSETS[route]
+            return self.reply(200, (STATIC / file).read_bytes(), kind)
+        if post:
+            if (
+                self.headers.get("Origin") != "https://" + self.server.host
+                or self.headers.get("X-Watchpost") != "1"
+            ):
+                raise PermissionError
+            body = parse(raw)
+            if not isinstance(body, dict):
+                raise ValueError("body")
+            if route == "/api/login":
+                return self.login(db, user, body["password"])
+        cookies = SimpleCookie(self.headers.get("Cookie", ""))
+        with self.server.lock:
+            token, expiry = self.server.sessions.get(pin, ("", 0))
+            if (
+                expiry <= time.time()
+                or "__Host-watchpost" not in cookies
+                or not hmac.compare_digest(token, cookies["__Host-watchpost"].value)
+            ):
+                return self.reply(401, {})
+            if post and route == "/api/logout":
+                del self.server.sessions[pin]
+        if post:
+            db.execute("BEGIN IMMEDIATE")
+            current = db.execute(
+                "SELECT * FROM identities WHERE pin=? AND enabled=1", (pin,)
+            ).fetchone()
+            if not current:
+                raise PermissionError
+            if route == "/api/logout":
+                audit(db, tenant, actor, "signed out", "console")
+                db.commit()
+                return self.reply(200, {}, cookie="; Max-Age=0")
+            result = update(db, current, route, body)
+            if route == "/api/access":
+                target = db.execute(
+                    "SELECT pin FROM identities WHERE tenant=? AND name=?", (tenant, body["name"])
+                ).fetchone()[0]
+                with self.server.lock:
+                    self.server.sessions.pop(target, None)
+        else:
+            params = parse_qs(url.query, max_num_fields=5)
+            page = int(params.get("page", ["0"])[0])
+            if not 0 <= page <= 10000:
+                raise ValueError("page")
+            if route == "/api/dashboard":
+                result = dashboard(
+                    db, user, page, params.get("q", [""])[0][:100], params.get("kind", ["Overview"])[0]
+                )
+                result.update(actor=actor, role=user["role"], tenant=tenant, expires=expiry)
+            elif route == "/api/record" and user["role"] != "viewer":
+                key = text(params["id"][0])
+                row = db.execute(
+                    "SELECT body,hash FROM records WHERE tenant=? AND id=?", (tenant, key)
+                ).fetchone()
+                if not row or digest(row["body"]) != row["hash"]:
+                    raise PermissionError
+                result = {"evidence": parse(row["body"]), "sha256": row["hash"]}
+                audit(db, tenant, actor, "opened evidence", key)
+            elif route == "/api/policies":
+                result = rows(db, "SELECT * FROM policies WHERE tenant=? ORDER BY created DESC", tenant)
+            elif route == "/api/audit" and user["role"] == "admin":
+                result = rows(
+                    db,
+                    "SELECT * FROM audit WHERE tenant=? ORDER BY seq DESC LIMIT 50 OFFSET ?",
+                    tenant,
+                    page * 50,
+                )
+            elif route == "/api/users" and user["role"] == "admin":
+                result = rows(
+                    db, "SELECT name,role,enabled FROM identities WHERE tenant=? ORDER BY name", tenant
+                )
+            elif route == "/api/export" and user["role"] == "admin":
+                result = rows(
+                    db,
+                    """SELECT id,endpoint,created,kind,title,priority,status,owner,hash
+                          FROM records WHERE tenant=? ORDER BY rowid LIMIT 1000 OFFSET ?""",
+                    tenant,
+                    page * 1000,
+                )
+                audit(db, tenant, actor, "exported metadata", str(page))
+            else:
+                raise PermissionError
+        db.commit()
+        self.reply(200, result)
+
+    def do_GET(self):
+        try:
+            with closing(connect(self.server.directory)) as db:
+                self.handle_api(db)
+        except PermissionError:
+            self.reply(403, {})
+        except (
+            KeyError,
+            TypeError,
+            ValueError,
+            IndexError,
+            RecursionError,
+            OverflowError,
+            AttributeError,
+        ):
+            self.reply(400, {})
+        except (sqlite3.Error, OSError):
+            self.reply(503, {})
+
+    do_POST = do_GET
+
+
+def main():
+    os.umask(0o077)
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--state", required=True, type=Path)
+    commands = parser.add_subparsers(dest="command", required=True)
+    serve = commands.add_parser("serve")
+    serve.add_argument("--port", type=int, default=9443)
+    for flag in ("cert", "key", "ca"):
+        serve.add_argument("--" + flag, required=True)
+    add = commands.add_parser("enroll")
+    add.add_argument("--role", required=True, choices=("viewer", "analyst", "admin", "relay"))
+    add.add_argument("--name", required=True)
+    add.add_argument("--cert", type=Path, required=True)
+    disable = commands.add_parser("revoke")
+    disable.add_argument("--tenant", required=True)
+    disable.add_argument("--cert", type=Path, required=True)
+    snapshot = commands.add_parser("backup")
+    snapshot.add_argument("file", type=Path)
+    case = commands.add_parser("import-case")
+    case.add_argument("file", type=Path)
+    for sub in (add, case):
+        sub.add_argument("--tenant", required=True)
+        sub.add_argument("--endpoint", required=sub is case)
+    args = parser.parse_args()
+    with closing(connect(args.state)) as db:
+        db.executescript(SCHEMA)
+        if args.command == "backup":
+            backup(db, args.file)
+        if args.command == "revoke":
+            revoke(db, args.tenant, digest(ssl.PEM_cert_to_DER_cert(args.cert.read_text())))
+        if args.command == "enroll":
+            pin = digest(ssl.PEM_cert_to_DER_cert(args.cert.read_text()))
+            secret = None
+            if args.role != "relay":
+                secret = getpass.getpass("Operator passphrase: ")
+                if secret != getpass.getpass("Confirm passphrase: "):
+                    raise ValueError("passphrases differ")
+            enroll(db, args.tenant, args.name, args.role, pin, args.endpoint, secret)
+        if args.command == "import-case":
+            with args.file.open("rb") as f:
+                raw = f.read(8 * 1024 * 1024 + 1)
+            if len(raw) > 8 * 1024 * 1024:
+                raise ValueError("case too large")
+            import_case(db, args.tenant, args.endpoint, raw)
+        db.commit()
+    if args.command == "serve":
+        with Server(args.state, args.port, args.cert, args.key, args.ca) as server:
+            server.serve_forever()
+
+
+if __name__ == "__main__":
+    main()

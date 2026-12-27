@@ -119,11 +119,18 @@ class Relay:
         self.context.minimum_version = ssl.TLSVersion.TLSv1_3
         self.context.load_cert_chain(certificate, private_key)
 
+    def heartbeat(self, tenant, endpoint, sample):
+        key = hashlib.sha256(wire([tenant, endpoint, sample["session_id"], sample["sampled_at"]])).hexdigest()
+        return self._post("/v1/health", key, wire(sample))
+
     def __call__(self, event, body):
+        return self._post("/v1/governance/events", event, body)
+
+    def _post(self, route, event, body):
         from http.client import HTTPSConnection
         conn = HTTPSConnection(self.host, self.port, context=self.context, timeout=4)
         try:
-            conn.request("POST", "/v1/governance/events", body,
+            conn.request("POST", route, body,
                          {"Content-Type": "application/json", "Idempotency-Key": event})
             response = conn.getresponse()
             raw = response.read(513)

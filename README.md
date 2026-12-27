@@ -12,6 +12,8 @@ EDR stands for **Endpoint Detection and Response**. The Linux agent observes act
 
 [Live Linux task review](docs/development/layer7-live.md) follows an approved worker and its descendants, records selected Codex app-server permissions through a cooperating client and supports verified relay retries.
 
+[Layer 8 security console](docs/development/layer8-console.md) provides a private browser dashboard for tenant-scoped alerts, endpoint health samples, case timelines, AI governance, policy decisions, operator access and audit history. Run `make test-console` to check the local workflow.
+
 ## How it works
 
 Imagine a shell starts a program that opens a file and connects to a server. With the relevant profiles enabled, Watchpost can record separate observations for each step. An investigator can follow the process identity across those records and see which operations succeeded.

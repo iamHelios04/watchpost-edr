@@ -114,6 +114,7 @@ def run(d, example=None):
         with example.open("xb") as dest:
             dest.write(html.encode())
     print("PASS: Layer 3 and 4 case export, four linked timeline records, ancestry, exact original bytes, safe HTML, scope denial, read-only evidence and audit receipts")
+    return c
 
 
 if __name__=="__main__":

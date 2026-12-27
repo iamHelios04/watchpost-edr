@@ -2,6 +2,7 @@
 
 ## Unreleased • 2026-12-27
 
+- Added the Layer 8 private security console, scoped access, durable governance intake, health samples, evidence review, triage, policy review, metadata export and backup verification.
 - Added live Linux task evidence, descendant correlation, signed registry bundles, a Codex app-server observer, authenticated local journaling and a mutual TLS relay.
 - Added separate runtime and approval signers, supervised Linux worker receipts, lifecycle evidence checks and managed task review counts.
 - Added offline Layer 7 review of signed task windows with file and connect scope verdicts, explicit attribution uncertainty and audited JSON exports.

@@ -57,3 +57,5 @@ The guest reported CPU 2 stalls of 52 and 47 seconds on separate attempts. Each 
 **Layer 7.** Offline task scope review uses a manually provisioned signing authority and an exact stopped snapshot. Dedicated process lifetimes have native lab coverage. Interactive agent attribution, managed key distribution and live enforcement remain pending. File identity cannot establish pathname or inode continuity.
 
 Live Linux review requires a trusted dedicated sensor feed and a supervised single-exec worker. Child ancestry leaves permission unknown. The Codex observer requires a cooperating app-server client. Central deployment, independently retained anchors, real interactive approvals, third-party agent and cross-platform validation remain pending. [Acceptance matrix](docs/development/layer7-live.md#acceptance-evidence-and-boundaries)
+
+Layer 8 is a local console with manual case import, fixed limits, installation-wide backups and local audit history. Enterprise identity federation, independent retention, sustained load testing, fleet policy deployment, tenant-only restore and production SIEM integration are pending.

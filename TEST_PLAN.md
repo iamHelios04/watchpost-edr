@@ -168,3 +168,5 @@ Inject a directory-sync failure after publish and after retirement. Require repl
 Run the authorized [native worker test](docs/development/layer7-governance.md#linux-reproduction) to verify approval rejection, independent key revocation, lifecycle completeness and real file scope verdicts. Test key overlap and expiry with go test ./internal/governance.
 
 **Layer 7 live checks.** Run make verify build-receiver and targeted Go race checks. Run tests/integration/layer7_tasks.py, layer7_journal.py, layer7_relay.py and layer7_codex.py with the absolute local CLI path for the last fixture. Run the authorized layer7_native.py reproduction and layer7_benchmark.py for the bounded journal measurement. [Acceptance matrix](docs/development/layer7-live.md#acceptance-evidence-and-boundaries)
+
+Run make test-console and the optional [Layer 8 Chromium fixture](docs/development/layer8-console.md#verification). Confirm cross-tenant denial, stale revision rejection, scope and certificate checks, dashboard navigation, evidence inspection, role separation, logout, heartbeat freshness and backup reopen.

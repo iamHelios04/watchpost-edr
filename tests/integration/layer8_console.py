@@ -1,0 +1,283 @@
+"""Launch disposable mTLS console, relay real wire messages, and exercise browser controls."""
+
+import argparse
+import http.client
+import json
+import os
+import secrets
+import ssl
+import sys
+import tempfile
+import threading
+import uuid
+from contextlib import closing
+from pathlib import Path
+
+from layer3_snapshot import ROOT, certificate
+from layer6_case import run as case_fixture
+
+sys.path.insert(0, str(ROOT))
+from console.server import Server
+from console.store import (
+    SCHEMA,
+    backup,
+    connect,
+    digest,
+    enroll,
+    import_case,
+    revoke,
+    wire,
+)
+from tools.task_journal import Journal, Relay
+
+
+def check_browser(origin, credentials, secret, screenshot):
+    from playwright.sync_api import expect, sync_playwright
+
+    cert, key = credentials
+    with sync_playwright() as p:
+        browser = p.chromium.launch()
+        try:
+            page = browser.new_page(
+                ignore_https_errors=True,
+                client_certificates=[{"origin": origin, "certPath": str(cert), "keyPath": str(key)}],
+            )
+            errors = []
+            page.on("pageerror", lambda error: errors.append(str(error)))
+            page.set_default_timeout(6000)
+            page.goto(origin)
+            page.locator("#signin input").fill(secret)
+            page.locator("#signin button").click()
+            page.locator("#metrics .metric").first.wait_for()
+            if screenshot:
+                page.screenshot(path=str(screenshot), full_page=True)
+            page.locator("nav button").filter(has_text="Investigations").click()
+            expect(page.locator("#title")).to_have_text("Investigations")
+            page.locator("#table button").first.click()
+            page.locator("dialog summary").last.click()
+            assert "event_id" in page.locator("dialog pre").last.text_content()
+            page.locator("#close").click()
+            page.locator("nav button").filter(has_text="AI governance").click()
+            expect(page.locator("#title")).to_have_text("AI governance")
+            page.locator("#search").fill("Outside task scope")
+            expect(page.locator("#table tbody tr")).to_have_count(3)
+            page.locator("#table select").first.select_option("Resolved")
+            expect(page.locator("#table select").first).to_be_enabled()
+            expect(page.locator("#table select").first).to_have_value("Resolved")
+            page.set_viewport_size({"width": 390, "height": 844})
+            assert page.evaluate("document.documentElement.scrollWidth<=innerWidth")
+            for tab in ("Endpoints", "Operators", "Policies", "Audit log", "Exports"):
+                page.locator("nav button").filter(has_text=tab).click()
+                expect(page.locator("#title")).to_have_text(tab)
+            page.locator("#logout").click()
+            page.locator("#signin").wait_for()
+            assert not errors, errors
+            print("PASS browser sign-in, timeline, triage, mobile width, admin navigation and sign-out")
+        finally:
+            browser.close()
+
+
+def run(d, browser, screenshot, heartbeat):
+    source = d / "cases"
+    source.mkdir()
+    case = case_fixture(source)
+    tenant = case["snapshot"]["tenant_id"]
+    endpoint = case["snapshot"]["endpoint_id"]
+    other = str(uuid.uuid4())
+    secret = secrets.token_hex(18)
+    server, skey = certificate(d, "web", "subjectAltName=IP:127.0.0.1")
+    roles = {
+        "Mira": "admin",
+        "Kai": "analyst",
+        "Lee": "viewer",
+        "Outside": "admin",
+        "linux-lab-01": "relay",
+    }
+    clients = {name: certificate(d, name, "extendedKeyUsage=clientAuth") for name in roles}
+    ca = d / "clients.pem"
+    ca.write_bytes(b"".join(cert.read_bytes() for cert, _ in clients.values()))
+    with closing(connect(d)) as db:
+        db.executescript(SCHEMA)
+        for name, role in roles.items():
+            pin = digest(ssl.PEM_cert_to_DER_cert(clients[name][0].read_text()))
+            enroll(
+                db,
+                other if name == "Outside" else tenant,
+                name,
+                role,
+                pin,
+                endpoint if role == "relay" else None,
+                secret,
+            )
+        import_case(db, tenant, endpoint, wire(case))
+        try:
+            import_case(db, other, endpoint, wire(case))
+        except ValueError:
+            pass
+        else:
+            raise AssertionError("cross-tenant case accepted")
+        db.commit()
+    with Server(d, 0, server, skey, ca) as host:
+        origin = "https://" + host.host
+        thread = threading.Thread(target=host.serve_forever, daemon=True)
+        thread.start()
+        cookies = {}
+
+        def api(name, path, body=None, code=200, site=origin):
+            context = ssl.create_default_context(cafile=str(server))
+            context.load_cert_chain(*clients[name])
+            con = http.client.HTTPSConnection(*host.server_address, context=context, timeout=5)
+            try:
+                con.request(
+                    "GET" if body is None else "POST",
+                    "/api/" + path,
+                    None if body is None else wire(body),
+                    {
+                        "Origin": site,
+                        "Content-Type": "application/json",
+                        "X-Watchpost": "1",
+                        "Cookie": cookies.get(name, ""),
+                    },
+                )
+                response = con.getresponse()
+                assert response.status == code, (name, path, response.status)
+                if response.getheader("Set-Cookie"):
+                    cookies[name] = response.getheader("Set-Cookie").split(";")[0]
+                return json.loads(response.read())
+            finally:
+                con.close()
+
+        try:
+            relay = Relay(*host.server_address, server, *clients["linux-lab-01"])
+            if heartbeat:
+                sample = json.loads(heartbeat.read_bytes())
+            else:
+                sample = {
+                    "state": "running",
+                    "session_id": str(uuid.uuid4()),
+                    "sampled_at": "2026-01-01T00:00:00Z",
+                    "kernel": {"reservation_failures": 0, "discarded": 0},
+                    "counts": {
+                        "invalid": 0,
+                        "processing_failures": 0,
+                        "write_failures": 0,
+                        "written": 25,
+                    },
+                }
+            assert relay.heartbeat(tenant, endpoint, sample) == relay.heartbeat(
+                tenant, endpoint, sample
+            )
+            try:
+                relay.heartbeat(tenant, endpoint, dict(sample, sampled_at="2020-01-01T00:00:00Z"))
+            except ConnectionError:
+                pass
+            else:
+                raise AssertionError("stale health accepted")
+            directory = d / "journal"
+            directory.mkdir()
+            journal = Journal(directory, secrets.token_bytes(32), tenant, endpoint)
+            task = str(uuid.uuid4())
+            session = str(uuid.uuid4())
+            for index in range(6):
+                event = {
+                    "version": "WP-LIVE-1",
+                    "tenant_id": tenant,
+                    "endpoint_id": endpoint,
+                    "root_task_id": task,
+                    "session_id": session,
+                    "event_id": str(uuid.uuid4()),
+                    "event_type": [
+                        "process.exec",
+                        "file.read",
+                        "file.write",
+                        "network.connect",
+                        "file.open",
+                        "file.write",
+                    ][index],
+                    "scope_verdict": "outside_declared_scope"
+                    if index in (2, 3, 5)
+                    else "within_declared_scope",
+                }
+                key = journal.append(event)
+            assert journal.drain(relay) == 6
+            journal.close()
+            assert relay(key, wire(event)) == (key, digest(wire(event)))
+            for wrong in (dict(event, tenant_id=other), dict(event, event_type="other")):
+                try:
+                    relay(key, wire(wrong))
+                except ConnectionError:
+                    continue
+                raise AssertionError("invalid relay accepted")
+            api("linux-lab-01", "dashboard", code=403)
+            api("Mira", "dashboard", code=401)
+            api("Mira", "login", {"password": secret}, 403, "https://example.invalid")
+            api("Lee", "login", {"password": secrets.token_hex(16)}, 401)
+            for name in ("Mira", "Outside", "Kai", "Lee"):
+                api(name, "login", {"password": secret})
+            assert api("Outside", "dashboard")["total"] == 0
+            dashboard = api("Mira", "dashboard")
+            assert dashboard["total"] == 7
+            assert dashboard["endpoints"][0]["written"] == sample["counts"]["written"]
+            assert api("Outside", "dashboard")["endpoints"] == []
+            api("Outside", "record?id=" + key, code=403)
+            api("Lee", "record?id=" + key, code=403)
+            api("Kai", "audit", code=403)
+            update = {"id": key, "status": "Investigating", "revision": 1}
+            api("Lee", "triage", update, 403)
+            api("Outside", "triage", update, 400)
+            api("Kai", "triage", update)
+            api("Kai", "triage", update, 400)
+            api(
+                "Kai",
+                "propose",
+                {"title": "Limit writes", "scope": "Review writes outside approved inodes"},
+            )
+            policy = api("Mira", "policies")[0]
+            api("Mira", "review", {"id": policy["id"], "decision": "Approved"})
+            api("Mira", "propose", {"title": "Review sandbox changes", "scope": "Require review"})
+            own = next(p for p in api("Mira", "policies") if p["author"] == "Mira")
+            api("Mira", "review", {"id": own["id"], "decision": "Approved"}, 400)
+            api("Mira", "access", {"name": "Kai", "role": "disabled"})
+            api("Kai", "dashboard", code=403)
+            assert len(api("Mira", "export")) == 7
+            assert api("Mira", "audit")
+            with closing(connect(d)) as db:
+                pin = digest(ssl.PEM_cert_to_DER_cert(clients["Lee"][0].read_text()))
+                revoke(db, tenant, pin)
+                db.commit()
+                restored = d / "restore"
+                restored.mkdir()
+                backup(db, restored / "console.db")
+            api("Lee", "dashboard", code=403)
+            api("Mira", "access", {"name": "Lee", "role": "analyst"}, 400)
+            with closing(connect(restored)) as db:
+                assert (
+                    db.execute("SELECT count(*) FROM records WHERE tenant=?", (tenant,)).fetchone()[0]
+                    == 7
+                )
+                assert (
+                    db.execute("SELECT enabled FROM identities WHERE pin=?", (pin,)).fetchone()[0] == -1
+                )
+                assert not db.execute("PRAGMA foreign_key_check").fetchall()
+            print(
+                "PASS collector health, stale sample rejection, certificate revocation and backup reopen"
+            )
+            print(
+                "PASS relay receipt, deduplication, isolation, role changes, conflict handling, policy review and export"
+            )
+            if browser:
+                check_browser(origin, clients["Mira"], secret, screenshot)
+        finally:
+            host.shutdown()
+            thread.join(timeout=3)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--browser", action="store_true")
+    parser.add_argument("--screenshot", type=Path)
+    parser.add_argument("--heartbeat", type=Path)
+    args = parser.parse_args()
+    os.umask(0o077)
+    with tempfile.TemporaryDirectory() as temp:
+        run(Path(temp), args.browser, args.screenshot, args.heartbeat)

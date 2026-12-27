@@ -1,5 +1,9 @@
 # Project status • 2026-12-27
 
+## 2026-12-27 • Layer 8 private management console
+
+Implemented a loopback HTTPS console with certificate and passphrase authentication, tenant isolation, viewer, analyst, administrator and relay roles, incident status changes, Layer 6 case inspection, Layer 7 receipt handling, heartbeat inventory, two-person policy review, access management, audit history, backups and JSON metadata export. Chromium 161 exercised sign-in, a real synthetic Layer 6 timeline, triage, navigation, mobile width and logout. The API fixture verified scoped roles, cross-tenant denial, stale edits, permanent revocation, duplicate recovery and backup reopen. The inventory accepted a running native Linux collector sample and rejected an older sample. The test server stopped after verification. [Operation and remaining enterprise gates](docs/development/layer8-console.md)
+
 ## 2026-12-27 • Live governance, trust bundles and delivery
 
 Added provisional Linux process-tree review, Codex app-server permission observation, signed scoped registry updates, a bounded authenticated journal and a mutual TLS relay. A real Codex thread reported its initial read-only sandbox and on-request policy. Approval replies were simulated. Native testing confirmed a worker write before exit, separate child attribution, blocking connect and pending connect. The first timeout-mode test missed the pending operation until the connect-result profile was enabled. The final native run retained 75 Python and 13 Codex version-query worker records. The retry fixture recovered a lost receipt with one stored remote copy. Go tests, vet, builds, targeted race checks and Layer 6 and 7 regression exercises passed. [Operational limits and remaining enterprise gates](docs/development/layer7-live.md)

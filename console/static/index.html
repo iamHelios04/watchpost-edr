@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Watchpost • Security console</title>
+    <link rel="stylesheet" href="/style.css" />
+    <script defer src="/app.js"></script>
+  </head>
+  <body>
+    <section id="login">
+      <form id="signin">
+        <div class="brand"><i></i> Watchpost</div>
+        <h1>Security console</h1>
+        <p>Enter the passphrase paired with your operator certificate.</p>
+        <label
+          >Passphrase<input
+            type="password"
+            autocomplete="current-password"
+            minlength="14"
+            maxlength="256"
+            required
+        /></label>
+        <button class="primary">Sign in</button>
+        <div role="alert"></div>
+      </form>
+    </section>
+    <div hidden id="shell">
+      <aside>
+        <div class="brand"><i></i> Watchpost</div>
+        <nav aria-label="Console"></nav>
+        <footer><b id="actor"></b><small id="role"></small><button id="logout">Sign out</button></footer>
+      </aside>
+      <main>
+        <header><span id="tenant"></span><button id="refresh">Refresh</button></header>
+        <div class="content">
+          <div class="heading">
+            <h1 id="title"></h1>
+            <span id="time"></span>
+          </div>
+          <div role="alert" id="error"></div>
+          <div id="metrics"></div>
+          <section id="chart" class="panel" hidden>
+            <div class="bar">
+              <h2>Activity over 24 hours</h2>
+              <div class="legend">Events <span>Alerts</span></div>
+            </div>
+            <canvas aria-label="Hourly event and alert counts, UTC"></canvas>
+          </section>
+          <div class="panel" id="results">
+            <div class="bar">
+              <h2 id="label"></h2>
+              <input
+                id="search"
+                type="search"
+                placeholder="Search activity"
+                aria-label="Search activity"
+                maxlength="100"
+              />
+            </div>
+            <div id="table"></div>
+            <div id="pager">
+              <button id="prev">Previous</button><span id="page"></span><button id="next">Next</button>
+            </div>
+          </div>
+          <div id="extra"></div>
+        </div>
+      </main>
+    </div>
+    <dialog>
+      <div class="bar">
+        <h2>Evidence</h2>
+        <button id="close">Close</button>
+      </div>
+      <article></article>
+    </dialog>
+  </body>
+</html>
