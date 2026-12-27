@@ -5,6 +5,7 @@ package main
 
 import (
 	"bytes"
+	"crypto/cipher"
 	"crypto/sha256"
 	"crypto/subtle"
 	"crypto/tls"
@@ -35,12 +36,19 @@ const pending = ".pending"
 type receiver struct {
 	dir      *os.File
 	endpoint string
+	clientIP netip.Addr
 	pin      [sha256.Size]byte
+	seal     cipher.AEAD
+	scope    string
 	slots    chan struct{}
 	count    int
 }
 
 func openStore(path, endpoint string, pin [sha256.Size]byte) (*receiver, error) {
+	return openProtectedStore(path, endpoint, endpoint, pin, nil)
+}
+
+func openProtectedStore(path, endpoint, scope string, pin [sha256.Size]byte, seal cipher.AEAD) (*receiver, error) {
 	if !events.ValidUUID(endpoint) {
 		return nil, errors.New("expected an endpoint UUIDv4")
 	}
@@ -60,7 +68,7 @@ func openStore(path, endpoint string, pin [sha256.Size]byte) (*receiver, error) 
 	if err := unix.Flock(fd, unix.LOCK_EX|unix.LOCK_NB); err != nil {
 		return fail(err)
 	}
-	r := &receiver{dir: dir, endpoint: endpoint, pin: pin, slots: make(chan struct{}, 1)}
+	r := &receiver{dir: dir, endpoint: endpoint, pin: pin, seal: seal, scope: scope, slots: make(chan struct{}, 1)}
 	prefix := endpoint + "-"
 	recoverStage := false
 	for {
@@ -77,11 +85,13 @@ func openStore(path, endpoint string, pin [sha256.Size]byte) (*receiver, error) 
 			if !ok || !events.ValidUUID(id) || r.count >= maxRecords {
 				return fail(errors.New("unexpected store entry or capacity exceeded"))
 			}
-			if err := unix.Fstatat(fd, name, &st, unix.AT_SYMLINK_NOFOLLOW); err != nil {
-				return fail(err)
+			line, err := r.readStored(name)
+			if err != nil {
+				return fail(errors.New("cannot authenticate stored record"))
 			}
-			if st.Mode != unix.S_IFREG|0600 || st.Uid != uint32(os.Geteuid()) || st.Size < 3 || st.Size > events.MaxLine {
-				return fail(errors.New("invalid stored record"))
+			event, err := events.ParseLine(line)
+			if err != nil || event.Host.EndpointID != endpoint || event.EventID != id {
+				return fail(errors.New("stored record does not match its identity"))
 			}
 			r.count++
 		}
@@ -100,16 +110,29 @@ func openStore(path, endpoint string, pin [sha256.Size]byte) (*receiver, error) 
 	return r, nil
 }
 
-func (r *receiver) ServeHTTP(w http.ResponseWriter, req *http.Request) {
+func verifiedClient(req *http.Request) ([sha256.Size]byte, bool) {
 	if req.TLS == nil || len(req.TLS.VerifiedChains) == 0 || len(req.TLS.VerifiedChains[0]) == 0 {
+		return [sha256.Size]byte{}, false
+	}
+	return sha256.Sum256(req.TLS.VerifiedChains[0][0].Raw), true
+}
+
+func (r *receiver) ServeHTTP(w http.ResponseWriter, req *http.Request) {
+	digest, ok := verifiedClient(req)
+	if !ok || subtle.ConstantTimeCompare(digest[:], r.pin[:]) != 1 {
 		w.WriteHeader(http.StatusForbidden)
 		return
 	}
-	cert := req.TLS.VerifiedChains[0][0]
-	digest := sha256.Sum256(cert.Raw)
-	if subtle.ConstantTimeCompare(digest[:], r.pin[:]) != 1 {
-		w.WriteHeader(http.StatusForbidden)
-		return
+	r.ingest(w, req)
+}
+
+func (r *receiver) ingest(w http.ResponseWriter, req *http.Request) {
+	if r.clientIP.IsValid() {
+		remote, err := netip.ParseAddrPort(req.RemoteAddr)
+		if err != nil || remote.Addr() != r.clientIP {
+			w.WriteHeader(http.StatusForbidden)
+			return
+		}
 	}
 	if req.URL.Path != "/events" || req.URL.RawQuery != "" {
 		w.WriteHeader(http.StatusNotFound)
@@ -166,19 +189,9 @@ func (r *receiver) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 // every receipt, including a retry after an uncertain directory sync.
 func (r *receiver) persist(name string, line []byte) int {
 	fd := int(r.dir.Fd())
-	existing, err := unix.Openat(fd, name, unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC|unix.O_RDONLY, 0)
+	data, err := r.readStored(name)
 	switch {
 	case err == nil:
-		f := os.NewFile(uintptr(existing), name)
-		info, statErr := f.Stat()
-		if statErr != nil || !info.Mode().IsRegular() || info.Mode().Perm() != 0600 {
-			_ = f.Close()
-			return http.StatusServiceUnavailable
-		}
-		data, readErr := io.ReadAll(io.LimitReader(f, events.MaxLine+1))
-		if errors.Join(readErr, f.Close()) != nil {
-			return http.StatusServiceUnavailable
-		}
 		if !bytes.Equal(data, line) {
 			return http.StatusConflict
 		}
@@ -186,7 +199,11 @@ func (r *receiver) persist(name string, line []byte) int {
 		if r.count >= maxRecords {
 			return http.StatusTooManyRequests
 		}
-		if err := r.publish(fd, name, line); err != nil {
+		data := line
+		if r.seal != nil {
+			data = r.seal.Seal(nil, nil, line, r.recordContext(name))
+		}
+		if err := r.publish(fd, name, data); err != nil {
 			log.Print("event publication failed")
 			return http.StatusServiceUnavailable
 		}
@@ -199,6 +216,43 @@ func (r *receiver) persist(name string, line []byte) int {
 		return http.StatusServiceUnavailable
 	}
 	return http.StatusOK
+}
+
+func (r *receiver) readStored(name string) ([]byte, error) {
+	fd, err := unix.Openat(int(r.dir.Fd()), name, unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC|unix.O_RDONLY, 0)
+	if err != nil {
+		return nil, err
+	}
+	f := os.NewFile(uintptr(fd), name)
+	defer f.Close()
+	var st unix.Stat_t
+	maximum := int64(events.MaxLine + r.overhead())
+	if err := unix.Fstat(fd, &st); err != nil {
+		return nil, err
+	}
+	if st.Mode != unix.S_IFREG|0600 || st.Uid != uint32(os.Geteuid()) ||
+		st.Size < int64(3+r.overhead()) || st.Size > maximum {
+		return nil, errors.New("invalid stored record")
+	}
+	data, err := io.ReadAll(io.LimitReader(f, maximum+1))
+	if err != nil || len(data) != int(st.Size) {
+		return nil, errors.New("cannot read complete stored record")
+	}
+	if r.seal != nil {
+		return r.seal.Open(nil, nil, data, r.recordContext(name))
+	}
+	return data, nil
+}
+
+func (r *receiver) overhead() int {
+	if r.seal != nil {
+		return r.seal.Overhead()
+	}
+	return 0
+}
+
+func (r *receiver) recordContext(name string) []byte {
+	return []byte("watchpost-receiver-v1\x00" + r.scope + "\x00" + name)
 }
 
 func (r *receiver) publish(fd int, name string, line []byte) error {
@@ -221,8 +275,11 @@ func (r *receiver) publish(fd int, name string, line []byte) error {
 }
 
 func run() error {
-	listen := flag.String("listen", "127.0.0.1:8443", "loopback listen address")
-	state := flag.String("state", "", "existing private mode-0700 store")
+	listen := flag.String("listen", "127.0.0.1:8443", "loopback or explicit private IPv4 listen address")
+	clientIP := flag.String("allow-client-ip", "", "single private IPv4 peer required when listening on the LAN")
+	state := flag.String("state", "", "existing receiver state directory")
+	storageKey := flag.String("storage-key", "", "private 32-byte AES key required for LAN storage")
+	bindings := flag.String("registry", "", "optional private tenant and endpoint certificate registry")
 	endpoint := flag.String("endpoint-id", "", "allowed endpoint UUIDv4")
 	pinText := flag.String("client-sha256", "", "SHA-256 fingerprint of the authorized client leaf certificate in DER form")
 	ca := flag.String("client-ca", "", "client trust roots in PEM format")
@@ -231,36 +288,73 @@ func run() error {
 	flag.Parse()
 	host, _, err := net.SplitHostPort(*listen)
 	ip, parseErr := netip.ParseAddr(host)
-	if err != nil || parseErr != nil || !ip.IsLoopback() || flag.NArg() != 0 {
-		return errors.New("expected a loopback host and port")
+	if err != nil || parseErr != nil || ip.Zone() != "" || flag.NArg() != 0 {
+		return errors.New("expected a literal IP and port")
 	}
-	var pin [sha256.Size]byte
-	if len(*pinText) != hex.EncodedLen(len(pin)) {
-		return errors.New("expected a 64-character client fingerprint")
+	lan := !ip.IsLoopback()
+	if lan && (!ip.Is4() || !ip.IsPrivate()) {
+		return errors.New("LAN listener requires a private IPv4 address")
 	}
-	if _, err := hex.Decode(pin[:], []byte(*pinText)); err != nil {
-		return errors.New("invalid client fingerprint")
+	if *bindings != "" && (*endpoint != "" || *pinText != "" || *clientIP != "") {
+		return errors.New("registry mode uses only registry endpoint and source bindings")
 	}
 	if *state == "" {
 		return errors.New("expected an explicit state directory")
+	}
+	if lan && *storageKey == "" {
+		return errors.New("LAN ingestion requires an encrypted store")
+	}
+	seal, err := storageCipher(*storageKey)
+	if err != nil {
+		return err
 	}
 	root := x509.NewCertPool()
 	pem, err := os.ReadFile(*ca)
 	if err != nil || !root.AppendCertsFromPEM(pem) {
 		return errors.New("cannot load client CA")
 	}
-	store, err := openStore(filepath.Clean(*state), *endpoint, pin)
-	if err != nil {
-		return err
+	var handler http.Handler
+	if *bindings != "" {
+		registry, err := openRegistry(*bindings, filepath.Clean(*state), lan, seal)
+		if err != nil {
+			return err
+		}
+		defer closeRegistry(registry)
+		handler = registry
+	} else {
+		pin, err := parsePin(*pinText)
+		if err != nil {
+			return err
+		}
+		var allowed netip.Addr
+		if lan {
+			allowed, err = netip.ParseAddr(*clientIP)
+			if err != nil || !allowed.Is4() || !allowed.IsPrivate() {
+				return errors.New("LAN listener requires one approved private IPv4 peer")
+			}
+		} else if *clientIP != "" {
+			return errors.New("client IP restriction requires the LAN listener")
+		}
+		store, err := openProtectedStore(filepath.Clean(*state), *endpoint, *endpoint, pin, seal)
+		if err != nil {
+			return err
+		}
+		defer store.dir.Close()
+		store.clientIP = allowed
+		handler = store
 	}
-	defer store.dir.Close()
 	srv := &http.Server{
-		Addr: *listen, Handler: store, ReadHeaderTimeout: 2 * time.Second,
+		Addr: *listen, Handler: handler, ReadHeaderTimeout: 2 * time.Second,
 		ReadTimeout: 3 * time.Second, WriteTimeout: 5 * time.Second,
 		IdleTimeout: 10 * time.Second, MaxHeaderBytes: 4096,
 		TLSConfig: &tls.Config{MinVersion: tls.VersionTLS13, ClientAuth: tls.RequireAndVerifyClientCert, ClientCAs: root},
 	}
-	return srv.ListenAndServeTLS(*cert, *key)
+	listener, err := net.Listen("tcp", *listen)
+	if err != nil {
+		return err
+	}
+	defer listener.Close()
+	return srv.ServeTLS(cappedListener{Listener: listener, active: make(chan struct{}, 32)}, *cert, *key)
 }
 
 func main() {

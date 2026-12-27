@@ -1,5 +1,9 @@
 # Project status • 2026-12-26
 
+## 2026-12-26 • Layer 2 private network build
+
+Added an opt-in private IPv4 delivery path bound to a signed durable service policy, mutual TLS and an explicit receiver certificate pin. The receiver checks enrolled client certificates and source addresses, routes registry bindings to separate tenant and endpoint stores, and requires encrypted storage on the LAN. Existing loopback mode remains available. All four binaries compiled offline. The owner deferred tests and the VM stayed off. [Setup and remaining acceptance work](docs/development/layer2-private-lan.md)
+
 ## 2026-12-26 • Layer 2 ingestion lab
 
 Started Layer 2 with the owner's authorization. The loopback-only receiver authorizes one pinned client certificate and endpoint, durably commits bounded synthetic event records and returns an exact-byte receipt. Retries return the same receipt, and conflicting duplicates are rejected.

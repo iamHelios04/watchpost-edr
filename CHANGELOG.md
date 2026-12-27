@@ -2,6 +2,7 @@
 
 ## Unreleased • 2026-12-26
 
+- Added signed private LAN delivery, certificate registry routing and authenticated encryption for receiver storage.
 - Added a loopback Layer 2 ingestion lab with mutual TLS, bounded durable storage and repeatable event receipts.
 
 ## Unreleased • 2026-12-24

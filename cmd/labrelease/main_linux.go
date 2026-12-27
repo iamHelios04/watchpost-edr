@@ -109,7 +109,8 @@ func run(args []string) (err error) {
 	flags.BoolVar(&profile.Lifecycle, "durable-lifecycle", false, "include host process creation and termination")
 	flags.StringVar(&profile.MixedCgroup, "durable-mixed-cgroup", "", "include scoped lab file, network, credential, memory and IPC activity")
 	pauseRecovery := flags.Bool("lab-pause-recovery", false, "allow fresh-health recovery after a bounded guest scheduling delay")
-	target := flags.String("deliver-to", "", "opt-in loopback HTTPS delivery for the durable service")
+	target := flags.String("deliver-to", "", "opt-in HTTPS delivery for the durable service")
+	receiverPin := flags.String("private-receiver-sha256", "", "receiver certificate fingerprint for signed private IPv4 delivery")
 	peerURI := flags.String("delivery-peer-uri", "", "managed loopback receiver URI")
 	var trust transport.EndpointTrust
 	flags.StringVar(&trust.Receiver.Directory, "delivery-receiver-trust-dir", "", "private imported signed receiver trust directory")
@@ -148,6 +149,10 @@ func run(args []string) (err error) {
 	if ((*target != "" || profile.Seal || profile.FairQueue || profile.Ancestry || profile.Evidence || profile.Mutations || profile.Sockets || profile.Context || profile.ModuleLifecycle || profile.NamespaceCreation || profile.TCPFlow || profile.Syscalls || profile.MeasureLatency || profile.Lifecycle || profile.MixedCgroup != "" || customSpoolLimits || *pauseRecovery) && (*spoolDir == "" || flags.Arg(0) != "supervise")) ||
 		((*peerURI != "" || *crlFloor != 0) && (*target == "" || *peerURI == "" || *crlFloor == 0)) {
 		return errors.New("invalid delivery options")
+	}
+	if *receiverPin != "" && (*target == "" || *policyFile == "" || *peerURI != "" ||
+		trust.Directory != "" || trust.IdentityDirectory != "" || trust.Receiver.Directory != "") {
+		return errors.New("private delivery requires signed service policy and static pinned trust")
 	}
 	key, err := input(*keyPath, 32)
 	if err != nil {
@@ -287,7 +292,7 @@ func run(args []string) (err error) {
 				return errors.New("invalid durable service options")
 			}
 			limits := spool.Limits{Records: *spoolRecords, Bytes: *spoolBytes, ReserveBytes: *spoolReserve, Age: 7 * 24 * time.Hour}
-			return superviseDurably(ctx, execFile, *endpoint, expiry, *spoolDir, *historyDir, limits, *pauseRecovery, *target, *peerURI, *crlFloor, trust, profile, notify)
+			return superviseDurably(ctx, execFile, *endpoint, expiry, *spoolDir, *historyDir, limits, *pauseRecovery, *target, *peerURI, *receiverPin, *crlFloor, trust, profile, notify)
 		}
 		if !time.Now().Add(*duration * time.Duration(*attempts)).Before(expiry) {
 			return errors.New("insufficient release validity")
@@ -315,7 +320,7 @@ func pauseWatchdogConfigured(raw string) bool {
 	return err == nil && micros >= uint64(supervisor.MinimumPauseWatchdog/time.Microsecond)
 }
 
-func superviseDurably(ctx context.Context, executable *os.File, endpoint string, expiry time.Time, path, historyDir string, limits spool.Limits, pauseRecovery bool, target, peerURI string, crlFloor uint64, trust transport.EndpointTrust, profile supervisor.DurableProfile, notify func(string) error) (err error) {
+func superviseDurably(ctx context.Context, executable *os.File, endpoint string, expiry time.Time, path, historyDir string, limits spool.Limits, pauseRecovery bool, target, peerURI, receiverPin string, crlFloor uint64, trust transport.EndpointTrust, profile supervisor.DurableProfile, notify func(string) error) (err error) {
 	credentials := os.Getenv("CREDENTIALS_DIRECTORY")
 	if !filepath.IsAbs(credentials) {
 		return errors.New("systemd credential directory missing")
@@ -363,7 +368,7 @@ func superviseDurably(ctx context.Context, executable *os.File, endpoint string,
 		result, err := supervisor.RunDurable(ctx, executable, endpoint, expiry, store, store.Recovered, pauseRecovery, profile, func(state string) error { return reportHealth(state, "disabled") })
 		return errors.Join(err, json.NewEncoder(os.Stdout).Encode(result))
 	}
-	client, err := deliveryClient(credentials, target, peerURI, crlFloor, trust)
+	client, err := deliveryClient(credentials, target, peerURI, receiverPin, crlFloor, trust)
 	if err != nil {
 		return err
 	}
@@ -433,7 +438,7 @@ type deliverySender interface {
 	Close()
 }
 
-func deliveryClient(credentials, target, peerURI string, crlFloor uint64, trust transport.EndpointTrust) (deliverySender, error) {
+func deliveryClient(credentials, target, peerURI, receiverPin string, crlFloor uint64, trust transport.EndpointTrust) (deliverySender, error) {
 	const limit = 65536
 	if trust.Receiver.Directory != "" {
 		var err error
@@ -484,6 +489,9 @@ func deliveryClient(credentials, target, peerURI string, crlFloor uint64, trust 
 		return nil, err
 	}
 	cfg := &tls.Config{RootCAs: pool, Certificates: []tls.Certificate{pair}}
+	if receiverPin != "" {
+		return transport.NewPrivateLabClient(target, cfg, receiverPin)
+	}
 	if peerURI == "" {
 		return transport.NewLoopbackClient(target, cfg)
 	}

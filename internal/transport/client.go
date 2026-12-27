@@ -1,10 +1,11 @@
-// Package transport implements the authenticated loopback lab delivery protocol.
+// Package transport implements the authenticated lab delivery protocol.
 package transport
 
 import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"crypto/subtle"
 	"crypto/tls"
 	"encoding/hex"
 	"encoding/json"
@@ -47,6 +48,33 @@ func newLoopbackClient(target string, identity *tls.Config, verify func(tls.Conn
 	if err != nil {
 		return nil, err
 	}
+	return newClient(target, addr, identity, verify)
+}
+
+// NewPrivateLabClient allows an explicit private IPv4 receiver with both normal
+// certificate verification and a leaf pin. Loopback constructors stay local.
+func NewPrivateLabClient(target string, identity *tls.Config, fingerprint string) (*Client, error) {
+	addr, err := targetAddress(target)
+	if err != nil || !addr.Is4() || !addr.IsPrivate() {
+		return nil, errors.New("expected a private IPv4 HTTPS event endpoint")
+	}
+	pin, err := hex.DecodeString(fingerprint)
+	if err != nil || len(pin) != sha256.Size {
+		return nil, errors.New("expected a SHA-256 receiver certificate fingerprint")
+	}
+	return newClient(target, addr, identity, func(state tls.ConnectionState) error {
+		if len(state.PeerCertificates) == 0 || len(state.VerifiedChains) == 0 {
+			return errors.New("unverified receiver certificate")
+		}
+		sum := sha256.Sum256(state.PeerCertificates[0].Raw)
+		if subtle.ConstantTimeCompare(sum[:], pin) != 1 {
+			return errors.New("unexpected receiver certificate")
+		}
+		return nil
+	})
+}
+
+func newClient(target string, addr netip.Addr, identity *tls.Config, verify func(tls.ConnectionState) error) (*Client, error) {
 	if identity == nil || identity.InsecureSkipVerify || identity.RootCAs == nil ||
 		len(identity.Certificates) != 1 || identity.GetClientCertificate != nil || identity.VerifyPeerCertificate != nil ||
 		identity.VerifyConnection != nil || identity.KeyLogWriter != nil {
@@ -113,14 +141,22 @@ func (c *Client) Send(ctx context.Context, line []byte) error {
 }
 
 func loopbackTarget(target string) (netip.Addr, error) {
+	addr, err := targetAddress(target)
+	if err != nil || !addr.IsLoopback() {
+		return netip.Addr{}, errors.New("transport target is outside the loopback lab")
+	}
+	return addr, nil
+}
+
+func targetAddress(target string) (netip.Addr, error) {
 	parsed, err := url.Parse(target)
 	if err != nil || parsed.Scheme != "https" || parsed.User != nil || parsed.Fragment != "" ||
 		parsed.RawQuery != "" || parsed.Path != "/events" || parsed.Port() == "" {
-		return netip.Addr{}, errors.New("expected a loopback HTTPS event endpoint")
+		return netip.Addr{}, errors.New("expected an HTTPS event endpoint")
 	}
 	addr, err := netip.ParseAddr(parsed.Hostname())
-	if err != nil || !addr.IsLoopback() || addr.Zone() != "" {
-		return netip.Addr{}, errors.New("transport target is outside the loopback lab")
+	if err != nil || addr.Zone() != "" {
+		return netip.Addr{}, errors.New("expected a literal IP address")
 	}
 	return addr, nil
 }
