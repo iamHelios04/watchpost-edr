@@ -1,5 +1,9 @@
 # Project status • 2026-12-27
 
+## 2026-12-27 • Development handoff
+
+[Where to resume, current lab use and enterprise release criteria](HANDOFF.md) records the private GitHub code checkpoint `cd01632`, the 21-second guest stall and remaining work across all eight layers. A read-only check at 16:44:56 UTC showed 1,413 retained events, nine sessions reconciled and the tenth receiving. This was an interim count. Final reconciliation and sustained continuity remain open. No change to the Linux acceptance score.
+
 ## 2026-12-27 • Recovery checks and retained activity
 
 The [guest audit](docs/development/linux-layer1-completion-audit.md) records signed lab service replay, controlled restart, three spool crash boundaries and two disk-full passes. An independent diagnostic failed during a 21 s guest CPU soft lockup. Removed the verified guest test staging files. Correlate VirtualBox host logs with 16:24:22 UTC before another sustained run. Keep the original continuity and power-loss gates open.

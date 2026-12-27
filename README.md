@@ -2,6 +2,8 @@
 
 **Linux endpoint monitoring, ingestion and detection · Private development repository**
 
+[Start here for current lab use, where we stopped and the remaining enterprise work](HANDOFF.md)
+
 Watchpost EDR records security-relevant activity on a Linux computer. It can show when a program started, which process launched it, and, with the right sensors enabled, which files and network connections it used. When delivery is interrupted, the durable service can keep encrypted records on the computer and retry later.
 
 EDR stands for **Endpoint Detection and Response**. The Linux agent observes activity without blocking it. The [Layer 2 receiver](docs/development/layer2-private-lan.md) can store authenticated events from a lab VM. The [Layer 3 detection engine](docs/development/layer3-detection.md) scans encrypted endpoint snapshots and reports five versioned rules with links through source event IDs. [Layer 4 behavioral analysis](docs/development/layer4-behavior.md) compares later activity against a reviewed endpoint baseline and measures what it adds to the rule findings. Open either kind of finding with the [Layer 6 investigation workflow](docs/development/layer6-investigation.md) to inspect its timeline, observed ancestry and original events. [Layer 7 task governance](docs/development/layer7-governance.md) reviews signed task assignments against observed Linux process, file and connect activity.
@@ -221,16 +223,17 @@ Review the [threat model](THREAT_MODEL.md), [trust workflow](docs/development/la
 
 ## What has been verified
 
-The **24 December 2026 Linux Layer 1 audit** awarded **14 of 20 weighted points (70%)** against the endpoint requirements. The results below come from specific lab builds. Customer deployment and threat detection accuracy require separate evidence.
+The **27 December 2026 Linux Layer 1 audit** awarded **14 of 20 weighted points (70%)** against the endpoint requirements. The results below come from specific lab builds. Customer deployment and threat detection accuracy require separate evidence.
 
 | Check | Recorded result |
 | --- | --- |
 | Execution and privacy controls | On Ubuntu 24.04.5 with kernel `6.8.0-155-generic`, the minimal and detailed profiles each matched 27 controlled successes and 20 negative controls. |
 | Deliberate buffer pressure | A small-ring exercise counted 46 hits, 16 submissions and 30 reservation failures. This verifies that the sensor reports loss under pressure. |
 | Service and disk recovery | The disposable guest recovered committed records after a process kill and a normal reboot. A separate ext4 image exercised disk exhaustion and recovery. |
-| Short outage and retry | One mixed run replayed all 100 offline records and acknowledged 181 unique records in total. The receiver recognized a retry after a lost receipt and rejected a conflicting duplicate. |
+| Short outage and retry | The latest short mixed run delivered all 107 queued IDs and the guest receiver stored 194 unique records overall. The receiver recognized a retry after a lost receipt and rejected a conflicting duplicate. |
 | Two-hour outage | **Open.** Two runs ended early after guest CPU stalls and watchdog restarts. The second restart found 8,868 queued records. The run ended before replay. The cause of the stalls is unresolved. |
-| Latest recovery changes | **Build only.** All three binaries compiled. Runtime validation of the revised restart reporting and interrupted-run replay is pending. |
+| Controlled restart | The guest preserved 32 encrypted records across interruption and delivered all 52 IDs queued before reconnect. The collector reported an uncertain capture interval. |
+| Continuity diagnostic | **Failed.** A 21-second guest CPU soft lockup coincided with a 20.887-second sample gap and a service stop timeout. Host correlation is pending. |
 
 The remaining work includes the 36,000-launch continuity run, sudden power-loss recovery, sustained mixed-workload measurements, broader sensor coverage and further service isolation. Windows and macOS adapters require separate native implementation and testing.
 
@@ -240,7 +243,7 @@ See the [dated VM results](docs/development/linux-acceptance-2026-12-23.md), [fu
 
 | Where to look | What you will find |
 | --- | --- |
-| [cmd](cmd) | Entry points for the three Linux programs. |
+| [cmd](cmd) | Entry points for the agent, receiver, release tool and spool tool. |
 | [sensors/linux/ebpf](sensors/linux/ebpf) and [loader](sensors/linux/loader) | C sensor programs, generated objects, Go attachment and record decoding. |
 | [schema/events](schema/events) and [internal/collector](internal/collector) | Versioned event definitions, compatibility fixtures and bounded output queues. |
 | [internal/spool](internal/spool), [delivery](internal/delivery) and [transport](internal/transport) | Encrypted storage, replay, receipt checks and peer authentication. |
