@@ -1,5 +1,11 @@
 # Project status • 2026-12-26
 
+## 2026-12-26 • Layer 6 manual investigation
+
+An analyst can open a Layer 3 or Layer 4 finding from an authenticated receiver snapshot and export a local HTML or JSON case. The case links the trigger, observed ancestry and bounded process context to exact source records and their digests. A separate private access receipt records the outcome and the digest of a successful export.
+
+The loopback test reconstructed four synthetic events received out of order, checked each original record and verified both finding sources. Wrong-tenant and unknown-finding requests returned no case. Source ciphertext remained unchanged. Regression tests covered PID reuse, ambiguous ancestry, bounded context and a disconnected output reader. Go tests, vet, builds, targeted race checks and the Layer 3, 4 and 6 loopback tests passed. Capture continuity remains unknown without independent authenticated health records. Local access receipts do not provide independently administered audit retention. [Operating guide and reproduction steps](docs/development/layer6-investigation.md)
+
 ## 2026-12-26 • Layer 4 offline behavioral comparison
 
 Implemented three endpoint behavioral models, approved reference fingerprints, holdout isolation, drift review and an event-level label evaluator. On 48 reference events and ten synthetic labeled holdout events, the behavioral models added five true positives and one false positive over Layer 3. One positive was missed by both. Go regression, vet, receiver build, targeted race checks and Layer 3 and 4 loopback exercises passed. Representative fleet precision, recall and live scoring remain unverified. [Operating guide and evidence](docs/development/layer4-behavior.md)

@@ -1,6 +1,6 @@
 # HELIOS architecture
 
-**Layer 1 Linux laboratory implementation.** One private repository and one endpoint contract across future native builds. Layer 2 adds lab ingestion. Layer 3 adds offline rule evaluation. Layer 4 adds scoped historical comparison. Later layers remain design targets.
+**Layer 1 Linux laboratory implementation.** One private repository and one endpoint contract across future native builds. Layer 2 adds lab ingestion. Layer 3 adds offline rule evaluation. Layer 4 adds scoped historical comparison. Layer 6 adds manual, audited investigation. Layer 5 AI remains deferred.
 
 ## Product boundaries
 
@@ -24,6 +24,10 @@ Forensics spans these layers. Retain authorized original observations with integ
 On an offline registry snapshot, the receiver opens one tenant and endpoint partition, authenticates the source records and passes them to the portable detection package. Correlation uses stable process identities and session-scoped monotonic time. The output retains rule versions, triage priority, capture uncertainty and event references. [Layer 3 operating guide](docs/development/layer3-detection.md)
 
 Layer 4 reuses Layer 3's authenticated snapshot reader. It learns process and network frequencies and robust peak destination counts from an operator-approved reference, then evaluates a later holdout. Dataset fingerprints, model version, evidence references, abstentions and an independent rule comparison accompany each report. [Behavioral model design and evaluation](docs/development/layer4-behavior.md)
+
+## Manual investigation
+
+Layer 6 reproduces one selected finding against authenticated evidence. It uses the existing lineage checks, scopes related events by process lifetime and records access before plaintext export. A static local HTML view and a JSON representation expose the same evidence. [Manual investigation scope and controls](docs/development/layer6-investigation.md)
 
 ## Endpoint path
 

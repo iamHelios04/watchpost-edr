@@ -296,7 +296,16 @@ func run() error {
 	ca := flag.String("client-ca", "", "client trust roots in PEM format")
 	cert := flag.String("cert", "", "server certificate in PEM format")
 	key := flag.String("key", "", "server private key in PEM format")
+	finding := flag.String("open-finding", "", "open a reproduced finding from the selected detection or behavior scope")
+	format := flag.String("case-format", "html", "investigation export format")
+	audit := flag.String("investigation-audit", "", "dedicated private audit directory")
 	flag.Parse()
+	if *finding == "" && (*audit != "" || *format != "html") {
+		return errors.New("case options require a finding")
+	}
+	if *finding != "" && (*audit == "" || (*behaviorTenant == "") == (*detectTenant == "")) {
+		return errors.New("choose one finding scope and an audit directory")
+	}
 	if *behaviorTenant == "" && (*baselineRoot != "" || *baselineSHA != "") {
 		return errors.New("baseline options require behavior mode")
 	}
@@ -304,6 +313,13 @@ func run() error {
 		if flag.NArg() != 0 || *verifyOnly || *bindings != "" || *clientIP != "" || *pinText != "" ||
 			*ca != "" || *cert != "" || *key != "" || *listen != "127.0.0.1:8443" {
 			return errors.New("detection accepts only state, storage key, tenant and endpoint")
+		}
+		if *finding != "" {
+			tenant := *detectTenant
+			if *behaviorTenant != "" {
+				tenant = *behaviorTenant
+			}
+			return (caseOptions{root: *state, key: *storageKey, tenant: tenant, endpoint: *endpoint, id: *finding, format: *format, audit: *audit, baseline: *baselineRoot, approved: *baselineSHA, behavioral: *behaviorTenant != ""}).open(os.Stdout)
 		}
 		if *behaviorTenant != "" {
 			if *detectTenant != "" {

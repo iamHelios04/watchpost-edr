@@ -46,3 +46,7 @@ An attacker with service UID access can deny delivery, restore old signed state 
 ### 2026-12-22 • Service follow-up
 
 Workload labels are assertions bound to a specific host boot and cgroup ID. A dishonest operator or transient scope change can cause misattribution. Socket cookies and shared memory IDs require context. Avoid treating a path match as peer identity. The private package transaction trusts the operator to approve inert bytes and the isolated database owner to preserve rollback state.
+
+## Manual investigation exports
+
+A local analyst with the receiver key can inspect private telemetry. The investigation command authenticates scoped records, reproduces the finding, escapes event text for HTML and synchronizes a private audit receipt before export. Evidence files remain under their existing store lock. Export files require independent access and retention controls. The local operator can modify audit files or copy reports. Attribution to a human requires separate identity and off-host audit infrastructure. [Operating boundaries](docs/development/layer6-investigation.md)

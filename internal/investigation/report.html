@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>Watchpost EDR · Investigation</title>
+<style>
+:root{color-scheme:light;--ink:#152a36;--muted:#435d69;--line:#cddadd;--accent:#006450}
+*{box-sizing:border-box}body{margin:0;background:#f4f7f6;color:var(--ink);font:1rem/1.55 system-ui,sans-serif}
+header,main{max-width:72rem;margin:auto;padding:1.5rem clamp(1rem,4vw,3rem)}header{padding-bottom:.5rem}header p{font-weight:700;color:var(--accent);letter-spacing:.04em}
+h1{font-size:clamp(1.6rem,4vw,2.7rem);line-height:1.2;max-width:36ch;margin:.4rem 0}h2{margin-top:2rem}
+a,summary{color:var(--accent)}summary{cursor:pointer}code,pre{font: .85rem/1.55 ui-monospace,monospace;overflow-wrap:anywhere}
+pre{white-space:pre-wrap;background:#f0f4f5;padding:1rem}article,.notice{border:1px solid var(--line);padding:1rem;background:white;margin:.65rem 0;border-radius:.45rem}
+article:target{outline:3px solid var(--accent)}article h3{margin:.3rem 0}.meta,dt{color:var(--muted)}dt{font-weight:600}dl{display:grid;grid-template-columns:max-content 1fr;gap:.3rem 1rem}dd{margin:0;overflow-wrap:anywhere}
+:focus-visible{outline:3px solid #ad5500;outline-offset:2px}ol{padding-left:1.5rem}
+@media(max-width:40rem){dl{display:block}dd{margin-bottom:.5rem}}@media print{body{background:white}header,main{padding:.5rem}article{break-inside:avoid}}
+</style></head><body>
+<header><p>Watchpost EDR / Investigation</p><h1>{{.Finding.Description}}</h1>
+<div class="meta">Layer {{.Finding.Layer}} · {{.Finding.Name}} · revision {{.Finding.Version}}{{if .Finding.Priority}} · {{.Finding.Priority}} triage priority{{end}}</div></header>
+<main><nav aria-label="Case sections"><a href="#trigger-ancestry">Process ancestry</a> · <a href="#timeline">Timeline</a> · <a href="#event-{{.Finding.Trigger}}">Trigger event</a></nav>
+<dl><dt>Finding</dt><dd><code>{{.Finding.ID}}</code></dd><dt>Tenant</dt><dd><code>{{.Snapshot.Tenant}}</code></dd><dt>Endpoint</dt><dd><code>{{.Snapshot.Endpoint}}</code></dd><dt>Session</dt><dd><code>{{.Finding.Session}}</code></dd><dt>Snapshot SHA-256</dt><dd><code>{{.Snapshot.Digest}}</code> · {{.Snapshot.Count}} records</dd>
+{{with .Baseline}}<dt>Approved baseline</dt><dd><code>{{.Digest}}</code></dd>{{end}}{{if .Finding.Observed}}<dt>Observed / threshold</dt><dd>{{.Finding.Observed}} / {{.Finding.Threshold}}</dd>{{end}}</dl>
+<div class="notice"><strong>Capture continuity is unknown.</strong> This event snapshot has no independent record of sensor coverage. Missing activity can leave gaps in the timeline and parent chain. Direct evidence without a process lifetime identity: {{.MissingIdentity}}. Additional context rows omitted by the display limit: {{.Omitted}}.</div>
+<h2 id="trigger-ancestry">Process ancestry</h2>
+{{if .Ancestry.Observations}}<ol>{{range .Ancestry.Observations}}<li><a href="#event-{{.EventID}}">PID {{.PID}} · {{.Kind}}</a>{{if .Parent}} reported parent PID {{.PPID}}{{end}}</li>{{end}}</ol>{{end}}<p>{{stopReason .Ancestry.Stop}}</p>
+<h2 id="timeline">Timeline</h2><p>{{len .Timeline}} observations ordered by kernel capture time in this session. Equal timestamps have uncertain order. UTC values show agent receipt time.</p>
+{{range .Timeline}}<article id="event-{{.ID}}"><div class="meta">{{.Reason}} · PID {{.PID}} · {{.Outcome}}</div>
+<h3>{{.Type}}{{if .Subject}} · {{.Subject}}{{end}}</h3><div>Capture <code>{{.Capture}}</code> ns · Received <time>{{.Received}}</time></div>
+<details><summary>Inspect original event</summary><dl><dt>Event ID</dt><dd><code>{{.ID}}</code></dd><dt>SHA-256</dt><dd><code>{{.Digest}}</code></dd></dl><pre>{{.Original}}</pre></details></article>{{end}}</main></body></html>

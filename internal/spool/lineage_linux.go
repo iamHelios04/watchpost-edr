@@ -121,3 +121,52 @@ func trace(session string, start Observation, history map[string][]Observation) 
 	}
 	return result
 }
+
+// SnapshotLineage applies the spool's relationship checks to already validated
+// evidence. For an activity event, start at the most recent process observation
+// at or before capture. Tied or inconsistent observations leave the origin open.
+func SnapshotLineage(origin events.Event, snapshot []events.Event) Lineage {
+	result := Lineage{Session: origin.SessionID, Observations: []Observation{}, Stop: "process_identity_unavailable"}
+	if origin.Process.EntityID == "" {
+		return result
+	}
+	history := map[string][]Observation{}
+	var latest Observation
+	tie := false
+	trigger := observation(origin)
+	for _, e := range snapshot {
+		if e.Host.EndpointID != origin.Host.EndpointID || e.SessionID != origin.SessionID || e.Process.EntityID == "" {
+			continue
+		}
+		switch e.Type {
+		case "process.exec", "process.create", "process.exit", "process.parent_snapshot":
+		default:
+			continue
+		}
+		o := observation(e)
+		history[o.Entity] = append(history[o.Entity], o)
+		if o.Entity != trigger.Entity || o.timeNS() > trigger.timeNS() {
+			continue
+		}
+		switch {
+		case latest.EventID == "" || o.timeNS() > latest.timeNS():
+			latest = o
+			tie = false
+		case o.timeNS() == latest.timeNS():
+			tie = true
+		}
+	}
+	if latest.EventID == "" {
+		result.Stop = "no_prior_observation"
+		return result
+	}
+	if tie || latest.timeNS() == trigger.timeNS() && latest.EventID != trigger.EventID {
+		result.Stop = "ambiguous_time"
+		return result
+	}
+	if latest.PID != trigger.PID || latest.Kind == "process.exit" {
+		result.Stop = "inconsistent_history"
+		return result
+	}
+	return trace(origin.SessionID, latest, history)
+}

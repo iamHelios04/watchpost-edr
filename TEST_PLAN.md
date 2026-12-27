@@ -1,5 +1,7 @@
 # Verification plan
 
+Layer 6 requires positive rule and model case exports, unchanged source ciphertext, evidence digest and link checks, audit write protection, PID reuse isolation, ancestry ambiguity and incomplete coverage controls. [Investigation walkthrough](docs/development/layer6-investigation.md#reproduce-the-walkthrough)
+
 Layer 4 requires verified snapshot separation, reproducible findings, poisoning and drift controls, abstention and a labeled holdout comparison. [Behavior evaluation](docs/development/layer4-behavior.md)
 
 Layer 3 checks and invocation are documented in the [offline detection evaluation](docs/development/layer3-detection.md#reproduce-the-lab-evaluation).

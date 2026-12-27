@@ -2,6 +2,7 @@
 
 ## Unreleased • 2026-12-26
 
+- Added audited manual investigation of scoped findings with linked timelines, original evidence and bounded process ancestry.
 - Added offline endpoint baselines, behavioral anomaly findings, drift review and labeled comparison against Layer 3.
 - Added scoped offline detection of process, credential, memory and network observations with reproducible evidence-linked findings.
 - Added pinned manual LAN replay, encrypted-store verification and a native VM replay and restore fixture.
