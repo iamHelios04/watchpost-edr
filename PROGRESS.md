@@ -1,5 +1,11 @@
 # Project status • 2026-12-27
 
+## 2026-12-27 • Temporary Linux VM process view
+
+Verified the Ubuntu 24.04.5 VirtualBox guest on kernel 6.8.0-155-generic over pinned SSH. The minimal agent built from 2743a68 matched the guest SHA-256, eeb859792c2fd015dcf7f55816513c8b11749ab2c53415ecc7f8d49666f620af. The guest refused execution on its noexec runtime mount. Kept that protection and used a temporary root-owned executable under the local library directory. A transient non-root service cleared loader capabilities before readiness. Its eight-second probe matched the witness PID, reconciled five execs and exited inactive.
+
+A separate lab viewer keeps the latest 100 minimized process observations in memory behind a private SSH-forwarded Unix socket. Collector health uses the loopback console's scoped mutual TLS relay with verified receipts. The event rows use the SSH stream directly. Chromium rendered the rows and refreshed using the socket. Unexpected hosts and cross-site requests returned 403. The LAN sample site is unchanged. Mac access was not verified. The short gaps between 120-second sessions and volatile display mean this exercise does not establish continuous durable delivery or change acceptance scores. The temporary viewer and keys are excluded from Git.
+
 ## 2026-12-27 • Watchpost console and browser access
 
 Redesigned sign-in, navigation, activity, and collector health. The chart, hover details and accessible table use the same 6, 12 or 24 UTC hour buckets. The first phone layout check exposed overflow from the activity header. The corrected layout passed the 390-pixel document and table checks. The read-only sample preview also passed Chromium checks at 320, 390, 840, 1120 and 1440 pixels. Its fixed sample contained 5, 10 and 12 records in those three windows, including 3, 4 and 4 flagged records respectively.
