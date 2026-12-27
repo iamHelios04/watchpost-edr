@@ -1,4 +1,10 @@
-# Project status • 2026-12-24
+# Project status • 2026-12-26
+
+## 2026-12-26 • Layer 2 ingestion lab
+
+Started Layer 2 with the owner's authorization. The loopback-only receiver authorizes one pinned client certificate and endpoint, durably commits bounded synthetic event records and returns an exact-byte receipt. Retries return the same receipt, and conflicting duplicates are rejected.
+
+All Go tests, receiver vet and the offline receiver build passed. A live loopback TLS smoke test verified a successful receipt, denial without a client certificate and identical retry without a second file. The unit test verified spool-independent reopen, interrupted staging cleanup, request bounds and refusal at capacity. No VM or cross-host test was run. [Receiver workflow and next gate](docs/development/layer2-lab-ingestion.md)
 
 ## 2026-12-24 • Restart recovery changes, build only
 

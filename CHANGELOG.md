@@ -1,5 +1,9 @@
 # Change history
 
+## Unreleased • 2026-12-26
+
+- Added a loopback Layer 2 ingestion lab with mutual TLS, bounded durable storage and repeatable event receipts.
+
 ## Unreleased • 2026-12-24
 
 - Bound spool startup directory reads and verify the endpoint before the service resumes. Report interrupted service exits separately from startup timeouts and current health.

@@ -35,3 +35,8 @@ stage-lab: build-lab
 .PHONY: test-deb
 test-deb: build-lab
 	python3 -B tests/integration/linux_deb.py
+
+.PHONY: build-receiver
+build-receiver:
+	mkdir -p build
+	$(GO) build -trimpath -buildvcs=false -o build/helios-labreceiver ./cmd/labreceiver
